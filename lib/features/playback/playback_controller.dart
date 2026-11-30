@@ -13,7 +13,8 @@ class CineRokPlaybackController extends ChangeNotifier {
     required Sequence sequence,
     required List<Clip> clips,
     required this.media,
-  });
+  }) : sequence = sequence,
+       clips = List<Clip>.unmodifiable(clips);
 
   Sequence sequence;
   List<Clip> clips;

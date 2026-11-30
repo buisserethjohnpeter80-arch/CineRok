@@ -56,8 +56,9 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
   Future<void> _loadTimeline() async {
     try {
       final repository = widget.projectService.timelineRepository;
-      if (repository == null)
+      if (repository == null) {
         throw StateError('Timeline database unavailable.');
+      }
       var data = await repository.load(widget.project.id);
       data ??= await repository.createInitial(widget.project);
       if (!mounted) return;
@@ -152,6 +153,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
               widget.project.id,
               _playback?.playheadUs ?? 0,
             );
+            if (!mounted) return;
             Navigator.pop(context);
           },
           icon: const Icon(Icons.arrow_back, size: 21),
@@ -916,7 +918,7 @@ class _TimelineAreaState extends State<_TimelineArea> {
                 FutureBuilder<String?>(
                   future: widget.thumbnailService.cachedImage(
                     projectId: widget.sequence.projectId,
-                    mediaId: asset!.id,
+                    mediaId: asset.id,
                     sourcePath: asset.path,
                   ),
                   builder: (context, snapshot) => snapshot.data == null

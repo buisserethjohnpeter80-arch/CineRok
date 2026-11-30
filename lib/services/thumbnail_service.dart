@@ -24,7 +24,7 @@ class ThumbnailService {
           path.join(documents.path, 'CineRok', 'thumbnails', projectId),
         );
         await cacheDirectory.create(recursive: true);
-        final outputPath = path.join(cacheDirectory.path, '$mediaId.jpg');
+        final outputPath = path.join(cacheDirectory.path, '$mediaId.png');
         if (await File(outputPath).exists()) return outputPath;
         final codec = await ui.instantiateImageCodec(
           await source.readAsBytes(),
@@ -34,8 +34,7 @@ class ThumbnailService {
           final frame = await codec.getNextFrame();
           try {
             final bytes = await frame.image.toByteData(
-              format: ui.ImageByteFormat.jpeg,
-              quality: 72,
+              format: ui.ImageByteFormat.png,
             );
             if (bytes == null) return null;
             await File(outputPath).writeAsBytes(bytes.buffer.asUint8List());
