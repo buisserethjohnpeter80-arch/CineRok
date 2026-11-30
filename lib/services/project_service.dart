@@ -4,7 +4,6 @@ import 'dart:math';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 import 'package:video_player/video_player.dart';
-import 'package:video_thumbnail/video_thumbnail.dart';
 
 import '../features/media_selector/selected_media.dart';
 import '../models/media_asset.dart';
@@ -66,14 +65,6 @@ class ProjectService {
 
         if (thumbnailPath == null && selected.type == MediaType.image) {
           thumbnailPath = storedFile.path;
-        } else if (thumbnailPath == null && selected.type == MediaType.video) {
-          thumbnailPath = await VideoThumbnail.thumbnailFile(
-            video: storedFile.path,
-            thumbnailPath: path.join(projectDirectory.path, 'thumbnail.jpg'),
-            imageFormat: ImageFormat.JPEG,
-            maxWidth: 480,
-            quality: 80,
-          );
         }
 
         media.add(
