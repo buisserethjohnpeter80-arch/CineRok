@@ -1,0 +1,16 @@
+# Run with `dart run ffigen --config ffigen.yaml`.
+name: CinerokEffectsBindings
+description: |
+  Bindings for `src/cinerok_effects.h`.
+
+  Regenerate bindings with `dart run ffigen --config ffigen.yaml`.
+output: 'lib/cinerok_effects_bindings_generated.dart'
+headers:
+  entry-points:
+    - 'src/cinerok_effects.h'
+  include-directives:
+    - 'src/cinerok_effects.h'
+ffi-native:
+comments:
+  style: any
+  length: full
