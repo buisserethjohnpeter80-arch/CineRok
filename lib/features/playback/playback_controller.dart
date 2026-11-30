@@ -7,17 +7,25 @@ import 'package:video_player/video_player.dart';
 import '../../models/clip.dart';
 import '../../models/media_asset.dart';
 import '../../models/sequence.dart';
+import '../../models/track.dart';
 
 class CineRokPlaybackController extends ChangeNotifier {
   CineRokPlaybackController({
     required this.sequence,
     required List<Clip> clips,
+    required List<Track> tracks,
     required this.media,
-  }) : clips = List<Clip>.unmodifiable(clips);
+  }) : clips = List<Clip>.unmodifiable(clips),
+       tracks = List<Track>.unmodifiable(tracks);
 
   Sequence sequence;
   List<Clip> clips;
+  List<Track> tracks;
   final List<MediaAsset> media;
+  final Map<String, VideoPlayerController> _audioPlayers = {};
+  Set<String> _activeAudioIds = {};
+  bool _syncingAudio = false;
+  DateTime _lastAudioSync = DateTime.fromMillisecondsSinceEpoch(0);
 
   VideoPlayerController? _activeController;
   VideoPlayerController? get activeController => _activeController;
@@ -42,6 +50,11 @@ class CineRokPlaybackController extends ChangeNotifier {
     sequence = updatedSequence;
     playheadUs = playheadUs.clamp(0, sequence.durationUs).toInt();
     notifyListeners();
+  }
+
+  Future<void> updateTracks(List<Track> updatedTracks) async {
+    tracks = List<Track>.unmodifiable(updatedTracks);
+    await _syncAudioAt(playheadUs, forceSeek: true);
   }
 
   Future<void> initialize(int initialPlayheadUs) async {
@@ -71,6 +84,7 @@ class CineRokPlaybackController extends ChangeNotifier {
     }
     isPlaying = true;
     _lastTick = DateTime.now();
+    await _syncAudioAt(playheadUs, forceSeek: true);
     await _activeController?.play();
     _playbackTimer ??= Timer.periodic(
       const Duration(milliseconds: 33),
@@ -107,6 +121,7 @@ class CineRokPlaybackController extends ChangeNotifier {
       return;
     }
     final nextClip = clipAt(playheadUs);
+    await _syncAudioAt(playheadUs);
     if (nextClip?.type == ClipType.video && _activeClipId != nextClip!.id) {
       await seek(playheadUs, loadOnly: true);
       if (isPlaying) await _activeController?.play();
@@ -118,6 +133,9 @@ class CineRokPlaybackController extends ChangeNotifier {
 
   Future<void> pause() async {
     await _activeController?.pause();
+    for (final player in _audioPlayers.values) {
+      await player.pause();
+    }
     isPlaying = false;
     _playbackTimer?.cancel();
     _playbackTimer = null;
@@ -131,6 +149,7 @@ class CineRokPlaybackController extends ChangeNotifier {
     try {
       final clamped = positionUs.clamp(0, sequence.durationUs).toInt();
       playheadUs = clamped;
+      await _syncAudioAt(clamped, forceSeek: true);
       final clip = clipAt(clamped);
       if (clip == null || clip.type != ClipType.video) {
         await _disposeActive();
@@ -170,6 +189,63 @@ class CineRokPlaybackController extends ChangeNotifier {
       notifyListeners();
     } finally {
       _seeking = false;
+    }
+  }
+
+  Future<void> _syncAudioAt(int positionUs, {bool forceSeek = false}) async {
+    if (_syncingAudio) return;
+    final activeClips = clips.where((clip) {
+      if (clip.type != ClipType.audio ||
+          !clip.containsTimelinePosition(positionUs)) {
+        return false;
+      }
+      final track = tracks.where((item) => item.id == clip.trackId).firstOrNull;
+      return track != null && !track.isMuted;
+    }).toList();
+    final activeIds = activeClips.map((clip) => clip.id).toSet();
+    final idsChanged =
+        !_activeAudioIds.containsAll(activeIds) ||
+        !activeIds.containsAll(_activeAudioIds);
+    final needsResync =
+        DateTime.now().difference(_lastAudioSync) > const Duration(seconds: 1);
+    if (!forceSeek && !idsChanged && !needsResync) return;
+    _syncingAudio = true;
+    _lastAudioSync = DateTime.now();
+    try {
+      for (final staleId
+          in _audioPlayers.keys
+              .where((id) => !activeIds.contains(id))
+              .toList()) {
+        final stale = _audioPlayers.remove(staleId)!;
+        await stale.dispose();
+      }
+      _activeAudioIds = activeIds;
+      final volume = activeClips.isEmpty ? 1.0 : 1 / activeClips.length;
+      for (final clip in activeClips) {
+        final asset = assetForClip(clip);
+        if (asset == null || !await File(asset.path).exists()) continue;
+        var player = _audioPlayers[clip.id];
+        if (player == null) {
+          player = VideoPlayerController.file(File(asset.path));
+          _audioPlayers[clip.id] = player;
+          await player.initialize();
+        }
+        await player.setVolume(volume);
+        if (forceSeek || idsChanged) {
+          await player.seekTo(
+            Duration(microseconds: clip.sourcePositionUs(positionUs)),
+          );
+        }
+        if (isPlaying) {
+          await player.play();
+        } else {
+          await player.pause();
+        }
+      }
+    } catch (error) {
+      playbackError = error;
+    } finally {
+      _syncingAudio = false;
     }
   }
 
@@ -221,6 +297,10 @@ class CineRokPlaybackController extends ChangeNotifier {
       controller.removeListener(_onControllerChanged);
       await controller.dispose();
     }
+    for (final player in _audioPlayers.values) {
+      player.dispose();
+    }
+    _audioPlayers.clear();
   }
 
   @override

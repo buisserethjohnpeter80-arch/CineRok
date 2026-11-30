@@ -1,0 +1,111 @@
+import 'package:flutter/widgets.dart';
+
+enum CineRokEffect { none, noir, vintage, vivid, negative }
+
+extension CineRokEffectDisplay on CineRokEffect {
+  String get label => switch (this) {
+    CineRokEffect.none => 'None',
+    CineRokEffect.noir => 'Noir',
+    CineRokEffect.vintage => 'Vintage',
+    CineRokEffect.vivid => 'Vivid',
+    CineRokEffect.negative => 'Negative',
+  };
+
+  static CineRokEffect fromValue(String? value) =>
+      CineRokEffect.values
+          .where((effect) => effect.name == value)
+          .firstOrNull ??
+      CineRokEffect.none;
+
+  ColorFilter? get colorFilter => switch (this) {
+    CineRokEffect.none => null,
+    CineRokEffect.noir => const ColorFilter.matrix(<double>[
+      0.213,
+      0.715,
+      0.072,
+      0,
+      0,
+      0.213,
+      0.715,
+      0.072,
+      0,
+      0,
+      0.213,
+      0.715,
+      0.072,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+    ]),
+    CineRokEffect.vintage => const ColorFilter.matrix(<double>[
+      0.55,
+      0.35,
+      0.10,
+      0,
+      12,
+      0.18,
+      0.70,
+      0.12,
+      0,
+      8,
+      0.10,
+      0.28,
+      0.62,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+    ]),
+    CineRokEffect.vivid => const ColorFilter.matrix(<double>[
+      1.18,
+      -0.08,
+      -0.08,
+      0,
+      0,
+      -0.08,
+      1.18,
+      -0.08,
+      0,
+      0,
+      -0.08,
+      -0.08,
+      1.18,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+    ]),
+    CineRokEffect.negative => const ColorFilter.matrix(<double>[
+      -1,
+      0,
+      0,
+      0,
+      255,
+      0,
+      -1,
+      0,
+      0,
+      255,
+      0,
+      0,
+      -1,
+      0,
+      255,
+      0,
+      0,
+      0,
+      1,
+      0,
+    ]),
+  };
+}

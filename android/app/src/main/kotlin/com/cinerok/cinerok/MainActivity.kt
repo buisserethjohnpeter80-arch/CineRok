@@ -1,5 +1,235 @@
 package com.cinerok.cinerok
 
+import android.media.MediaMetadataRetriever
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Environment
+import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.common.MethodCall
+import java.io.File
+import java.io.FileOutputStream
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.RgbFilter
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.EditedMediaItemSequence
+import androidx.media3.transformer.Effects
+import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.Transformer
 
-class MainActivity : FlutterActivity()
+class MainActivity : FlutterActivity() {
+    private val mediaChannel = "cinerok/media"
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, mediaChannel)
+            .setMethodCallHandler { call, result ->
+                if (call.method != "videoThumbnail") {
+                    if (call.method == "exportTimeline") {
+                        exportTimeline(call, result)
+                        return@setMethodCallHandler
+                    }
+                    if (call.method == "processImageEffect") {
+                        processImageEffect(call, result)
+                        return@setMethodCallHandler
+                    }
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                val sourcePath = call.argument<String>("sourcePath")
+                val positionMs = call.argument<Int>("positionMs")
+                val outputPath = call.argument<String>("outputPath")
+                if (sourcePath == null || positionMs == null || outputPath == null) {
+                    result.error("invalid_arguments", "Missing video thumbnail arguments", null)
+                    return@setMethodCallHandler
+                }
+                try {
+                    val retriever = MediaMetadataRetriever()
+                    try {
+                        retriever.setDataSource(sourcePath)
+                        val bitmap = retriever.getFrameAtTime(
+                            positionMs.toLong() * 1000,
+                            MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                        )
+                        if (bitmap == null) {
+                            result.error("thumbnail_unavailable", "Could not decode this video frame", null)
+                            return@setMethodCallHandler
+                        }
+                        val file = File(outputPath)
+                        file.parentFile?.mkdirs()
+                        FileOutputStream(file).use { output ->
+                            bitmap.compress(Bitmap.CompressFormat.JPEG, 76, output)
+                        }
+                        bitmap.recycle()
+                        result.success(file.absolutePath)
+                    } finally {
+                        retriever.release()
+                    }
+                } catch (error: Exception) {
+                    result.error("thumbnail_failed", error.message, null)
+                }
+            }
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun exportTimeline(call: MethodCall, result: MethodChannel.Result) {
+        val clips = call.argument<List<Map<String, Any>>>("clips").orEmpty()
+        val trackTypes = call.argument<Map<String, String>>("trackTypes").orEmpty()
+        if (clips.none { it["type"] == "video" || it["type"] == "image" }) {
+            result.error("empty_timeline", "Add a video or photo before exporting", null)
+            return
+        }
+        try {
+            val sequences = mutableListOf<EditedMediaItemSequence>()
+            val grouped = clips.groupBy { it["trackId"] as String }
+            for ((trackId, trackClips) in grouped) {
+                val trackType = trackTypes[trackId]
+                val isVisualTrack = trackType == "video"
+                val isAudioTrack = trackType == "audio"
+                if (!isVisualTrack && !isAudioTrack) continue
+                val selected = trackClips.filter { item ->
+                    if (isVisualTrack) item["type"] == "video" || item["type"] == "image"
+                    else item["type"] == "audio"
+                }.sortedBy { (it["timelineStartUs"] as Number).toLong() }
+                if (selected.isEmpty()) continue
+                val enabledTracks = if (isVisualTrack) {
+                    setOf(C.TRACK_TYPE_VIDEO, C.TRACK_TYPE_AUDIO)
+                } else {
+                    setOf(C.TRACK_TYPE_AUDIO)
+                }
+                val sequenceBuilder = EditedMediaItemSequence.Builder(enabledTracks)
+                var cursorUs = 0L
+                for (clip in selected) {
+                    val startUs = (clip["timelineStartUs"] as Number).toLong()
+                    val sourceInUs = (clip["sourceInUs"] as Number).toLong()
+                    val sourceOutUs = (clip["sourceOutUs"] as Number).toLong()
+                    val durationUs = sourceOutUs - sourceInUs
+                    if (startUs > cursorUs) sequenceBuilder.addGap(startUs - cursorUs)
+                    val path = clip["path"] as String
+                    val type = clip["type"] as String
+                    val mediaItem = if (type == "image") {
+                        MediaItem.Builder()
+                            .setUri(Uri.fromFile(File(path)))
+                            .setImageDurationMs(durationUs / 1000)
+                            .build()
+                    } else {
+                        MediaItem.Builder()
+                            .setUri(Uri.fromFile(File(path)))
+                            .setClippingConfiguration(
+                                MediaItem.ClippingConfiguration.Builder()
+                                    .setStartPositionUs(sourceInUs)
+                                    .setEndPositionUs(sourceOutUs)
+                                    .build(),
+                            )
+                            .build()
+                    }
+                    val preset = clip["effect"] as? String ?: "none"
+                    val effects = when (preset) {
+                        "noir" -> listOf(RgbFilter.createGrayscaleFilter())
+                        "negative" -> listOf(RgbFilter.createInvertedFilter())
+                        else -> emptyList()
+                    }
+                    val builder = EditedMediaItem.Builder(mediaItem)
+                        .setRemoveAudio(false)
+                        .setRemoveVideo(isAudioTrack)
+                    if (type == "image") builder.setFrameRate(30)
+                    if (effects.isNotEmpty()) {
+                        builder.setEffects(Effects(emptyList(), effects))
+                    }
+                    sequenceBuilder.addItem(builder.build())
+                    cursorUs = startUs + durationUs
+                }
+                sequences += sequenceBuilder.build()
+            }
+            if (sequences.isEmpty()) {
+                result.error("empty_timeline", "No exportable clips were found", null)
+                return
+            }
+            val outputDirectory = File(filesDir, "exports").apply { mkdirs() }
+            val output = File(outputDirectory, "CineRok-${System.currentTimeMillis()}.mp4")
+            val composition = Composition.Builder(*sequences.toTypedArray()).build()
+            val transformer = Transformer.Builder(this)
+                .setVideoMimeType(MimeTypes.VIDEO_H264)
+                .setAudioMimeType(MimeTypes.AUDIO_AAC)
+                .addListener(object : Transformer.Listener {
+                    override fun onCompleted(
+                        composition: Composition,
+                        exportResult: ExportResult,
+                    ) {
+                        result.success(output.absolutePath)
+                    }
+
+                    override fun onError(
+                        composition: Composition,
+                        exportResult: ExportResult,
+                        exportException: ExportException,
+                    ) {
+                        result.error("export_failed", exportException.message, null)
+                    }
+                })
+                .build()
+            transformer.start(composition, output.absolutePath)
+        } catch (error: Exception) {
+            result.error("export_failed", error.message, null)
+        }
+    }
+
+    private fun processImageEffect(
+        call: MethodCall,
+        result: MethodChannel.Result,
+    ) {
+        val sourcePath = call.argument<String>("sourcePath")
+        val outputPath = call.argument<String>("outputPath")
+        val effectId = call.argument<Int>("effectId")
+        val intensity = call.argument<Double>("intensity")?.toFloat() ?: 1f
+        if (sourcePath == null || outputPath == null || effectId == null) {
+            result.error("invalid_arguments", "Missing image effect arguments", null)
+            return
+        }
+        try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(sourcePath, bounds)
+            val sampleSize = maxOf(
+                1,
+                Integer.highestOneBit(maxOf(bounds.outWidth, bounds.outHeight) / 1600),
+            )
+            val bitmap = BitmapFactory.decodeFile(
+                sourcePath,
+                BitmapFactory.Options().apply { inSampleSize = sampleSize },
+            )
+                ?: throw IllegalArgumentException("Could not decode image")
+            val pixels = IntArray(bitmap.width * bitmap.height)
+            bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+            val processed = applyEffectNative(pixels, effectId, intensity)
+            bitmap.setPixels(processed, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+            val output = File(outputPath)
+            output.parentFile?.mkdirs()
+            FileOutputStream(output).use { stream ->
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 88, stream)
+            }
+            bitmap.recycle()
+            result.success(output.absolutePath)
+        } catch (error: Exception) {
+            result.error("effect_failed", error.message, null)
+        }
+    }
+
+    private external fun applyEffectNative(
+        pixels: IntArray,
+        effectId: Int,
+        intensity: Float,
+    ): IntArray
+
+    companion object {
+        init {
+            System.loadLibrary("cinerok_effects")
+        }
+    }
+}

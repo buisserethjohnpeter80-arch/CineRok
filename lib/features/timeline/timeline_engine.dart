@@ -35,14 +35,14 @@ class TimelineEngine {
   }) {
     if (destinationTrack.isLocked) return false;
     if (newStartUs < 0) return false;
-    if (destinationTrack.type == TrackType.video &&
-        clip.type == ClipType.audio) {
-      return false;
-    }
-    if (destinationTrack.type == TrackType.audio &&
-        clip.type != ClipType.audio) {
-      return false;
-    }
+    final compatible = switch (destinationTrack.type) {
+      TrackType.video =>
+        clip.type == ClipType.video || clip.type == ClipType.image,
+      TrackType.audio => clip.type == ClipType.audio,
+      TrackType.text => clip.type == ClipType.text,
+      TrackType.effects => clip.type == ClipType.effect,
+    };
+    if (!compatible) return false;
     final newEndUs = newStartUs + clip.durationUs;
     for (final other in trackClips) {
       if (other.id == clip.id) continue;
@@ -62,8 +62,9 @@ class TimelineEngine {
     bool snappingEnabled,
   ) {
     if (!snappingEnabled) return candidateUs;
-    final toleranceUs =
-        (12 / pixelsPerSecond * 1000000).clamp(50000, 250000).round();
+    final toleranceUs = (12 / pixelsPerSecond * 1000000)
+        .clamp(50000, 250000)
+        .round();
     final points = <int>{0, playheadUs};
     for (final clip in clips) {
       points.add(clip.timelineStartUs);

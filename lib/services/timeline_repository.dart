@@ -3,6 +3,9 @@ import '../models/media_asset.dart';
 import '../models/project.dart';
 import '../models/sequence.dart';
 import '../models/track.dart';
+
+import 'package:sqflite/sqflite.dart';
+
 import 'project_database.dart';
 
 class TimelineData {
@@ -199,6 +202,38 @@ class TimelineRepository {
     );
   }
 
+  Future<Map<String, String>> loadClipEffects(String sequenceId) async {
+    final rows = await _database.database.rawQuery(
+      'SELECT e.clip_id, e.preset FROM clip_effects e '
+      'JOIN tracks t ON t.id = e.track_id WHERE t.sequence_id = ?',
+      [sequenceId],
+    );
+    return {
+      for (final row in rows)
+        row['clip_id']! as String: row['preset']! as String,
+    };
+  }
+
+  Future<void> saveClipEffect({
+    required String clipId,
+    required String effectTrackId,
+    required String preset,
+  }) async {
+    if (preset == 'none') {
+      await _database.database.delete(
+        'clip_effects',
+        where: 'clip_id = ?',
+        whereArgs: [clipId],
+      );
+      return;
+    }
+    await _database.database.insert('clip_effects', {
+      'clip_id': clipId,
+      'track_id': effectTrackId,
+      'preset': preset,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
   Future<void> saveAspectRatio(
     String projectId,
     String sequenceId,
@@ -233,28 +268,53 @@ class TimelineRepository {
   }
 
   Future<Track> addTrack(Sequence sequence, TrackType type) async {
-    final tracks = await _database.database.query(
-      'tracks',
-      where: 'sequence_id = ?',
-      whereArgs: [sequence.id],
-      orderBy: 'sort_order DESC',
-      limit: 1,
-    );
-    final order = tracks.isEmpty
-        ? 0
-        : ((tracks.single['sort_order']! as int) + 1);
-    final prefix = type == TrackType.video ? 'V' : 'A';
-    final count = order + 1;
-    final track = Track(
-      id: '${sequence.id}_${type.name}_$count',
-      sequenceId: sequence.id,
-      name: '$prefix$count',
-      type: type,
-      order: order,
-    );
-    await _database.database.insert('tracks', track.toMap());
+    final db = _database.database;
+    late final Track track;
+    await db.transaction((tx) async {
+      final rows = await tx.query(
+        'tracks',
+        where: 'sequence_id = ?',
+        whereArgs: [sequence.id],
+        orderBy: 'sort_order ASC',
+      );
+      final tracks = rows.map(Track.fromMap).toList();
+      final siblings = tracks.where((item) => item.type == type).toList();
+      final insertionOrder = siblings.isNotEmpty
+          ? siblings.last.order + 1
+          : tracks
+                    .where((item) => item.type.index > type.index)
+                    .map((item) => item.order)
+                    .firstOrNull ??
+                (tracks.isEmpty ? 0 : tracks.last.order + 1);
+      for (final existing in tracks.reversed) {
+        if (existing.order >= insertionOrder) {
+          await tx.update(
+            'tracks',
+            {'sort_order': existing.order + 1},
+            where: 'id = ?',
+            whereArgs: [existing.id],
+          );
+        }
+      }
+      final name = '${_trackPrefix(type)}${siblings.length + 1}';
+      track = Track(
+        id: '${sequence.id}_${type.name}_${DateTime.now().microsecondsSinceEpoch}',
+        sequenceId: sequence.id,
+        name: name,
+        type: type,
+        order: insertionOrder,
+      );
+      await tx.insert('tracks', track.toMap());
+    });
     return track;
   }
+
+  String _trackPrefix(TrackType type) => switch (type) {
+    TrackType.video => 'V',
+    TrackType.audio => 'A',
+    TrackType.text => 'T',
+    TrackType.effects => 'FX',
+  };
 
   Future<void> renameTrack(Track track, String name) async {
     await _database.database.update(
@@ -269,6 +329,15 @@ class TimelineRepository {
     await _database.database.update(
       'tracks',
       {'is_locked': isLocked ? 1 : 0},
+      where: 'id = ?',
+      whereArgs: [track.id],
+    );
+  }
+
+  Future<void> updateTrackMute(Track track, bool isMuted) async {
+    await _database.database.update(
+      'tracks',
+      {'is_muted': isMuted ? 1 : 0},
       where: 'id = ?',
       whereArgs: [track.id],
     );

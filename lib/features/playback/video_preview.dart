@@ -5,6 +5,8 @@ import 'package:video_player/video_player.dart';
 
 import '../../models/clip.dart';
 import '../../models/media_asset.dart';
+import '../../models/video_effect.dart';
+import '../../services/thumbnail_service.dart';
 import '../../theme/app_theme.dart';
 import 'playback_controller.dart';
 
@@ -14,6 +16,8 @@ class VideoPreview extends StatelessWidget {
     required this.projectAspectRatio,
     required this.projectClips,
     required this.media,
+    required this.thumbnailService,
+    this.effectPreset = 'none',
     super.key,
   });
 
@@ -21,12 +25,17 @@ class VideoPreview extends StatelessWidget {
   final String projectAspectRatio;
   final List<Clip> projectClips;
   final List<MediaAsset> media;
+  final ThumbnailService thumbnailService;
+  final String effectPreset;
 
   @override
   Widget build(BuildContext context) {
     final clip = controller.clipAt(controller.playheadUs);
     final asset = clip == null ? null : controller.assetForClip(clip);
     final active = controller.activeController;
+    final filter = clip?.type == ClipType.video
+        ? CineRokEffectDisplay.fromValue(effectPreset).colorFilter
+        : null;
 
     return Container(
       color: Colors.black,
@@ -34,60 +43,62 @@ class VideoPreview extends StatelessWidget {
       child: LayoutBuilder(
         builder: (context, constraints) {
           final size = _canvasSize(constraints, projectAspectRatio);
-          return SizedBox(
-            width: size.width,
-            height: size.height,
-            child: ClipRect(
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  if (controller.isBuffering)
-                    const Center(
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: AppColors.primary,
-                      ),
-                    )
-                  else if (clip?.type == ClipType.image &&
-                      asset != null &&
-                      File(asset.path).existsSync())
-                    Image.file(
-                      File(asset.path),
-                      fit: BoxFit.contain,
-                      errorBuilder: (_, _, _) => const _MissingPreview(),
-                    )
-                  else if ((clip?.type == ClipType.video ||
-                          clip?.type == ClipType.audio) &&
-                      active != null &&
-                      active.value.isInitialized)
-                    FittedBox(
-                      fit: BoxFit.contain,
-                      child: SizedBox(
-                        width: active.value.size.width,
-                        height: active.value.size.height,
-                        child: VideoPlayer(active),
-                      ),
-                    )
-                  else
-                    const _MissingPreview(),
-                  if (controller.playbackError != null)
-                    Align(
-                      alignment: Alignment.bottomCenter,
-                      child: Padding(
-                        padding: const EdgeInsets.all(8),
-                        child: Text(
-                          '${controller.playbackError}',
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            color: AppColors.secondaryText,
-                            fontSize: 11,
-                          ),
+          final preview = ClipRect(
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (controller.isBuffering)
+                  const Center(
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: AppColors.primary,
+                    ),
+                  )
+                else if (clip?.type == ClipType.image && asset != null)
+                  _EffectImagePreview(
+                    projectId: asset.projectId,
+                    asset: asset,
+                    effectPreset: effectPreset,
+                    thumbnailService: thumbnailService,
+                  )
+                else if ((clip?.type == ClipType.video ||
+                        clip?.type == ClipType.audio) &&
+                    active != null &&
+                    active.value.isInitialized)
+                  FittedBox(
+                    fit: BoxFit.contain,
+                    child: SizedBox(
+                      width: active.value.size.width,
+                      height: active.value.size.height,
+                      child: VideoPlayer(active),
+                    ),
+                  )
+                else
+                  const _MissingPreview(),
+                if (controller.playbackError != null)
+                  Align(
+                    alignment: Alignment.bottomCenter,
+                    child: Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: Text(
+                        '${controller.playbackError}',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: AppColors.secondaryText,
+                          fontSize: 11,
                         ),
                       ),
                     ),
-                ],
-              ),
+                  ),
+              ],
             ),
+          );
+          return SizedBox(
+            width: size.width,
+            height: size.height,
+            child: filter == null
+                ? preview
+                : ColorFiltered(colorFilter: filter, child: preview),
           );
         },
       ),
@@ -121,6 +132,51 @@ class VideoPreview extends StatelessWidget {
     }
     return 16 / 9;
   }
+}
+
+class _EffectImagePreview extends StatelessWidget {
+  const _EffectImagePreview({
+    required this.projectId,
+    required this.asset,
+    required this.effectPreset,
+    required this.thumbnailService,
+  });
+
+  final String projectId;
+  final MediaAsset asset;
+  final String effectPreset;
+  final ThumbnailService thumbnailService;
+
+  @override
+  Widget build(BuildContext context) {
+    final filter = CineRokEffectDisplay.fromValue(effectPreset).colorFilter;
+    if (filter == null) return _sourceImage();
+    return FutureBuilder<String?>(
+      future: thumbnailService.cachedImageEffect(
+        projectId: projectId,
+        mediaId: asset.id,
+        sourcePath: asset.path,
+        effect: effectPreset,
+      ),
+      builder: (context, snapshot) {
+        final output = snapshot.data;
+        if (output != null) {
+          return Image.file(
+            File(output),
+            fit: BoxFit.contain,
+            errorBuilder: (_, _, _) => const _MissingPreview(),
+          );
+        }
+        return ColorFiltered(colorFilter: filter, child: _sourceImage());
+      },
+    );
+  }
+
+  Widget _sourceImage() => Image.file(
+    File(asset.path),
+    fit: BoxFit.contain,
+    errorBuilder: (_, _, _) => const _MissingPreview(),
+  );
 }
 
 class _MissingPreview extends StatelessWidget {

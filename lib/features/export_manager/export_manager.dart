@@ -1,21 +1,54 @@
-import 'package:flutter/material.dart';
+import 'dart:io';
 
-import '../../theme/app_theme.dart';
+import 'package:flutter/services.dart';
+
+import '../../models/clip.dart';
+import '../../models/track.dart';
 
 class ExportManager {
   const ExportManager();
 
-  bool get isAvailable => false;
-}
+  static const MethodChannel _channel = MethodChannel('cinerok/media');
 
-class ExportUnavailableMessage extends StatelessWidget {
-  const ExportUnavailableMessage({super.key});
+  bool get isAvailable => Platform.isAndroid;
 
-  @override
-  Widget build(BuildContext context) {
-    return const Text(
-      'Export is not available in this version.',
-      style: TextStyle(color: AppColors.secondaryText),
-    );
+  Future<String> exportTimeline({
+    required List<Clip> clips,
+    required List<Track> tracks,
+    required Map<String, String> mediaPaths,
+    required Map<String, String> clipEffects,
+  }) async {
+    if (!isAvailable) {
+      throw UnsupportedError('Video export is currently available on Android.');
+    }
+    final exportable = clips.where((clip) {
+      final track = tracks.where((item) => item.id == clip.trackId).firstOrNull;
+      return track != null &&
+          !track.isMuted &&
+          (clip.type == ClipType.video ||
+              clip.type == ClipType.image ||
+              clip.type == ClipType.audio);
+    }).toList();
+    if (exportable.isEmpty) {
+      throw StateError('Add a video, photo or audio clip before exporting.');
+    }
+    final payload = [
+      for (final clip in exportable)
+        {
+          'id': clip.id,
+          'trackId': clip.trackId,
+          'type': clip.type.name,
+          'path': mediaPaths[clip.mediaAssetId],
+          'timelineStartUs': clip.timelineStartUs,
+          'sourceInUs': clip.sourceInUs,
+          'sourceOutUs': clip.sourceOutUs,
+          'effect': clipEffects[clip.id] ?? 'none',
+        },
+    ];
+    return await _channel.invokeMethod<String>('exportTimeline', {
+          'clips': payload,
+          'trackTypes': {for (final track in tracks) track.id: track.type.name},
+        }) ??
+        (throw StateError('The exporter did not return an output file.'));
   }
 }

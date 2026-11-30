@@ -10,11 +10,12 @@ class ProjectDatabase {
     final databasePath = path.join(await getDatabasesPath(), 'cinerok.db');
     final database = await openDatabase(
       databasePath,
-      version: 2,
+      version: 3,
       onConfigure: (db) async => db.execute('PRAGMA foreign_keys = ON'),
       onCreate: (db, version) async {
         await _createV1(db);
         await _createV2(db);
+        await _createV3(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
@@ -28,6 +29,7 @@ class ProjectDatabase {
           );
           await _createV2(db);
         }
+        if (oldVersion < 3) await _createV3(db);
       },
     );
     return ProjectDatabase._(database);
@@ -105,5 +107,18 @@ class ProjectDatabase {
     await db.execute(
       'CREATE INDEX clips_track_start ON clips(track_id, timeline_start_us)',
     );
+  }
+
+  static Future<void> _createV3(Database db) async {
+    await db.execute('''
+      CREATE TABLE clip_effects (
+        clip_id TEXT PRIMARY KEY,
+        track_id TEXT NOT NULL,
+        preset TEXT NOT NULL,
+        intensity REAL NOT NULL DEFAULT 1,
+        FOREIGN KEY(clip_id) REFERENCES clips(id) ON DELETE CASCADE,
+        FOREIGN KEY(track_id) REFERENCES tracks(id) ON DELETE CASCADE
+      )
+    ''');
   }
 }
