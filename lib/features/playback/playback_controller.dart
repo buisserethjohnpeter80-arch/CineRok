@@ -10,11 +10,10 @@ import '../../models/sequence.dart';
 
 class CineRokPlaybackController extends ChangeNotifier {
   CineRokPlaybackController({
-    required Sequence sequence,
+    required this.sequence,
     required List<Clip> clips,
     required this.media,
-  }) : sequence = sequence,
-       clips = List<Clip>.unmodifiable(clips);
+  }) : clips = List<Clip>.unmodifiable(clips);
 
   Sequence sequence;
   List<Clip> clips;

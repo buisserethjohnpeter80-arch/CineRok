@@ -148,13 +148,14 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
         leading: IconButton(
           tooltip: 'Back',
           onPressed: () async {
+            final navigator = Navigator.of(context);
             await _playback?.pause();
             await widget.projectService.timelineRepository?.savePlayhead(
               widget.project.id,
               _playback?.playheadUs ?? 0,
             );
             if (!mounted) return;
-            Navigator.pop(context);
+            navigator.pop();
           },
           icon: const Icon(Icons.arrow_back, size: 21),
         ),
