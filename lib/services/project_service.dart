@@ -26,6 +26,65 @@ class ProjectService {
     return [for (final project in projects) ...project.media];
   }
 
+  Future<List<MediaAsset>> addMediaToProject(
+    Project project,
+    List<SelectedMedia> selection,
+  ) async {
+    if (selection.isEmpty) return const [];
+    final directory = await _projectDirectory(project.id);
+    await directory.create(recursive: true);
+    final added = <MediaAsset>[];
+    final copiedFiles = <File>[];
+    final nowUs = DateTime.now().microsecondsSinceEpoch;
+    try {
+      for (var index = 0; index < selection.length; index++) {
+        final selected = selection[index];
+        final order = project.media.length + index;
+        final assetId = '${project.id}_${nowUs}_$index';
+        final file = await File(selected.sourcePath).copy(
+          path.join(
+            directory.path,
+            '${order}_${nowUs}_${path.basename(selected.name)}',
+          ),
+        );
+        copiedFiles.add(file);
+        int? durationMs;
+        if (selected.type == MediaType.video ||
+            selected.type == MediaType.audio) {
+          final controller = VideoPlayerController.file(file);
+          try {
+            try {
+              await controller.initialize();
+              durationMs = controller.value.duration.inMilliseconds;
+            } catch (_) {
+              durationMs = null;
+            }
+          } finally {
+            await controller.dispose();
+          }
+        }
+        added.add(
+          MediaAsset(
+            id: assetId,
+            projectId: project.id,
+            path: file.path,
+            name: selected.name,
+            type: selected.type,
+            order: order,
+            durationMs: durationMs,
+          ),
+        );
+      }
+      await _repository.addMediaAssets(project.id, added, DateTime.now());
+      return added;
+    } catch (_) {
+      for (final file in copiedFiles) {
+        if (await file.exists()) await file.delete();
+      }
+      rethrow;
+    }
+  }
+
   Future<Project> createProject(List<SelectedMedia> selection) async {
     if (selection.isEmpty) {
       throw ArgumentError('A project needs at least one selected media file.');

@@ -1,5 +1,6 @@
 import 'package:cinerok/core/app.dart';
 import 'package:cinerok/models/project.dart';
+import 'package:cinerok/models/media_asset.dart';
 import 'package:cinerok/services/project_repository.dart';
 import 'package:cinerok/services/project_service.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -16,6 +17,13 @@ class _EmptyProjectRepository implements ProjectRepository {
 
   @override
   Future<void> saveProject(Project project) async {}
+
+  @override
+  Future<void> addMediaAssets(
+    String projectId,
+    List<MediaAsset> assets,
+    DateTime updatedAt,
+  ) async {}
 
   @override
   Future<void> updateProjectName(

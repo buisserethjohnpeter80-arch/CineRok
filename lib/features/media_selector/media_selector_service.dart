@@ -34,11 +34,13 @@ class MediaSelectorService {
 
   final ImagePicker _imagePicker;
 
-  Future<List<SelectedMedia>?> pickProjectMedia() async {
+  Future<List<SelectedMedia>?> pickProjectMedia({
+    bool allowMultiple = true,
+  }) async {
     final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: _allowedExtensions,
-      allowMultiple: true,
+      allowMultiple: allowMultiple,
       withData: false,
     );
     if (result == null) return null;

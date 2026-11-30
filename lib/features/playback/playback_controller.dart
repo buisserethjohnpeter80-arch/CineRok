@@ -21,7 +21,7 @@ class CineRokPlaybackController extends ChangeNotifier {
   Sequence sequence;
   List<Clip> clips;
   List<Track> tracks;
-  final List<MediaAsset> media;
+  List<MediaAsset> media;
   final Map<String, VideoPlayerController> _audioPlayers = {};
   Set<String> _activeAudioIds = {};
   bool _syncingAudio = false;
@@ -43,6 +43,11 @@ class CineRokPlaybackController extends ChangeNotifier {
 
   void updateClips(List<Clip> updatedClips) {
     clips = List<Clip>.unmodifiable(updatedClips);
+    notifyListeners();
+  }
+
+  void updateMedia(List<MediaAsset> updatedMedia) {
+    media = List<MediaAsset>.unmodifiable(updatedMedia);
     notifyListeners();
   }
 

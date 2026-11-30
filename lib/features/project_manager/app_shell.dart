@@ -77,6 +77,7 @@ class _AppShellState extends State<AppShell> {
           builder: (_) => VideoEditorScreen(
             project: project,
             projectService: widget.projectService,
+            mediaSelector: widget.mediaSelector,
           ),
         ),
       );
@@ -97,6 +98,7 @@ class _AppShellState extends State<AppShell> {
         builder: (_) => VideoEditorScreen(
           project: currentProject,
           projectService: widget.projectService,
+          mediaSelector: widget.mediaSelector,
         ),
       ),
     );

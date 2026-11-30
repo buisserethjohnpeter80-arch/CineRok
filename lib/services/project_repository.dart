@@ -8,6 +8,11 @@ abstract interface class ProjectRepository {
   Future<List<Project>> getProjects();
   Future<Project?> getProject(String id);
   Future<void> saveProject(Project project);
+  Future<void> addMediaAssets(
+    String projectId,
+    List<MediaAsset> assets,
+    DateTime updatedAt,
+  );
   Future<void> updateProjectName(String id, String name, DateTime updatedAt);
   Future<void> deleteProject(String id);
 }
@@ -66,6 +71,29 @@ class SqliteProjectRepository implements ProjectRepository {
         conflictAlgorithm: ConflictAlgorithm.abort,
       );
       for (final asset in project.media) {
+        await transaction.insert('project_media', asset.toMap());
+      }
+    });
+  }
+
+  @override
+  Future<void> addMediaAssets(
+    String projectId,
+    List<MediaAsset> assets,
+    DateTime updatedAt,
+  ) async {
+    final db = _database.database;
+    await db.transaction((transaction) async {
+      final updated = await transaction.update(
+        'projects',
+        {'updated_at': updatedAt.millisecondsSinceEpoch},
+        where: 'id = ?',
+        whereArgs: [projectId],
+      );
+      if (updated != 1) {
+        throw StateError('Project $projectId no longer exists.');
+      }
+      for (final asset in assets) {
         await transaction.insert('project_media', asset.toMap());
       }
     });

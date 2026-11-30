@@ -193,6 +193,21 @@ class TimelineRepository {
     });
   }
 
+  Future<void> insertClipAndShift(Clip clip, List<Clip> shiftedClips) async {
+    final db = _database.database;
+    await db.transaction((tx) async {
+      await tx.insert('clips', clip.toMap());
+      for (final shifted in shiftedClips) {
+        await tx.update(
+          'clips',
+          {'timeline_start_us': shifted.timelineStartUs},
+          where: 'id = ?',
+          whereArgs: [shifted.id],
+        );
+      }
+    });
+  }
+
   Future<void> saveDuration(String sequenceId, int durationUs) async {
     await _database.database.update(
       'sequences',
