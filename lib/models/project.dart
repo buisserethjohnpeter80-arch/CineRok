@@ -11,6 +11,8 @@ class Project {
     required this.media,
     this.durationMs,
     this.thumbnailPath,
+    this.aspectRatio = 'original',
+    this.playheadUs = 0,
   });
 
   final String id;
@@ -20,6 +22,8 @@ class Project {
   final List<MediaAsset> media;
   final int? durationMs;
   final String? thumbnailPath;
+  final String aspectRatio;
+  final int playheadUs;
 
   String get durationLabel {
     if (durationMs == null) return '--:--';
@@ -43,6 +47,8 @@ class Project {
     'updated_at': updatedAt.millisecondsSinceEpoch,
     'duration_ms': durationMs,
     'thumbnail_path': thumbnailPath,
+    'aspect_ratio': aspectRatio,
+    'playhead_us': playheadUs,
   };
 
   factory Project.fromMap(
@@ -56,5 +62,7 @@ class Project {
     durationMs: map['duration_ms'] as int?,
     thumbnailPath: map['thumbnail_path'] as String?,
     media: media,
+    aspectRatio: (map['aspect_ratio'] as String?) ?? 'original',
+    playheadUs: (map['playhead_us'] as int?) ?? 0,
   );
 }

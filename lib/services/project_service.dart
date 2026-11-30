@@ -9,11 +9,13 @@ import '../features/media_selector/selected_media.dart';
 import '../models/media_asset.dart';
 import '../models/project.dart';
 import 'project_repository.dart';
+import 'timeline_repository.dart';
 
 class ProjectService {
-  const ProjectService(this._repository);
+  const ProjectService(this._repository, {this.timelineRepository});
 
   final ProjectRepository _repository;
+  final TimelineRepository? timelineRepository;
 
   Future<List<Project>> getProjects() => _repository.getProjects();
 
@@ -47,17 +49,23 @@ class ProjectService {
             .copy(path.join(projectDirectory.path, '${index}_$safeName'));
 
         int? durationMs;
-        if (selected.type == MediaType.video) {
-          hasVideo = true;
+        if (selected.type == MediaType.video ||
+            selected.type == MediaType.audio) {
+          if (selected.type == MediaType.video) hasVideo = true;
           final controller = VideoPlayerController.file(storedFile);
           try {
-            await controller.initialize();
-            durationMs = controller.value.duration.inMilliseconds;
+            try {
+              await controller.initialize();
+              durationMs = controller.value.duration.inMilliseconds;
+            } catch (_) {
+              // Keep importing the project even if one media decoder fails.
+              durationMs = null;
+            }
           } finally {
             await controller.dispose();
           }
-          if (durationMs > 0) {
-            totalVideoDuration += durationMs;
+          if ((durationMs ?? 0) > 0) {
+            totalVideoDuration += durationMs!;
           } else {
             hasUnknownVideoDuration = true;
           }
@@ -93,6 +101,7 @@ class ProjectService {
         thumbnailPath: thumbnailPath,
       );
       await _repository.saveProject(project);
+      await timelineRepository?.createInitial(project);
       return project;
     } catch (_) {
       if (await projectDirectory.exists()) {
@@ -155,8 +164,11 @@ class ProjectService {
         media: media,
         durationMs: original.durationMs,
         thumbnailPath: thumbnail,
+        aspectRatio: original.aspectRatio,
+        playheadUs: original.playheadUs,
       );
       await _repository.saveProject(copy);
+      await timelineRepository?.duplicate(original, copy);
       return copy;
     } catch (_) {
       if (await targetDirectory.exists()) {

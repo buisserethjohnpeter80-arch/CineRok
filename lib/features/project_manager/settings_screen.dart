@@ -21,7 +21,7 @@ class SettingsScreen extends StatelessWidget {
           _SettingsRow(
             icon: Icons.info_outline,
             title: 'CineRok',
-            subtitle: 'Version 0.1.0',
+            subtitle: 'Version 0.2.0',
           ),
         ],
       ),

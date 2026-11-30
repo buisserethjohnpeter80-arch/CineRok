@@ -1,10 +1,10 @@
 # CineRok
 
-CineRok v0.1.0 is a local-first, mobile video project manager built with Flutter.
+CineRok v0.2.0 is a local-first, mobile video project manager and editor foundation built with Flutter.
 It follows the supplied dark, orange-accented mobile editor reference and starts
 with Android while retaining Flutter's iOS target.
 
-## What works in v0.1.0
+## What works in v0.2.0
 
 - Create a project by selecting multiple videos, images, and audio files from
   the native file picker. The picker result order is saved as the project's
@@ -15,7 +15,10 @@ with Android while retaining Flutter's iOS target.
 - Open projects, rename them, duplicate them, and delete them with their
   imported files.
 - View project media and enter an editor foundation that shows the saved media
-  without pretending to provide editing or export.
+  with real video preview, play/pause/seek controls, aspect ratios, and a
+  persistent interactive timeline.
+- Open projects with a timeline sequence, preview video and image clips, and
+  move compatible clips with timeline snapping.
 
 Cancelling the picker or recording flow does not create a project. No sample
 projects, user accounts, cloud services, editing engine, or export implementation

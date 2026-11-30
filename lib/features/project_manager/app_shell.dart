@@ -74,7 +74,10 @@ class _AppShellState extends State<AppShell> {
       if (!mounted) return;
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
-          builder: (_) => VideoEditorScreen(project: project),
+          builder: (_) => VideoEditorScreen(
+            project: project,
+            projectService: widget.projectService,
+          ),
         ),
       );
       if (mounted) await _reload();
@@ -91,7 +94,10 @@ class _AppShellState extends State<AppShell> {
     }
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => VideoEditorScreen(project: currentProject),
+        builder: (_) => VideoEditorScreen(
+          project: currentProject,
+          projectService: widget.projectService,
+        ),
       ),
     );
     if (mounted) await _reload();
