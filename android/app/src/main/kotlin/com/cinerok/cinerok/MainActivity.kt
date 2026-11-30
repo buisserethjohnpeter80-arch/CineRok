@@ -154,7 +154,7 @@ class MainActivity : FlutterActivity() {
             }
             val outputDirectory = File(filesDir, "exports").apply { mkdirs() }
             val output = File(outputDirectory, "CineRok-${System.currentTimeMillis()}.mp4")
-            val composition = Composition.Builder(*sequences.toTypedArray()).build()
+            val composition = Composition.Builder(sequences).build()
             val transformer = Transformer.Builder(this)
                 .setVideoMimeType(MimeTypes.VIDEO_H264)
                 .setAudioMimeType(MimeTypes.AUDIO_AAC)
