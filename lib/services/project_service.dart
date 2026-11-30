@@ -1,0 +1,204 @@
+import 'dart:io';
+import 'dart:math';
+
+import 'package:path/path.dart' as path;
+import 'package:path_provider/path_provider.dart';
+import 'package:video_player/video_player.dart';
+import 'package:video_thumbnail/video_thumbnail.dart';
+
+import '../features/media_selector/selected_media.dart';
+import '../models/media_asset.dart';
+import '../models/project.dart';
+import 'project_repository.dart';
+
+class ProjectService {
+  const ProjectService(this._repository);
+
+  final ProjectRepository _repository;
+
+  Future<List<Project>> getProjects() => _repository.getProjects();
+
+  Future<Project?> getProject(String id) => _repository.getProject(id);
+
+  Future<List<MediaAsset>> getAllMedia() async {
+    final projects = await _repository.getProjects();
+    return [for (final project in projects) ...project.media];
+  }
+
+  Future<Project> createProject(List<SelectedMedia> selection) async {
+    if (selection.isEmpty) {
+      throw ArgumentError('A project needs at least one selected media file.');
+    }
+
+    final id = _newProjectId();
+    final projectDirectory = await _projectDirectory(id);
+    await projectDirectory.create(recursive: true);
+
+    try {
+      final media = <MediaAsset>[];
+      int totalVideoDuration = 0;
+      var hasUnknownVideoDuration = false;
+      var hasVideo = false;
+      String? thumbnailPath;
+
+      for (var index = 0; index < selection.length; index++) {
+        final selected = selection[index];
+        final safeName = path.basename(selected.name);
+        final storedFile = await File(selected.sourcePath)
+            .copy(path.join(projectDirectory.path, '${index}_$safeName'));
+
+        int? durationMs;
+        if (selected.type == MediaType.video) {
+          hasVideo = true;
+          final controller = VideoPlayerController.file(storedFile);
+          try {
+            await controller.initialize();
+            durationMs = controller.value.duration.inMilliseconds;
+          } finally {
+            await controller.dispose();
+          }
+          if (durationMs > 0) {
+            totalVideoDuration += durationMs;
+          } else {
+            hasUnknownVideoDuration = true;
+          }
+        }
+
+        if (thumbnailPath == null && selected.type == MediaType.image) {
+          thumbnailPath = storedFile.path;
+        } else if (thumbnailPath == null && selected.type == MediaType.video) {
+          thumbnailPath = await VideoThumbnail.thumbnailFile(
+            video: storedFile.path,
+            thumbnailPath: path.join(projectDirectory.path, 'thumbnail.jpg'),
+            imageFormat: ImageFormat.JPEG,
+            maxWidth: 480,
+            quality: 80,
+          );
+        }
+
+        media.add(
+          MediaAsset(
+            id: '${id}_$index',
+            projectId: id,
+            path: storedFile.path,
+            name: selected.name,
+            type: selected.type,
+            order: index,
+            durationMs: durationMs,
+          ),
+        );
+      }
+
+      final now = DateTime.now();
+      final project = Project(
+        id: id,
+        name: _defaultProjectName(now),
+        createdAt: now,
+        updatedAt: now,
+        media: media,
+        durationMs: !hasVideo || hasUnknownVideoDuration
+            ? null
+            : totalVideoDuration,
+        thumbnailPath: thumbnailPath,
+      );
+      await _repository.saveProject(project);
+      return project;
+    } catch (_) {
+      if (await projectDirectory.exists()) {
+        await projectDirectory.delete(recursive: true);
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> renameProject(String id, String newName) async {
+    final trimmedName = newName.trim();
+    if (trimmedName.isEmpty) {
+      throw ArgumentError.value(newName, 'newName', 'Name cannot be empty.');
+    }
+    await _repository.updateProjectName(id, trimmedName, DateTime.now());
+  }
+
+  Future<Project> duplicateProject(Project original) async {
+    final id = _newProjectId();
+    final targetDirectory = await _projectDirectory(id);
+    await targetDirectory.create(recursive: true);
+
+    try {
+      final media = <MediaAsset>[];
+      for (final asset in original.media) {
+        final copiedFile = await File(asset.path).copy(
+          path.join(
+            targetDirectory.path,
+            '${asset.order}_${path.basename(asset.path)}',
+          ),
+        );
+        media.add(
+          MediaAsset(
+            id: '${id}_${asset.order}',
+            projectId: id,
+            path: copiedFile.path,
+            name: asset.name,
+            type: asset.type,
+            order: asset.order,
+            durationMs: asset.durationMs,
+          ),
+        );
+      }
+      final thumbnail = original.thumbnailPath == null
+          ? null
+          : path.join(
+              targetDirectory.path,
+              path.basename(original.thumbnailPath!),
+            );
+      if (thumbnail != null) {
+        await File(original.thumbnailPath!).copy(thumbnail);
+      }
+
+      final now = DateTime.now();
+      final copy = Project(
+        id: id,
+        name: '${original.name} copy',
+        createdAt: now,
+        updatedAt: now,
+        media: media,
+        durationMs: original.durationMs,
+        thumbnailPath: thumbnail,
+      );
+      await _repository.saveProject(copy);
+      return copy;
+    } catch (_) {
+      if (await targetDirectory.exists()) {
+        await targetDirectory.delete(recursive: true);
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> deleteProject(Project project) async {
+    await _repository.deleteProject(project.id);
+    final directory = await _projectDirectory(project.id);
+    if (await directory.exists()) {
+      await directory.delete(recursive: true);
+    }
+  }
+
+  Future<Directory> _projectDirectory(String id) async {
+    final documents = await getApplicationDocumentsDirectory();
+    return Directory(path.join(documents.path, 'CineRok', 'projects', id));
+  }
+
+  String _newProjectId() =>
+      '${DateTime.now().microsecondsSinceEpoch}-${Random.secure().nextInt(0x7fffffff)}';
+
+  String _defaultProjectName(DateTime createdAt) {
+    final date = createdAt.toLocal();
+    final dateLabel =
+        '${date.year}-${date.month.toString().padLeft(2, '0')}-'
+        '${date.day.toString().padLeft(2, '0')}';
+    final timeLabel =
+        '${date.hour.toString().padLeft(2, '0')}-'
+        '${date.minute.toString().padLeft(2, '0')}';
+    return 'Untitled $dateLabel $timeLabel';
+  }
+}

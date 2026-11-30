@@ -1,30 +1,58 @@
 # CineRok
 
-CineRok se yon baz aplikasyon mobil Flutter pou kreye pwojè videyo. App la gen yon premye ekran akèy an kreyòl ayisyen, epi yon pake C++ separe pou efè imaj ki mande plis pèfòmans.
+CineRok v0.1.0 is a local-first, mobile video project manager built with Flutter.
+It follows the supplied dark, orange-accented mobile editor reference and starts
+with Android while retaining Flutter's iOS target.
 
-## Teknoloji
+## What works in v0.1.0
 
-- Flutter ak Dart pou koòdone mobil la.
-- C++17 ak Dart FFI pou tretman imaj natif la (`packages/cinerok_effects`).
-- GitHub Actions pou build Android ak iOS.
+- Create a project by selecting multiple videos, images, and audio files from
+  the native file picker. The picker result order is saved as the project's
+  media order.
+- Record a video with the device camera and start a project from that recording.
+- Keep project metadata in SQLite and copy imported media into app-private
+  documents storage so projects remain available after restarting the app.
+- Open projects, rename them, duplicate them, and delete them with their
+  imported files.
+- View project media and enter an editor foundation that shows the saved media
+  without pretending to provide editing or export.
 
-## Kòmanse lokalman
+Cancelling the picker or recording flow does not create a project. No sample
+projects, user accounts, cloud services, editing engine, or export implementation
+are included.
+
+## Structure
+
+- `lib/core`: app composition and navigation.
+- `lib/theme`: CineRok colors and typography.
+- `lib/models`: project and imported media records.
+- `lib/services`: SQLite repository and project/media file lifecycle.
+- `lib/features/project_manager`: project list, project actions, profile, settings.
+- `lib/features/media_selector`: native file and camera selection.
+- `lib/features/media_library`: local imported media list.
+- `lib/features/video_editor` and `lib/features/timeline`: editor foundation.
+- `lib/features/export_manager`: reserved for a later export implementation.
+- `lib/native_bridge`: boundary reserved for future native integrations; no
+  C++ engine is connected in this release.
+
+## Run locally
+
+Use Flutter 3.47.7 with Dart 3.13.5. Dependency versions are pinned in
+`pubspec.yaml`, and `pubspec.lock` records the resolved transitive dependencies.
 
 ```sh
 flutter pub get
+flutter analyze lib test
+flutter test
 flutter run
 ```
 
-Pou konstwi Android:
+Build a release APK:
 
 ```sh
 flutter build apk --release
 ```
 
-Workflow GitHub Actions lan lanse sou push oswa pull request pou branch `main`, epi li disponib tou nan `workflow_dispatch`. Li mete APK Android ak build iOS san siyati kòm artifacts.
-
-## Efè natif
-
-`packages/cinerok_effects` gen yon premye efè C++ ki aplike yon ton cho dirèkteman sou yon buffer RGBA. Pou gwo imaj oswa kad videyo, rele fonksyon sa a sou yon worker isolate pou pwosesis la pa bloke koòdone a.
-
-Ekran aktyèl la se baz UI a. Enpòtasyon videyo, preview videyo, timeline, efè vizyèl sou klip, ak ekspòtasyon videyo poko konekte.
+GitHub Actions runs dependency resolution, analysis, tests, and an Android
+release build on pushes and pull requests to `main`. The APK is uploaded as the
+`cinerok-android-apk` workflow artifact.
