@@ -43,7 +43,7 @@ class TimelineEngine {
       TrackType.effects => clip.type == ClipType.effect,
     };
     if (!compatible) return false;
-    final newEndUs = newStartUs + clip.durationUs;
+    final newEndUs = newStartUs + clip.timelineDurationUs;
     for (final other in trackClips) {
       if (other.id == clip.id) continue;
       if (newStartUs < other.timelineEndUs &&

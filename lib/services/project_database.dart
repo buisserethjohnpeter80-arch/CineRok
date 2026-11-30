@@ -10,12 +10,13 @@ class ProjectDatabase {
     final databasePath = path.join(await getDatabasesPath(), 'cinerok.db');
     final database = await openDatabase(
       databasePath,
-      version: 3,
+      version: 4,
       onConfigure: (db) async => db.execute('PRAGMA foreign_keys = ON'),
       onCreate: (db, version) async {
         await _createV1(db);
         await _createV2(db);
         await _createV3(db);
+        await _createV4(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
@@ -30,6 +31,7 @@ class ProjectDatabase {
           await _createV2(db);
         }
         if (oldVersion < 3) await _createV3(db);
+        if (oldVersion < 4) await _createV4(db);
       },
     );
     return ProjectDatabase._(database);
@@ -120,5 +122,26 @@ class ProjectDatabase {
         FOREIGN KEY(track_id) REFERENCES tracks(id) ON DELETE CASCADE
       )
     ''');
+  }
+
+  static Future<void> _createV4(Database db) async {
+    await db.execute(
+      'ALTER TABLE clips ADD COLUMN volume REAL NOT NULL DEFAULT 1',
+    );
+    await db.execute(
+      'ALTER TABLE clips ADD COLUMN speed REAL NOT NULL DEFAULT 1',
+    );
+    await db.execute(
+      'ALTER TABLE clips ADD COLUMN crop_scale REAL NOT NULL DEFAULT 1',
+    );
+    await db.execute(
+      'ALTER TABLE clips ADD COLUMN opacity REAL NOT NULL DEFAULT 1',
+    );
+    await db.execute(
+      'ALTER TABLE clips ADD COLUMN rotation_degrees INTEGER NOT NULL DEFAULT 0',
+    );
+    await db.execute(
+      'ALTER TABLE clips ADD COLUMN is_reversed INTEGER NOT NULL DEFAULT 0',
+    );
   }
 }

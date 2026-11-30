@@ -208,6 +208,55 @@ class TimelineRepository {
     });
   }
 
+  Future<void> insertClip(Clip clip) async {
+    await _database.database.insert('clips', clip.toMap());
+  }
+
+  Future<void> deleteClip(String clipId) async {
+    await _database.database.delete(
+      'clips',
+      where: 'id = ?',
+      whereArgs: [clipId],
+    );
+  }
+
+  Future<void> saveClipAndMoves(Clip clip, List<Clip> shiftedClips) async {
+    final db = _database.database;
+    final values = clip.toMap()
+      ..remove('id')
+      ..remove('media_asset_id')
+      ..remove('type')
+      ..remove('name');
+    await db.transaction((tx) async {
+      await tx.update('clips', values, where: 'id = ?', whereArgs: [clip.id]);
+      for (final shifted in shiftedClips) {
+        await tx.update(
+          'clips',
+          {'timeline_start_us': shifted.timelineStartUs},
+          where: 'id = ?',
+          whereArgs: [shifted.id],
+        );
+      }
+    });
+  }
+
+  Future<void> splitClip(Clip firstHalf, Clip secondHalf) async {
+    final db = _database.database;
+    await db.transaction((tx) async {
+      await tx.update(
+        'clips',
+        {
+          'timeline_start_us': firstHalf.timelineStartUs,
+          'source_in_us': firstHalf.sourceInUs,
+          'source_out_us': firstHalf.sourceOutUs,
+        },
+        where: 'id = ?',
+        whereArgs: [firstHalf.id],
+      );
+      await tx.insert('clips', secondHalf.toMap());
+    });
+  }
+
   Future<void> saveDuration(String sequenceId, int durationUs) async {
     await _database.database.update(
       'sequences',
@@ -311,7 +360,23 @@ class TimelineRepository {
           );
         }
       }
-      final name = '${_trackPrefix(type)}${siblings.length + 1}';
+      final prefix = _trackPrefix(type);
+      final usedNumbers = siblings
+          .map(
+            (item) => item.name.startsWith(prefix)
+                ? int.tryParse(item.name.substring(prefix.length))
+                : null,
+          )
+          .whereType<int>()
+          .toSet();
+      var nextNumber = usedNumbers.isEmpty
+          ? 1
+          : usedNumbers.reduce((left, right) => left > right ? left : right) +
+                1;
+      while (usedNumbers.contains(nextNumber)) {
+        nextNumber++;
+      }
+      final name = '$prefix$nextNumber';
       track = Track(
         id: '${sequence.id}_${type.name}_${DateTime.now().microsecondsSinceEpoch}',
         sequenceId: sequence.id,
@@ -353,6 +418,15 @@ class TimelineRepository {
     await _database.database.update(
       'tracks',
       {'is_muted': isMuted ? 1 : 0},
+      where: 'id = ?',
+      whereArgs: [track.id],
+    );
+  }
+
+  Future<void> updateTrackVisibility(Track track, bool isVisible) async {
+    await _database.database.update(
+      'tracks',
+      {'is_visible': isVisible ? 1 : 0},
       where: 'id = ?',
       whereArgs: [track.id],
     );

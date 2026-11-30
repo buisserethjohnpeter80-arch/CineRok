@@ -25,6 +25,7 @@ class ExportManager {
       final track = tracks.where((item) => item.id == clip.trackId).firstOrNull;
       return track != null &&
           !track.isMuted &&
+          (track.type != TrackType.video || track.isVisible) &&
           (clip.type == ClipType.video ||
               clip.type == ClipType.image ||
               clip.type == ClipType.audio);
@@ -42,6 +43,12 @@ class ExportManager {
           'timelineStartUs': clip.timelineStartUs,
           'sourceInUs': clip.sourceInUs,
           'sourceOutUs': clip.sourceOutUs,
+          'volume': clip.volume,
+          'speed': clip.speed,
+          'cropScale': clip.cropScale,
+          'opacity': clip.opacity,
+          'rotationDegrees': clip.rotationDegrees,
+          'isReversed': clip.isReversed,
           'effect': clipEffects[clip.id] ?? 'none',
         },
     ];

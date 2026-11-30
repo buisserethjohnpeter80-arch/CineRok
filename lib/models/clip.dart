@@ -1,4 +1,3 @@
-
 enum ClipType { video, image, audio, text, effect }
 
 class Clip {
@@ -11,6 +10,12 @@ class Clip {
     required this.timelineStartUs,
     required this.sourceInUs,
     required this.sourceOutUs,
+    this.volume = 1,
+    this.speed = 1,
+    this.cropScale = 1,
+    this.opacity = 1,
+    this.rotationDegrees = 0,
+    this.isReversed = false,
   });
 
   final String id;
@@ -21,15 +26,22 @@ class Clip {
   final int timelineStartUs;
   final int sourceInUs;
   final int sourceOutUs;
+  final double volume;
+  final double speed;
+  final double cropScale;
+  final double opacity;
+  final int rotationDegrees;
+  final bool isReversed;
 
   int get durationUs => sourceOutUs - sourceInUs;
-  int get timelineEndUs => timelineStartUs + durationUs;
+  int get timelineDurationUs => (durationUs / speed).round();
+  int get timelineEndUs => timelineStartUs + timelineDurationUs;
 
   bool containsTimelinePosition(int positionUs) =>
       positionUs >= timelineStartUs && positionUs < timelineEndUs;
 
   int sourcePositionUs(int playheadUs) =>
-      sourceInUs + (playheadUs - timelineStartUs);
+      sourceInUs + ((playheadUs - timelineStartUs) * speed).round();
 
   Map<String, Object?> toMap() => {
     'id': id,
@@ -40,6 +52,12 @@ class Clip {
     'timeline_start_us': timelineStartUs,
     'source_in_us': sourceInUs,
     'source_out_us': sourceOutUs,
+    'volume': volume,
+    'speed': speed,
+    'crop_scale': cropScale,
+    'opacity': opacity,
+    'rotation_degrees': rotationDegrees,
+    'is_reversed': isReversed ? 1 : 0,
   };
 
   factory Clip.fromMap(Map<String, Object?> map) => Clip(
@@ -51,16 +69,41 @@ class Clip {
     timelineStartUs: map['timeline_start_us']! as int,
     sourceInUs: map['source_in_us']! as int,
     sourceOutUs: map['source_out_us']! as int,
+    volume: (map['volume'] as num?)?.toDouble() ?? 1,
+    speed: (map['speed'] as num?)?.toDouble() ?? 1,
+    cropScale: (map['crop_scale'] as num?)?.toDouble() ?? 1,
+    opacity: (map['opacity'] as num?)?.toDouble() ?? 1,
+    rotationDegrees: (map['rotation_degrees'] as num?)?.toInt() ?? 0,
+    isReversed: map['is_reversed'] == 1,
   );
 
-  Clip copyWith({String? trackId, int? timelineStartUs}) => Clip(
-    id: id,
+  Clip copyWith({
+    String? id,
+    String? trackId,
+    String? name,
+    int? timelineStartUs,
+    int? sourceInUs,
+    int? sourceOutUs,
+    double? volume,
+    double? speed,
+    double? cropScale,
+    double? opacity,
+    int? rotationDegrees,
+    bool? isReversed,
+  }) => Clip(
+    id: id ?? this.id,
     trackId: trackId ?? this.trackId,
     mediaAssetId: mediaAssetId,
     type: type,
-    name: name,
+    name: name ?? this.name,
     timelineStartUs: timelineStartUs ?? this.timelineStartUs,
-    sourceInUs: sourceInUs,
-    sourceOutUs: sourceOutUs,
+    sourceInUs: sourceInUs ?? this.sourceInUs,
+    sourceOutUs: sourceOutUs ?? this.sourceOutUs,
+    volume: volume ?? this.volume,
+    speed: speed ?? this.speed,
+    cropScale: cropScale ?? this.cropScale,
+    opacity: opacity ?? this.opacity,
+    rotationDegrees: rotationDegrees ?? this.rotationDegrees,
+    isReversed: isReversed ?? this.isReversed,
   );
 }

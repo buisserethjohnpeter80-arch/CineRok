@@ -14,7 +14,13 @@ import java.io.FileOutputStream
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.audio.DefaultGainProvider
+import androidx.media3.common.audio.GainProcessor
+import androidx.media3.common.audio.SpeedProvider
+import androidx.media3.effect.AlphaScale
+import androidx.media3.effect.Crop
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.ScaleAndRotateTransformation
 import androidx.media3.effect.RgbFilter
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
@@ -110,14 +116,16 @@ class MainActivity : FlutterActivity() {
                     val startUs = (clip["timelineStartUs"] as Number).toLong()
                     val sourceInUs = (clip["sourceInUs"] as Number).toLong()
                     val sourceOutUs = (clip["sourceOutUs"] as Number).toLong()
-                    val durationUs = sourceOutUs - sourceInUs
+                    val speed = ((clip["speed"] as? Number)?.toFloat() ?: 1f)
+                        .coerceIn(0.25f, 4f)
+                    val durationUs = ((sourceOutUs - sourceInUs) / speed).toLong()
                     if (startUs > cursorUs) sequenceBuilder.addGap(startUs - cursorUs)
                     val path = clip["path"] as String
                     val type = clip["type"] as String
                     val mediaItem = if (type == "image") {
                         MediaItem.Builder()
                             .setUri(Uri.fromFile(File(path)))
-                            .setImageDurationMs(durationUs / 1000)
+                            .setImageDurationMs((sourceOutUs - sourceInUs) / 1000)
                             .build()
                     } else {
                         MediaItem.Builder()
@@ -131,17 +139,47 @@ class MainActivity : FlutterActivity() {
                             .build()
                     }
                     val preset = clip["effect"] as? String ?: "none"
-                    val effects = when (preset) {
-                        "noir" -> listOf(RgbFilter.createGrayscaleFilter())
-                        "negative" -> listOf(RgbFilter.createInvertedFilter())
-                        else -> emptyList()
+                    val effects = mutableListOf<androidx.media3.common.Effect>()
+                    val cropScale = ((clip["cropScale"] as? Number)?.toFloat() ?: 1f)
+                        .coerceIn(1f, 3f)
+                    if (cropScale > 1f) {
+                        val edge = 1f / cropScale
+                        effects.add(Crop(-edge, edge, -edge, edge))
+                    }
+                    val rotation = (clip["rotationDegrees"] as? Number)?.toFloat() ?: 0f
+                    if (rotation % 360f != 0f) {
+                        effects.add(
+                            ScaleAndRotateTransformation.Builder()
+                                .setRotationDegrees(rotation)
+                                .build(),
+                        )
+                    }
+                    val opacity = ((clip["opacity"] as? Number)?.toFloat() ?: 1f)
+                        .coerceIn(0f, 1f)
+                    if (opacity < 1f) effects.add(AlphaScale(opacity))
+                    when (preset) {
+                        "noir" -> effects.add(RgbFilter.createGrayscaleFilter())
+                        "negative" -> effects.add(RgbFilter.createInvertedFilter())
+                    }
+                    val volume = ((clip["volume"] as? Number)?.toFloat() ?: 1f)
+                        .coerceIn(0f, 1f)
+                    val audioProcessors = if (volume < 1f) {
+                        listOf(GainProcessor(DefaultGainProvider.Builder(volume).build()))
+                    } else {
+                        emptyList()
                     }
                     val builder = EditedMediaItem.Builder(mediaItem)
                         .setRemoveAudio(false)
                         .setRemoveVideo(isAudioTrack)
+                    if (speed != 1f) {
+                        builder.setSpeed(object : SpeedProvider {
+                            override fun getSpeed(timeUs: Long): Float = speed
+                            override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
+                        })
+                    }
                     if (type == "image") builder.setFrameRate(30)
-                    if (effects.isNotEmpty()) {
-                        builder.setEffects(Effects(emptyList(), effects))
+                    if (effects.isNotEmpty() || audioProcessors.isNotEmpty()) {
+                        builder.setEffects(Effects(audioProcessors, effects))
                     }
                     sequenceBuilder.addItem(builder.build())
                     cursorUs = startUs + durationUs

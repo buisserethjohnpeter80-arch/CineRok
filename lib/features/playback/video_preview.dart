@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
@@ -93,12 +94,23 @@ class VideoPreview extends StatelessWidget {
               ],
             ),
           );
+          Widget transformed = filter == null
+              ? preview
+              : ColorFiltered(colorFilter: filter, child: preview);
+          transformed = Transform.scale(
+            scale: clip?.cropScale ?? 1,
+            child: transformed,
+          );
+          transformed = Transform.rotate(
+            angle: (clip?.rotationDegrees ?? 0) * math.pi / 180,
+            child: transformed,
+          );
           return SizedBox(
             width: size.width,
             height: size.height,
-            child: filter == null
-                ? preview
-                : ColorFiltered(colorFilter: filter, child: preview),
+            child: ClipRect(
+              child: Opacity(opacity: clip?.opacity ?? 1, child: transformed),
+            ),
           );
         },
       ),
