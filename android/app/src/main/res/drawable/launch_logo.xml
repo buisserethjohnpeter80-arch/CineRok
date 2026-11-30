@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- CineRok CR monogram, full-size, for the launch screen.
+     Geometry matches cinerok-logo-e-cr.svg (paths shifted so the mark
+     starts at 0,0: subtract 348,138 from the SVG coordinates). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="260dp"
+    android:height="207dp"
+    android:viewportWidth="878"
+    android:viewportHeight="700">
+    <!-- C -->
+    <path
+        android:fillColor="#FF7826"
+        android:pathData="M363,20.3 A330,330 0 1,0 554.6,608.9 L479.6,515.3 A210,210 0 1,1 363,140.4 Z" />
+    <!-- R top bar -->
+    <path
+        android:fillColor="#FF7826"
+        android:pathData="M430,20 L662,20 L662,138 L430,138 Z" />
+    <!-- R bowl -->
+    <path
+        android:fillColor="#FF7826"
+        android:pathData="M652,20 A198,198 0 0,1 816,328 L628,328 A95,95 0 0,0 628,138 Z" />
+    <!-- R middle bar -->
+    <path
+        android:fillColor="#FF7826"
+        android:pathData="M434,328 L829,328 A180.5,180.5 0 0,1 663,437.5 L502,416 Z" />
+    <!-- R leg -->
+    <path
+        android:fillColor="#FF7826"
+        android:pathData="M502,416 L707,680 L858,680 L654,416 Z" />
+</vector>
