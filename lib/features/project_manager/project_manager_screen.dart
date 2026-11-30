@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../models/project.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/cinerok_logo.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/section_heading.dart';
 import 'project_tile.dart';
@@ -53,7 +54,7 @@ class ProjectManagerScreen extends StatelessWidget {
                     children: [
                       Row(
                         children: [
-                          const _BrandMark(),
+                          const CineRokLogo(),
                           const SizedBox(width: 11),
                           const Text(
                             'CineRok',
@@ -144,27 +145,6 @@ class ProjectManagerScreen extends StatelessWidget {
           ),
         );
       },
-    );
-  }
-}
-
-class _BrandMark extends StatelessWidget {
-  const _BrandMark();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 38,
-      height: 38,
-      decoration: BoxDecoration(
-        color: AppColors.primary,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: const Icon(
-        Icons.movie_creation_outlined,
-        color: AppColors.background,
-        size: 22,
-      ),
     );
   }
 }
