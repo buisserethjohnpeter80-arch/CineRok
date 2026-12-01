@@ -54,6 +54,72 @@ class TimelineRepository {
     return TimelineData(sequence: sequence, tracks: tracks, clips: clips);
   }
 
+  Future<void> importTimeline({
+    required Sequence sequence,
+    required List<Track> tracks,
+    required List<Clip> clips,
+    required Map<String, Map<String, String>> clipEffects,
+  }) async {
+    final db = _database.database;
+    await db.transaction((tx) async {
+      await tx.insert('sequences', sequence.toMap());
+      for (final track in tracks) {
+        await tx.insert('tracks', track.toMap());
+      }
+      for (final clip in clips) {
+        await tx.insert('clips', clip.toMap());
+      }
+      for (final entry in clipEffects.entries) {
+        await tx.insert('clip_effects', {
+          'clip_id': entry.key,
+          'track_id': entry.value['trackId'],
+          'preset': entry.value['preset'],
+        });
+      }
+    });
+  }
+
+  Future<void> restoreTimeline({
+    required String projectId,
+    required Sequence sequence,
+    required List<Track> tracks,
+    required List<Clip> clips,
+    required Map<String, String> effectsByClip,
+  }) async {
+    final db = _database.database;
+    await db.transaction((tx) async {
+      await tx.update(
+        'projects',
+        {
+          'aspect_ratio': sequence.aspectRatio,
+          'updated_at': DateTime.now().millisecondsSinceEpoch,
+        },
+        where: 'id = ?',
+        whereArgs: [projectId],
+      );
+      await tx.delete('sequences', where: 'id = ?', whereArgs: [sequence.id]);
+      await tx.insert('sequences', sequence.toMap());
+      for (final track in tracks) {
+        await tx.insert('tracks', track.toMap());
+      }
+      for (final clip in clips) {
+        await tx.insert('clips', clip.toMap());
+      }
+      final effectTrack = tracks
+          .where((track) => track.type == TrackType.effects)
+          .firstOrNull;
+      if (effectTrack != null) {
+        for (final entry in effectsByClip.entries) {
+          await tx.insert('clip_effects', {
+            'clip_id': entry.key,
+            'track_id': effectTrack.id,
+            'preset': entry.value,
+          });
+        }
+      }
+    });
+  }
+
   Future<TimelineData> createInitial(Project project) async {
     final db = _database.database;
     final sequenceId = '${project.id}_sequence';
@@ -208,6 +274,28 @@ class TimelineRepository {
     });
   }
 
+  Future<void> insertClipWithRipple({
+    required Clip insertedClip,
+    required List<Clip> updatedClips,
+    required List<Clip> addedClips,
+  }) async {
+    final db = _database.database;
+    await db.transaction((tx) async {
+      for (final clip in updatedClips) {
+        final values = clip.toMap()
+          ..remove('id')
+          ..remove('media_asset_id')
+          ..remove('type')
+          ..remove('name');
+        await tx.update('clips', values, where: 'id = ?', whereArgs: [clip.id]);
+      }
+      await tx.insert('clips', insertedClip.toMap());
+      for (final clip in addedClips) {
+        await tx.insert('clips', clip.toMap());
+      }
+    });
+  }
+
   Future<void> insertClip(Clip clip) async {
     await _database.database.insert('clips', clip.toMap());
   }
@@ -275,6 +363,23 @@ class TimelineRepository {
     return {
       for (final row in rows)
         row['clip_id']! as String: row['preset']! as String,
+    };
+  }
+
+  Future<Map<String, Map<String, String>>> loadClipEffectData(
+    String sequenceId,
+  ) async {
+    final rows = await _database.database.rawQuery(
+      'SELECT e.clip_id, e.track_id, e.preset FROM clip_effects e '
+      'JOIN tracks t ON t.id = e.track_id WHERE t.sequence_id = ?',
+      [sequenceId],
+    );
+    return {
+      for (final row in rows)
+        row['clip_id']! as String: {
+          'trackId': row['track_id']! as String,
+          'preset': row['preset']! as String,
+        },
     };
   }
 

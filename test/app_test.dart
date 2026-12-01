@@ -40,6 +40,7 @@ void main() {
     await tester.pumpWidget(
       CineRokApp(projectService: ProjectService(_EmptyProjectRepository())),
     );
+    await tester.pump(const Duration(milliseconds: 1600));
     await tester.pumpAndSettle();
 
     expect(find.text('CineRok'), findsOneWidget);

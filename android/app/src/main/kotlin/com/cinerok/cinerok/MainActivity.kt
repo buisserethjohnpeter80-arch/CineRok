@@ -4,6 +4,7 @@ import android.media.MediaMetadataRetriever
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.content.Intent
 import android.os.Environment
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.android.FlutterActivity
@@ -11,6 +12,12 @@ import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.MethodCall
 import java.io.File
 import java.io.FileOutputStream
+import java.io.ByteArrayOutputStream
+import java.util.UUID
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
+import androidx.core.content.FileProvider
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -35,6 +42,16 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "cinerok/project_transfer",
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "shareProjectBundle" -> shareProjectBundle(call, result)
+                "importProjectBundle" -> importProjectBundle(call, result)
+                else -> result.notImplemented()
+            }
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, mediaChannel)
             .setMethodCallHandler { call, result ->
                 if (call.method != "videoThumbnail") {
@@ -82,6 +99,137 @@ class MainActivity : FlutterActivity() {
                     result.error("thumbnail_failed", error.message, null)
                 }
             }
+    }
+
+    private fun shareProjectBundle(call: MethodCall, result: MethodChannel.Result) {
+        val manifest = call.argument<String>("manifestJson")
+        val fileName = call.argument<String>("fileName") ?: "CineRok.cinerok"
+        val mediaFiles = call.argument<List<Map<String, String>>>("mediaFiles").orEmpty()
+        if (manifest == null) {
+            result.error("invalid_project", "Project data is missing", null)
+            return
+        }
+        try {
+            val directory = File(cacheDir, "shared_projects").apply { mkdirs() }
+            val output = File(directory, fileName)
+            ZipOutputStream(FileOutputStream(output)).use { zip ->
+                zip.putNextEntry(ZipEntry("manifest.json"))
+                zip.write(manifest.toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+                for (media in mediaFiles) {
+                    val entryName = media["bundlePath"] ?: continue
+                    val sourcePath = media["path"] ?: continue
+                    if (!entryName.startsWith("media/") || entryName.contains("..")) {
+                        throw IllegalArgumentException("Invalid media entry name")
+                    }
+                    val source = File(sourcePath)
+                    if (!source.isFile) throw IllegalStateException("Missing media: ${source.name}")
+                    zip.putNextEntry(ZipEntry(entryName))
+                    source.inputStream().use { it.copyTo(zip) }
+                    zip.closeEntry()
+                }
+            }
+            val contentUri = FileProvider.getUriForFile(
+                this,
+                "$packageName.fileprovider",
+                output,
+            )
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/x-cinerok-project"
+                putExtra(Intent.EXTRA_STREAM, contentUri)
+                putExtra(Intent.EXTRA_SUBJECT, fileName)
+                clipData = android.content.ClipData.newUri(contentResolver, fileName, contentUri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(sendIntent, "Share CineRok Project"))
+            result.success(null)
+        } catch (error: Exception) {
+            result.error("share_project_failed", error.message, null)
+        }
+    }
+
+    private fun importProjectBundle(call: MethodCall, result: MethodChannel.Result) {
+        val sourcePath = call.argument<String>("path")
+        if (sourcePath == null) {
+            result.error("invalid_arguments", "Project file path is missing", null)
+            return
+        }
+        val extractionDirectory = File(cacheDir, "project_imports/${UUID.randomUUID()}")
+        try {
+            val archive = File(sourcePath)
+            if (!archive.isFile || archive.length() > 8L * 1024 * 1024 * 1024) {
+                throw IllegalArgumentException("Project file is missing or too large")
+            }
+            extractionDirectory.mkdirs()
+            var manifest: String? = null
+            val mediaPaths = mutableMapOf<String, String>()
+            var extractedBytes = 0L
+            ZipFile(archive).use { zip ->
+                val entries = zip.entries()
+                while (entries.hasMoreElements()) {
+                    val entry = entries.nextElement()
+                    if (entry.isDirectory) continue
+                    val name = entry.name
+                    if (name.startsWith("/") || name.contains('\\') ||
+                        name.split('/').any { it == ".." || it.isEmpty() }) {
+                        throw IllegalArgumentException("Project contains an unsafe file path")
+                    }
+                    if (name == "manifest.json") {
+                        if ((entry.size.takeIf { it >= 0 } ?: 0) > 10L * 1024 * 1024) {
+                            throw IllegalArgumentException("Project manifest is too large")
+                        }
+                        val bytes = zip.getInputStream(entry).use { input ->
+                            val output = ByteArrayOutputStream()
+                            val buffer = ByteArray(8192)
+                            while (true) {
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                if (output.size() + count > 10 * 1024 * 1024) {
+                                    throw IllegalArgumentException("Project manifest is too large")
+                                }
+                                output.write(buffer, 0, count)
+                            }
+                            output.toByteArray()
+                        }
+                        manifest = bytes.toString(Charsets.UTF_8)
+                    } else if (name.startsWith("media/")) {
+                        val destination = File(extractionDirectory, name)
+                        val root = extractionDirectory.canonicalPath + File.separator
+                        if (!destination.canonicalPath.startsWith(root)) {
+                            throw IllegalArgumentException("Project media path is unsafe")
+                        }
+                        destination.parentFile?.mkdirs()
+                        zip.getInputStream(entry).use { input ->
+                            FileOutputStream(destination).use { output ->
+                                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                                while (true) {
+                                    val count = input.read(buffer)
+                                    if (count < 0) break
+                                    extractedBytes += count
+                                    if (extractedBytes > 8L * 1024 * 1024 * 1024) {
+                                        throw IllegalArgumentException("Project media is too large")
+                                    }
+                                    output.write(buffer, 0, count)
+                                }
+                            }
+                        }
+                        mediaPaths[name] = destination.absolutePath
+                    }
+                }
+            }
+            val projectManifest = manifest
+                ?: throw IllegalArgumentException("Project manifest is missing")
+            result.success(
+                mapOf(
+                    "manifestJson" to projectManifest,
+                    "mediaFiles" to mediaPaths,
+                    "extractionDirectory" to extractionDirectory.absolutePath,
+                ),
+            )
+        } catch (error: Exception) {
+            extractionDirectory.deleteRecursively()
+            result.error("import_project_failed", error.message, null)
+        }
     }
 
     @OptIn(UnstableApi::class)

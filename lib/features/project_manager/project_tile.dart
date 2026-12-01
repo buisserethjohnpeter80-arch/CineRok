@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import '../../models/project.dart';
 import '../../theme/app_theme.dart';
 
-enum _ProjectAction { rename, duplicate, delete }
+enum _ProjectAction { share, rename, duplicate, delete }
 
 class ProjectTile extends StatelessWidget {
   const ProjectTile({
@@ -14,6 +14,7 @@ class ProjectTile extends StatelessWidget {
     required this.onRename,
     required this.onDuplicate,
     required this.onDelete,
+    required this.onShare,
     super.key,
   });
 
@@ -22,6 +23,7 @@ class ProjectTile extends StatelessWidget {
   final Future<void> Function(String) onRename;
   final VoidCallback onDuplicate;
   final VoidCallback onDelete;
+  final VoidCallback onShare;
 
   @override
   Widget build(BuildContext context) {
@@ -70,6 +72,14 @@ class ProjectTile extends StatelessWidget {
                 onSelected: (action) => _handleAction(context, action),
                 itemBuilder: (context) => const [
                   PopupMenuItem(
+                    value: _ProjectAction.share,
+                    child: ListTile(
+                      dense: true,
+                      leading: Icon(Icons.share_outlined),
+                      title: Text('Share Project'),
+                    ),
+                  ),
+                  PopupMenuItem(
                     value: _ProjectAction.rename,
                     child: ListTile(
                       dense: true,
@@ -107,6 +117,9 @@ class ProjectTile extends StatelessWidget {
     _ProjectAction action,
   ) async {
     switch (action) {
+      case _ProjectAction.share:
+        onShare();
+        return;
       case _ProjectAction.rename:
         final controller = TextEditingController(text: project.name);
         final name = await showDialog<String>(

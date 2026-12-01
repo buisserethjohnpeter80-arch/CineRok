@@ -14,10 +14,12 @@ class ProjectManagerScreen extends StatelessWidget {
     required this.onRetry,
     required this.onCreateProject,
     required this.onCamera,
+    required this.onImportProject,
     required this.onOpenProject,
     required this.onRenameProject,
     required this.onDuplicateProject,
     required this.onDeleteProject,
+    required this.onShareProject,
     required this.onSettings,
     super.key,
     this.error,
@@ -29,10 +31,12 @@ class ProjectManagerScreen extends StatelessWidget {
   final VoidCallback onRetry;
   final VoidCallback onCreateProject;
   final VoidCallback onCamera;
+  final VoidCallback onImportProject;
   final ValueChanged<Project> onOpenProject;
   final Future<void> Function(Project, String) onRenameProject;
   final ValueChanged<Project> onDuplicateProject;
   final ValueChanged<Project> onDeleteProject;
+  final ValueChanged<Project> onShareProject;
   final VoidCallback onSettings;
 
   @override
@@ -96,9 +100,9 @@ class ProjectManagerScreen extends StatelessWidget {
                           const SizedBox(width: 11),
                           Expanded(
                             child: _QuickAction(
-                              icon: Icons.add_photo_alternate_outlined,
-                              label: 'Import Media',
-                              onPressed: onCreateProject,
+                              icon: Icons.drive_folder_upload_outlined,
+                              label: 'Import Project',
+                              onPressed: onImportProject,
                             ),
                           ),
                         ],
@@ -120,8 +124,8 @@ class ProjectManagerScreen extends StatelessWidget {
                           icon: Icons.video_library_outlined,
                           title: 'No projects yet',
                           message:
-                              'Your local video projects will appear here. '
-                              'Import media to start a project.',
+                              'Your video projects will appear here. '
+                              'Create a project or import a shared CineRok project.',
                         )
                       else
                         ...projects.map(
@@ -134,6 +138,7 @@ class ProjectManagerScreen extends StatelessWidget {
                                   onRenameProject(project, name),
                               onDuplicate: () => onDuplicateProject(project),
                               onDelete: () => onDeleteProject(project),
+                              onShare: () => onShareProject(project),
                             ),
                           ),
                         ),

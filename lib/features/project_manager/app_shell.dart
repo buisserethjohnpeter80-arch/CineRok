@@ -105,6 +105,42 @@ class _AppShellState extends State<AppShell> {
     if (mounted) await _reload();
   }
 
+  Future<void> _importSharedProject() async {
+    try {
+      final filePath = await widget.mediaSelector.pickSharedProject();
+      if (filePath == null || !mounted) return;
+      final project = await widget.projectService.importSharedProject(filePath);
+      if (!mounted) return;
+      await _reload();
+      if (!mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => VideoEditorScreen(
+            project: project,
+            projectService: widget.projectService,
+            mediaSelector: widget.mediaSelector,
+          ),
+        ),
+      );
+      if (mounted) await _reload();
+    } catch (error) {
+      if (mounted) _showError('Could not import project: $error');
+    }
+  }
+
+  Future<void> _shareProject(Project project) async {
+    try {
+      await widget.projectService.shareProject(project.id);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Project ready to share.')),
+        );
+      }
+    } catch (error) {
+      if (mounted) _showError('Could not share project: $error');
+    }
+  }
+
   Future<void> _renameProject(Project project, String name) async {
     try {
       await widget.projectService.renameProject(project.id, name);
@@ -153,10 +189,12 @@ class _AppShellState extends State<AppShell> {
         onRetry: _reload,
         onCreateProject: () => _createFromPicker(useCamera: false),
         onCamera: () => _createFromPicker(useCamera: true),
+        onImportProject: _importSharedProject,
         onOpenProject: _openProject,
         onRenameProject: _renameProject,
         onDuplicateProject: _duplicateProject,
         onDeleteProject: _deleteProject,
+        onShareProject: _shareProject,
         onSettings: _openSettings,
       ),
       MediaLibraryScreen(

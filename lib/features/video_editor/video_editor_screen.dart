@@ -1,3 +1,7 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -66,6 +70,10 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
   bool _snappingEnabled = true;
   timeline.Clip? _selectedClip;
   timeline.Clip? _clipClipboard;
+  String? _clipboardEffect;
+  final List<_TimelineSnapshot> _undoStack = [];
+  final List<_TimelineSnapshot> _redoStack = [];
+  bool _historyApplying = false;
   Track? _selectedTrack;
   String _aspectRatio = 'original';
   bool _isLoading = true;
@@ -117,6 +125,99 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
         _isLoading = false;
       });
     }
+  }
+
+  _TimelineSnapshot? _captureTimelineSnapshot() {
+    final sequence = _sequence;
+    if (sequence == null) return null;
+    return _TimelineSnapshot(
+      sequence: sequence,
+      tracks: List.unmodifiable(_tracks),
+      clips: List.unmodifiable(_clips),
+      effectsByClip: Map.unmodifiable(_effectsByClip),
+      playheadUs: _playback?.playheadUs ?? 0,
+      selectedClipId: _selectedClip?.id,
+      selectedTrackId: _selectedTrack?.id,
+    );
+  }
+
+  void _recordUndo(_TimelineSnapshot? snapshot) {
+    if (snapshot == null || _historyApplying) return;
+    _undoStack.add(snapshot);
+    if (_undoStack.length > 100) _undoStack.removeAt(0);
+    _redoStack.clear();
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _undo() async {
+    if (_undoStack.isEmpty) return;
+    final current = _captureTimelineSnapshot();
+    final previous = _undoStack.removeLast();
+    if (current != null) _redoStack.add(current);
+    if (mounted) setState(() {});
+    try {
+      _historyApplying = true;
+      await _restoreTimelineSnapshot(previous);
+    } catch (error) {
+      _undoStack.add(previous);
+      if (current != null && _redoStack.isNotEmpty) _redoStack.removeLast();
+      _showActionMessage('Could not undo: $error');
+    } finally {
+      _historyApplying = false;
+      if (mounted) setState(() {});
+    }
+  }
+
+  Future<void> _redo() async {
+    if (_redoStack.isEmpty) return;
+    final current = _captureTimelineSnapshot();
+    final next = _redoStack.removeLast();
+    if (current != null) _undoStack.add(current);
+    if (mounted) setState(() {});
+    try {
+      _historyApplying = true;
+      await _restoreTimelineSnapshot(next);
+    } catch (error) {
+      _redoStack.add(next);
+      if (current != null && _undoStack.isNotEmpty) _undoStack.removeLast();
+      _showActionMessage('Could not redo: $error');
+    } finally {
+      _historyApplying = false;
+      if (mounted) setState(() {});
+    }
+  }
+
+  Future<void> _restoreTimelineSnapshot(_TimelineSnapshot snapshot) async {
+    final repository = widget.projectService.timelineRepository;
+    final playback = _playback;
+    if (repository == null || playback == null) {
+      throw StateError('Timeline is unavailable.');
+    }
+    await repository.restoreTimeline(
+      projectId: widget.project.id,
+      sequence: snapshot.sequence,
+      tracks: snapshot.tracks,
+      clips: snapshot.clips,
+      effectsByClip: snapshot.effectsByClip,
+    );
+    if (!mounted) return;
+    setState(() {
+      _sequence = snapshot.sequence;
+      _tracks = snapshot.tracks;
+      _clips = snapshot.clips;
+      _effectsByClip = snapshot.effectsByClip;
+      _aspectRatio = snapshot.sequence.aspectRatio;
+      _selectedClip = snapshot.clips
+          .where((clip) => clip.id == snapshot.selectedClipId)
+          .firstOrNull;
+      _selectedTrack = snapshot.tracks
+          .where((track) => track.id == snapshot.selectedTrackId)
+          .firstOrNull;
+    });
+    playback.updateClips(snapshot.clips);
+    playback.updateSequence(snapshot.sequence);
+    await playback.updateTracks(snapshot.tracks);
+    await _seek(snapshot.playheadUs.clamp(0, snapshot.sequence.durationUs));
   }
 
   void _playbackChanged() {
@@ -201,12 +302,12 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
           _AspectRatioMenu(value: _aspectRatio, onChanged: _changeAspectRatio),
           IconButton(
             tooltip: 'Undo',
-            onPressed: null,
+            onPressed: _undoStack.isEmpty ? null : _undo,
             icon: const Icon(Icons.undo, size: 20),
           ),
           IconButton(
             tooltip: 'Redo',
-            onPressed: null,
+            onPressed: _redoStack.isEmpty ? null : _redo,
             icon: const Icon(Icons.redo, size: 20),
           ),
           IconButton(
@@ -299,16 +400,12 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
                       onAddTrack: _addTrack,
                       onAddMedia: _addMediaToTrack,
                       onClipAction: _handleClipAction,
-                      canPaste: _clipClipboard != null,
+                      canPaste: _canPasteClipboard,
                     ),
                   ),
                   _EditingToolbar(
                     selectedClip: _selectedClip,
                     selectedTrack: _selectedTrack,
-                    onLockTrack: _toggleTrackLock,
-                    onMuteTrack: _toggleTrackMute,
-                    onRenameTrack: _renameTrack,
-                    onDeleteTrack: _deleteTrack,
                   ),
                 ],
               ),
@@ -317,6 +414,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
   }
 
   Future<void> _changeAspectRatio(String value) async {
+    final before = _captureTimelineSnapshot();
     setState(() => _aspectRatio = value);
     if (_sequence != null) {
       await widget.projectService.timelineRepository?.saveAspectRatio(
@@ -327,6 +425,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       setState(() {
         _sequence = _sequence!.copyWith(aspectRatio: value);
       });
+      _recordUndo(before);
     }
   }
 
@@ -335,7 +434,16 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     Track destination,
     int startUs,
   ) async {
-    if (destination.isLocked) return;
+    if (destination.isLocked) {
+      unawaited(HapticFeedback.vibrate());
+      _showActionMessage('Unlock the destination track before moving clips.');
+      return;
+    }
+    if (!_trackAcceptsClip(clip, destination)) {
+      unawaited(HapticFeedback.vibrate());
+      _showActionMessage('This clip cannot be moved to that track.');
+      return;
+    }
     final trackClips = _clips
         .where((item) => item.trackId == destination.id)
         .toList();
@@ -355,8 +463,11 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       newStartUs: snapped,
       trackClips: trackClips,
     )) {
+      unawaited(HapticFeedback.vibrate());
+      _showActionMessage('That spot is occupied. Choose an open position.');
       return;
     }
+    final before = _captureTimelineSnapshot();
     final moved = clip.copyWith(
       trackId: destination.id,
       timelineStartUs: snapped,
@@ -382,6 +493,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       updatedSequence.id,
       durationUs,
     );
+    _recordUndo(before);
   }
 
   Future<void> _handleClipAction(_ClipAction action) async {
@@ -396,10 +508,12 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
           return;
         }
         _clipClipboard = clip;
+        _clipboardEffect = _effectsByClip[clip.id];
         await _deleteClip(clip);
       case _ClipAction.copy:
         if (clip == null) return;
         setState(() => _clipClipboard = clip);
+        _clipboardEffect = _effectsByClip[clip.id];
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Clip copied. Choose Paste to add it.')),
         );
@@ -408,7 +522,11 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
         if (copied != null) await _pasteClip(copied);
       case _ClipAction.duplicate:
         if (clip != null) {
-          await _pasteClip(clip, startUs: clip.timelineEndUs);
+          await _pasteClip(
+            clip,
+            startUs: clip.timelineEndUs,
+            targetTrackId: clip.trackId,
+          );
         }
       case _ClipAction.split:
         if (clip != null) await _splitClip(clip);
@@ -433,76 +551,142 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     }
   }
 
-  int _nextFreeStartUs(
-    String trackId,
-    int requestedStartUs,
-    int durationUs, {
-    String? excludingClipId,
-  }) {
-    final ordered =
-        _clips
-            .where(
-              (item) => item.trackId == trackId && item.id != excludingClipId,
-            )
-            .toList()
-          ..sort((a, b) => a.timelineStartUs.compareTo(b.timelineStartUs));
-    var startUs = requestedStartUs < 0 ? 0 : requestedStartUs;
-    for (final item in ordered) {
-      if (item.timelineEndUs <= startUs) continue;
-      if (startUs + durationUs <= item.timelineStartUs) return startUs;
-      startUs = item.timelineEndUs;
-    }
-    return startUs;
+  bool _trackAcceptsClip(timeline.Clip clip, Track track) =>
+      switch (track.type) {
+        TrackType.video =>
+          clip.type == timeline.ClipType.video ||
+              clip.type == timeline.ClipType.image,
+        TrackType.audio => clip.type == timeline.ClipType.audio,
+        TrackType.text => clip.type == timeline.ClipType.text,
+        TrackType.effects => clip.type == timeline.ClipType.effect,
+      };
+
+  bool get _canPasteClipboard {
+    final clipboard = _clipClipboard;
+    if (clipboard == null) return false;
+    final target =
+        _selectedTrack ??
+        _tracks.where((track) => track.id == clipboard.trackId).firstOrNull;
+    return target != null &&
+        !target.isLocked &&
+        _trackAcceptsClip(clipboard, target);
   }
 
-  Future<void> _pasteClip(timeline.Clip source, {int? startUs}) async {
+  Future<void> _pasteClip(
+    timeline.Clip source, {
+    int? startUs,
+    String? targetTrackId,
+  }) async {
     final repository = widget.projectService.timelineRepository;
+    final requestedTrackId =
+        targetTrackId ?? _selectedTrack?.id ?? source.trackId;
     final track = _tracks
-        .where((item) => item.id == source.trackId)
+        .where((item) => item.id == requestedTrackId)
         .firstOrNull;
-    if (repository == null || track == null || track.isLocked) {
+    if (repository == null || track == null) {
+      _showActionMessage('Choose a track for this clip.');
+      return;
+    }
+    if (!_trackAcceptsClip(source, track)) {
+      _showActionMessage('Choose a track that supports this clip type.');
+      return;
+    }
+    if (track.isLocked) {
       _showActionMessage('Unlock the clip track before editing it.');
       return;
     }
-    final destinationStartUs = _nextFreeStartUs(
-      track.id,
-      startUs ?? (_playback?.playheadUs ?? 0),
-      source.timelineDurationUs,
-    );
+    final before = _captureTimelineSnapshot();
+    final destinationStartUs = (startUs ?? (_playback?.playheadUs ?? 0))
+        .clamp(0, 1 << 62)
+        .toInt();
     final pasted = source.copyWith(
       id: '${source.id}_copy_${DateTime.now().microsecondsSinceEpoch}',
+      trackId: track.id,
       timelineStartUs: destinationStartUs,
     );
+    final durationUs = pasted.timelineDurationUs;
+    final updatedById = <String, timeline.Clip>{};
+    final addedClips = <timeline.Clip>[];
+    final tailEffects = <String, String>{};
+    for (final existing in _clips.where((item) => item.trackId == track.id)) {
+      if (existing.timelineStartUs >= destinationStartUs) {
+        updatedById[existing.id] = existing.copyWith(
+          timelineStartUs: existing.timelineStartUs + durationUs,
+        );
+      } else if (existing.timelineEndUs > destinationStartUs) {
+        final splitSourceUs = existing
+            .sourcePositionUs(destinationStartUs)
+            .clamp(existing.sourceInUs + 1, existing.sourceOutUs - 1)
+            .toInt();
+        updatedById[existing.id] = existing.copyWith(
+          sourceOutUs: splitSourceUs,
+        );
+        final tail = existing.copyWith(
+          id: '${existing.id}_tail_${DateTime.now().microsecondsSinceEpoch}',
+          timelineStartUs: destinationStartUs + durationUs,
+          sourceInUs: splitSourceUs,
+        );
+        addedClips.add(tail);
+        final effect = _effectsByClip[existing.id];
+        if (effect != null) tailEffects[tail.id] = effect;
+      }
+    }
+    final updatedRippleClips = updatedById.values.toList();
+    final effect = source.id == _clipClipboard?.id
+        ? _clipboardEffect
+        : _effectsByClip[source.id];
     try {
-      await repository.insertClip(pasted);
-      final effect = _effectsByClip[source.id];
+      await repository.insertClipWithRipple(
+        insertedClip: pasted,
+        updatedClips: updatedRippleClips,
+        addedClips: addedClips,
+      );
       final effectTrack = _tracks
           .where((item) => item.type == TrackType.effects)
           .firstOrNull;
-      if (effect != null && effectTrack != null) {
+      if (effectTrack != null && effect != null) {
         await repository.saveClipEffect(
           clipId: pasted.id,
           effectTrackId: effectTrack.id,
           preset: effect,
         );
       }
-      final updatedClips = [..._clips, pasted];
-      final durationUs = updatedClips.fold<int>(
+      if (effectTrack != null) {
+        for (final entry in tailEffects.entries) {
+          await repository.saveClipEffect(
+            clipId: entry.key,
+            effectTrackId: effectTrack.id,
+            preset: entry.value,
+          );
+        }
+      }
+      final updatedClips = [
+        for (final item in _clips) updatedById[item.id] ?? item,
+        pasted,
+        ...addedClips,
+      ];
+      final timelineDurationUs = updatedClips.fold<int>(
         0,
         (end, item) => item.timelineEndUs > end ? item.timelineEndUs : end,
       );
-      final updatedSequence = _sequence!.copyWith(durationUs: durationUs);
-      await repository.saveDuration(updatedSequence.id, durationUs);
+      final updatedSequence = _sequence!.copyWith(
+        durationUs: timelineDurationUs,
+      );
+      await repository.saveDuration(updatedSequence.id, timelineDurationUs);
       if (!mounted) return;
       setState(() {
         _clips = updatedClips;
         _sequence = updatedSequence;
         _selectedClip = pasted;
         _selectedTrack = track;
+        final nextEffects = Map<String, String>.from(_effectsByClip);
         if (effect != null) {
-          _effectsByClip = {..._effectsByClip, pasted.id: effect};
+          nextEffects[pasted.id] = effect;
         }
+        nextEffects.addAll(tailEffects);
+        _effectsByClip = nextEffects;
       });
+      _recordUndo(before);
       _playback?.updateClips(updatedClips);
       _playback?.updateSequence(updatedSequence);
       await _seek(destinationStartUs);
@@ -529,6 +713,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
         .sourcePositionUs(playheadUs)
         .clamp(clip.sourceInUs + 1, clip.sourceOutUs - 1)
         .toInt();
+    final before = _captureTimelineSnapshot();
     final firstHalf = clip.copyWith(sourceOutUs: splitSourceUs);
     final secondHalf = clip.copyWith(
       id: '${clip.id}_split_${DateTime.now().microsecondsSinceEpoch}',
@@ -559,6 +744,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       );
       final updatedSequence = _sequence!.copyWith(durationUs: durationUs);
       await repository.saveDuration(updatedSequence.id, durationUs);
+      _recordUndo(before);
       if (!mounted) return;
       setState(() {
         _clips = updatedClips;
@@ -583,6 +769,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       _showActionMessage('Unlock the clip track before editing it.');
       return;
     }
+    final before = _captureTimelineSnapshot();
     try {
       await repository.deleteClip(clip.id);
       final updatedClips = _clips.where((item) => item.id != clip.id).toList();
@@ -592,6 +779,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       );
       final updatedSequence = _sequence!.copyWith(durationUs: durationUs);
       await repository.saveDuration(updatedSequence.id, durationUs);
+      _recordUndo(before);
       if (!mounted) return;
       setState(() {
         _clips = updatedClips;
@@ -720,6 +908,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       _showActionMessage('Unlock the clip track before editing it.');
       return;
     }
+    final before = _captureTimelineSnapshot();
     final orderedClips =
         _clips
             .where((item) => item.trackId == track.id && item.id != updated.id)
@@ -756,6 +945,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       );
       final updatedSequence = _sequence!.copyWith(durationUs: durationUs);
       await repository.saveDuration(updatedSequence.id, durationUs);
+      _recordUndo(before);
       if (!mounted) return;
       setState(() {
         _clips = updatedClips;
@@ -806,6 +996,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
   Future<void> _addTrack(TrackType type) async {
     final repository = widget.projectService.timelineRepository;
     if (repository == null || _sequence == null) return;
+    final before = _captureTimelineSnapshot();
     final track = await repository.addTrack(_sequence!, type);
     final refreshed = await repository.load(widget.project.id);
     if (!mounted) return;
@@ -815,6 +1006,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
           refreshed?.tracks.where((item) => item.id == track.id).firstOrNull ??
           track;
     });
+    _recordUndo(before);
   }
 
   Future<void> _addMediaToTrack(Track track, int startUs) async {
@@ -969,6 +1161,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       return;
     }
 
+    final before = _captureTimelineSnapshot();
     final insertAtUs = startUs.clamp(0, _sequence!.durationUs).toInt();
     final shiftedClips = _clips
         .where(
@@ -1002,6 +1195,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     );
     final updatedSequence = _sequence!.copyWith(durationUs: duration);
     await repository.saveDuration(updatedSequence.id, duration);
+    _recordUndo(before);
     if (!mounted) return;
     setState(() {
       _clips = updatedClips;
@@ -1020,6 +1214,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       : trackType == TrackType.audio && mediaType == MediaType.audio;
 
   Future<void> _toggleTrackLock(Track track) async {
+    final before = _captureTimelineSnapshot();
     final updated = track.copyWith(isLocked: !track.isLocked);
     await widget.projectService.timelineRepository?.updateTrackLock(
       track,
@@ -1033,10 +1228,12 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       ];
       _selectedTrack = updated;
     });
+    _recordUndo(before);
   }
 
   Future<void> _toggleTrackMute(Track track) async {
     if (track.type != TrackType.audio) return;
+    final before = _captureTimelineSnapshot();
     final updated = track.copyWith(isMuted: !track.isMuted);
     await widget.projectService.timelineRepository?.updateTrackMute(
       track,
@@ -1052,10 +1249,12 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       _tracks = updatedTracks;
       _selectedTrack = updated;
     });
+    _recordUndo(before);
   }
 
   Future<void> _toggleTrackVisibility(Track track) async {
     if (track.type != TrackType.video) return;
+    final before = _captureTimelineSnapshot();
     final updated = track.copyWith(isVisible: !track.isVisible);
     await widget.projectService.timelineRepository?.updateTrackVisibility(
       track,
@@ -1071,6 +1270,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       _tracks = updatedTracks;
       _selectedTrack = updated;
     });
+    _recordUndo(before);
   }
 
   Future<void> _showTrackOptions(Track track) async {
@@ -1164,6 +1364,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     final repository = widget.projectService.timelineRepository;
     final sequence = _sequence;
     if (repository == null || sequence == null) return;
+    final before = _captureTimelineSnapshot();
     var effectTrack = _tracks
         .where((track) => track.type == TrackType.effects)
         .firstOrNull;
@@ -1192,6 +1393,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       }
       _effectsByClip = next;
     });
+    _recordUndo(before);
   }
 
   Future<void> _exportProject() async {
@@ -1213,7 +1415,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
           children: [
             CircularProgressIndicator(strokeWidth: 2),
             SizedBox(width: 16),
-            Expanded(child: Text('Rendering your videoâ€¦')),
+            Expanded(child: Text('Rendering your video…')),
           ],
         ),
       ),
@@ -1240,39 +1442,6 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     }
   }
 
-  Future<void> _renameTrack(Track track) async {
-    final controller = TextEditingController(text: track.name);
-    final name = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Rename track'),
-        content: TextField(controller: controller, autofocus: true),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, controller.text.trim()),
-            child: const Text('Save'),
-          ),
-        ],
-      ),
-    );
-    controller.dispose();
-    if (name == null || name.isEmpty) return;
-    await widget.projectService.timelineRepository?.renameTrack(track, name);
-    final updated = track.copyWith(name: name);
-    if (!mounted) return;
-    setState(() {
-      _tracks = [
-        for (final item in _tracks)
-          if (item.id == track.id) updated else item,
-      ];
-      _selectedTrack = updated;
-    });
-  }
-
   Future<void> _deleteTrack(Track track) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -1292,6 +1461,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       ),
     );
     if (confirmed != true) return;
+    final before = _captureTimelineSnapshot();
     await widget.projectService.timelineRepository?.deleteTrack(track);
     if (!mounted) return;
     final remainingClips = _clips
@@ -1329,6 +1499,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       updatedSequence.id,
       remainingDuration,
     );
+    _recordUndo(before);
   }
 
   Future<void> _openFullscreen() async {
@@ -1672,15 +1843,116 @@ class _TimelineAreaState extends State<_TimelineArea> {
   timeline.Clip? _dragging;
   Track? _dragDestination;
   int _dragStartUs = 0;
+  Offset _dragPointerOrigin = Offset.zero;
+  double _dragOriginPixels = 0;
   final ScrollController _timelineScrollController = ScrollController();
   final GlobalKey _timelineViewportKey = GlobalKey();
   final Map<String, GlobalKey> _trackRowKeys = {};
   final Map<int, Offset> _activePointers = {};
+  final ValueNotifier<_ClipDragState?> _clipDragState = ValueNotifier(null);
+  int? _scrubbingPlayheadUs;
+  int? _lastPlayheadSnapUs;
+  Timer? _scrubSeekTimer;
   double _pinchStartDistance = 0;
   double _pinchStartPixelsPerSecond = 180;
   double _pinchAnchorTimeUs = 0;
   double _pinchFocalX = 0;
+  double _zoomScale = 180;
+  double _viewportWidth = 360;
+  double _pendingZoomScale = 180;
+  bool _zoomScrollScheduled = false;
   bool _isPinching = false;
+
+  double get _minimumZoomScale {
+    final durationSeconds = widget.sequence.durationUs <= 0
+        ? 1.0
+        : widget.sequence.durationUs / 1000000;
+    final drawableWidth = math.max(280.0, _viewportWidth);
+    return drawableWidth / durationSeconds;
+  }
+
+  double get _maximumZoomScale {
+    final minimum = _minimumZoomScale;
+    return math
+        .max(minimum, math.min(2400.0, math.max(1800.0, minimum * 24)))
+        .toDouble();
+  }
+
+  double get _scale =>
+      _zoomScale.clamp(_minimumZoomScale, _maximumZoomScale).toDouble();
+
+  @override
+  void initState() {
+    super.initState();
+    _zoomScale = widget.pixelsPerSecond;
+    _pendingZoomScale = widget.pixelsPerSecond;
+  }
+
+  @override
+  void didUpdateWidget(covariant _TimelineArea oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.pixelsPerSecond != widget.pixelsPerSecond && !_isPinching) {
+      _zoomScale = widget.pixelsPerSecond;
+      _pendingZoomScale = widget.pixelsPerSecond;
+    }
+  }
+
+  int _playheadAtRulerX(double localX, double contentWidth) {
+    final rawCandidate = widget.engine
+        .pixelsToTime(localX.clamp(0, contentWidth), _scale)
+        .clamp(0, widget.sequence.durationUs)
+        .toInt();
+    final frameDurationUs = (1000000 / widget.sequence.frameRate).round();
+    final candidate = frameDurationUs <= 0
+        ? rawCandidate
+        : ((rawCandidate / frameDurationUs).round() * frameDurationUs)
+              .clamp(0, widget.sequence.durationUs)
+              .toInt();
+    if (!widget.snappingEnabled) return candidate;
+    final toleranceUs = (12 / _scale * 1000000).clamp(50000, 250000).round();
+    final points = <int>{0, widget.sequence.durationUs};
+    for (final clip in widget.clips) {
+      points
+        ..add(clip.timelineStartUs)
+        ..add(clip.timelineEndUs);
+    }
+    int? nearest;
+    var nearestDistance = toleranceUs + 1;
+    for (final point in points) {
+      final distance = (candidate - point).abs();
+      if (distance <= toleranceUs && distance < nearestDistance) {
+        nearest = point;
+        nearestDistance = distance;
+      }
+    }
+    if (nearest != null && nearest != _lastPlayheadSnapUs) {
+      _lastPlayheadSnapUs = nearest;
+      unawaited(HapticFeedback.selectionClick());
+    } else if (nearest == null) {
+      _lastPlayheadSnapUs = null;
+    }
+    return nearest ?? candidate;
+  }
+
+  void _updateRulerScrub(double localX, double contentWidth) {
+    final positionUs = _playheadAtRulerX(localX, contentWidth);
+    setState(() => _scrubbingPlayheadUs = positionUs);
+    _scrubSeekTimer?.cancel();
+    _scrubSeekTimer = Timer(
+      const Duration(milliseconds: 30),
+      () => widget.onSeek(positionUs),
+    );
+  }
+
+  void _finishRulerScrub(double? localX, double contentWidth) {
+    _scrubSeekTimer?.cancel();
+    final positionUs = localX == null
+        ? (_scrubbingPlayheadUs ?? widget.playheadUs)
+        : _playheadAtRulerX(localX, contentWidth);
+    setState(() => _scrubbingPlayheadUs = null);
+    widget.onSeek(positionUs);
+    _lastPlayheadSnapUs = null;
+  }
 
   Track? _trackAtGlobalPosition(Offset position) {
     for (final track in widget.tracks) {
@@ -1725,7 +1997,7 @@ class _TimelineAreaState extends State<_TimelineArea> {
     _pinchStartDistance = (points[0] - points[1]).distance;
     if (_pinchStartDistance <= 0) return;
     _isPinching = true;
-    _pinchStartPixelsPerSecond = widget.pixelsPerSecond;
+    _pinchStartPixelsPerSecond = _scale;
     _pinchFocalX = (points[0].dx + points[1].dx) / 2;
     final scrollOffset = _timelineScrollController.hasClients
         ? _timelineScrollController.offset
@@ -1734,10 +2006,10 @@ class _TimelineAreaState extends State<_TimelineArea> {
         ((scrollOffset + _pinchFocalX - 52).clamp(0, double.infinity) /
             _pinchStartPixelsPerSecond) *
         1000000;
-    setState(() {
-      _dragging = null;
-      _dragDelta = 0;
-    });
+    _dragging = null;
+    _dragDestination = null;
+    _clipDragState.value = null;
+    setState(() {});
   }
 
   void _handlePointerMove(PointerMoveEvent event) {
@@ -1750,13 +2022,23 @@ class _TimelineAreaState extends State<_TimelineArea> {
     _pinchFocalX = (points[0].dx + points[1].dx) / 2;
     final nextScale =
         (_pinchStartPixelsPerSecond * distance / _pinchStartDistance)
-            .clamp(70, 900)
+            .clamp(_minimumZoomScale, _maximumZoomScale)
             .toDouble();
-    widget.onZoomChanged(nextScale);
+    _pendingZoomScale = nextScale;
+    if ((nextScale - _scale).abs() >= 0.01) {
+      setState(() => _zoomScale = nextScale);
+    }
+    _scheduleZoomScroll();
+  }
+
+  void _scheduleZoomScroll() {
+    if (_zoomScrollScheduled) return;
+    _zoomScrollScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!_timelineScrollController.hasClients) return;
+      _zoomScrollScheduled = false;
+      if (!mounted || !_timelineScrollController.hasClients) return;
       final target =
-          _pinchAnchorTimeUs / 1000000 * nextScale + 52 - _pinchFocalX;
+          _pinchAnchorTimeUs / 1000000 * _pendingZoomScale + 52 - _pinchFocalX;
       _timelineScrollController.jumpTo(
         target
             .clamp(0, _timelineScrollController.position.maxScrollExtent)
@@ -1771,6 +2053,7 @@ class _TimelineAreaState extends State<_TimelineArea> {
       _startPinch();
     } else if (_isPinching) {
       setState(() => _isPinching = false);
+      widget.onZoomChanged(_scale);
     }
   }
 
@@ -1879,14 +2162,7 @@ class _TimelineAreaState extends State<_TimelineArea> {
           for (final action in actions)
             _ClipActionChip(
               action: action,
-              enabled:
-                  action != _ClipAction.reverse &&
-                  (action != _ClipAction.split ||
-                      (widget.selectedClip != null &&
-                          widget.playheadUs >
-                              widget.selectedClip!.timelineStartUs &&
-                          widget.playheadUs <
-                              widget.selectedClip!.timelineEndUs)),
+              enabled: _isActionAvailable(action),
               onPressed: () {
                 Navigator.pop(sheetContext);
                 widget.onClipAction(action);
@@ -1897,9 +2173,27 @@ class _TimelineAreaState extends State<_TimelineArea> {
     ],
   );
 
+  bool _isActionAvailable(_ClipAction action) {
+    if (action == _ClipAction.reverse) return false;
+    if (action == _ClipAction.paste) return widget.canPaste;
+    final clip = widget.selectedClip;
+    if (clip == null) return false;
+    final track = widget.tracks
+        .where((item) => item.id == clip.trackId)
+        .firstOrNull;
+    if (track?.isLocked ?? false) return false;
+    if (action == _ClipAction.split) {
+      return widget.playheadUs > clip.timelineStartUs &&
+          widget.playheadUs < clip.timelineEndUs;
+    }
+    return true;
+  }
+
   @override
   void dispose() {
+    _scrubSeekTimer?.cancel();
     _timelineScrollController.dispose();
+    _clipDragState.dispose();
     super.dispose();
   }
 
@@ -1908,62 +2202,27 @@ class _TimelineAreaState extends State<_TimelineArea> {
     final durationUs = widget.sequence.durationUs == 0
         ? 1000000
         : widget.sequence.durationUs;
-    final contentWidth = (durationUs / 1000000 * widget.pixelsPerSecond).clamp(
-      280,
-      100000,
-    );
+    final contentWidth = (durationUs / 1000000 * _scale).clamp(280, 100000);
+    final contentWidthDouble = contentWidth.toDouble();
+    final displayedPlayheadUs = _scrubbingPlayheadUs ?? widget.playheadUs;
     return Container(
       color: AppColors.background,
       child: Column(
         children: [
           SizedBox(
-            height: 76,
-            child: Column(
+            height: 38,
+            child: Row(
               children: [
-                SizedBox(
-                  height: 38,
-                  child: Row(
-                    children: [
-                      IconButton(
-                        tooltip: 'Clip actions',
-                        onPressed: _showClipActions,
-                        icon: const Icon(Icons.more_vert, size: 22),
-                      ),
-                      const Spacer(),
-                      IconButton(
-                        tooltip: 'Add video track',
-                        onPressed: () => widget.onAddTrack(TrackType.video),
-                        icon: const Icon(Icons.add_box_outlined, size: 20),
-                      ),
-                    ],
-                  ),
+                IconButton(
+                  tooltip: 'Clip actions',
+                  onPressed: _showClipActions,
+                  icon: const Icon(Icons.more_vert, size: 22),
                 ),
-                SizedBox(
-                  height: 38,
-                  child: Row(
-                    children: [
-                      const SizedBox(width: 52),
-                      const Spacer(),
-                      IconButton(
-                        tooltip: 'Zoom out',
-                        onPressed: () => widget.onZoomChanged(
-                          (widget.pixelsPerSecond - 30)
-                              .clamp(70, 900)
-                              .toDouble(),
-                        ),
-                        icon: const Icon(Icons.zoom_out, size: 18),
-                      ),
-                      IconButton(
-                        tooltip: 'Zoom in',
-                        onPressed: () => widget.onZoomChanged(
-                          (widget.pixelsPerSecond + 30)
-                              .clamp(70, 900)
-                              .toDouble(),
-                        ),
-                        icon: const Icon(Icons.zoom_in, size: 18),
-                      ),
-                    ],
-                  ),
+                const Spacer(),
+                IconButton(
+                  tooltip: 'Add video track',
+                  onPressed: () => widget.onAddTrack(TrackType.video),
+                  icon: const Icon(Icons.add_box_outlined, size: 20),
                 ),
               ],
             ),
@@ -1971,7 +2230,12 @@ class _TimelineAreaState extends State<_TimelineArea> {
           Expanded(
             child: LayoutBuilder(
               builder: (context, constraints) {
-                final rulerWidth = contentWidth.toDouble() + 52;
+                _viewportWidth = (constraints.maxWidth - 52).clamp(
+                  0,
+                  double.infinity,
+                );
+                final rulerWidth = contentWidthDouble;
+                final timelineHeight = 24.0 + widget.tracks.length * 48.0;
                 return Listener(
                   key: _timelineViewportKey,
                   behavior: HitTestBehavior.translucent,
@@ -1980,216 +2244,277 @@ class _TimelineAreaState extends State<_TimelineArea> {
                   onPointerUp: _handlePointerEnd,
                   onPointerCancel: _handlePointerEnd,
                   child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    controller: _timelineScrollController,
-                    physics: _isPinching
-                        ? const NeverScrollableScrollPhysics()
-                        : const ClampingScrollPhysics(),
+                    scrollDirection: Axis.vertical,
                     child: SizedBox(
-                      width: rulerWidth,
-                      child: Column(
+                      height: timelineHeight,
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTapDown: (details) {
-                              final x = details.localPosition.dx - 52;
-                              if (x < 0) return;
-                              widget.onSeek(
-                                widget.engine
-                                    .pixelsToTime(x, widget.pixelsPerSecond)
-                                    .clamp(0, durationUs)
-                                    .toInt(),
-                              );
-                            },
-                            child: SizedBox(
-                              height: 24,
-                              child: Row(
-                                children: [
-                                  const SizedBox(width: 52),
-                                  SizedBox(
-                                    width: contentWidth.toDouble(),
-                                    child: CustomPaint(
-                                      painter: _TimeRulerPainter(
-                                        pixelsPerSecond: widget.pixelsPerSecond,
-                                        durationUs: durationUs,
+                          SizedBox(
+                            width: 52,
+                            child: Column(
+                              children: [
+                                const SizedBox(height: 24),
+                                for (final track in widget.tracks)
+                                  GestureDetector(
+                                    onTap: () => widget.onSelectTrack(track),
+                                    onLongPress: () =>
+                                        widget.onTrackLongPress(track),
+                                    child: Container(
+                                      height: 48,
+                                      alignment: Alignment.center,
+                                      decoration: const BoxDecoration(
+                                        color: AppColors.surface,
+                                        border: Border(
+                                          bottom: BorderSide(
+                                            color: AppColors.divider,
+                                          ),
+                                        ),
+                                      ),
+                                      child: Text(
+                                        track.name,
+                                        style: TextStyle(
+                                          color: track.isLocked
+                                              ? AppColors.secondaryText
+                                              : widget.selectedTrack?.id ==
+                                                    track.id
+                                              ? AppColors.primary
+                                              : AppColors.primaryText,
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w700,
+                                        ),
                                       ),
                                     ),
                                   ),
-                                ],
-                              ),
+                              ],
                             ),
                           ),
                           Expanded(
-                            child: ListView.builder(
-                              itemCount: widget.tracks.length,
-                              itemBuilder: (context, index) {
-                                final track = widget.tracks[index];
-                                final rowKey = _trackRowKeys.putIfAbsent(
-                                  track.id,
-                                  GlobalKey.new,
-                                );
-                                final isDragTarget =
-                                    _dragging != null &&
-                                    _dragDestination?.id == track.id;
-                                final isValidDragTarget =
-                                    isDragTarget &&
-                                    _canDropOn(_dragging!, track, _dragStartUs);
-                                return SizedBox(
-                                  key: rowKey,
-                                  height: 48,
-                                  child: Row(
-                                    children: [
-                                      GestureDetector(
-                                        onTap: () =>
-                                            widget.onSelectTrack(track),
-                                        onLongPress: () =>
-                                            widget.onTrackLongPress(track),
-                                        child: Container(
-                                          width: 52,
-                                          alignment: Alignment.center,
-                                          decoration: const BoxDecoration(
-                                            color: AppColors.surface,
-                                            border: Border(
-                                              bottom: BorderSide(
-                                                color: AppColors.divider,
+                            child: SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              controller: _timelineScrollController,
+                              physics: _isPinching
+                                  ? const NeverScrollableScrollPhysics()
+                                  : const ClampingScrollPhysics(),
+                              child: SizedBox(
+                                width: rulerWidth,
+                                child: Column(
+                                  children: [
+                                    GestureDetector(
+                                      behavior: HitTestBehavior.opaque,
+                                      onTapUp: (details) {
+                                        _finishRulerScrub(
+                                          details.localPosition.dx,
+                                          contentWidthDouble,
+                                        );
+                                      },
+                                      onHorizontalDragStart: (details) =>
+                                          _updateRulerScrub(
+                                            details.localPosition.dx,
+                                            contentWidthDouble,
+                                          ),
+                                      onHorizontalDragUpdate: (details) =>
+                                          _updateRulerScrub(
+                                            details.localPosition.dx,
+                                            contentWidthDouble,
+                                          ),
+                                      onHorizontalDragEnd: (_) =>
+                                          _finishRulerScrub(
+                                            null,
+                                            contentWidthDouble,
+                                          ),
+                                      child: SizedBox(
+                                        height: 24,
+                                        child: Row(
+                                          children: [
+                                            SizedBox(
+                                              width: contentWidth.toDouble(),
+                                              child: CustomPaint(
+                                                painter: _TimeRulerPainter(
+                                                  pixelsPerSecond: _scale,
+                                                  durationUs: durationUs,
+                                                ),
                                               ),
                                             ),
-                                          ),
-                                          child: Text(
-                                            track.name,
-                                            style: TextStyle(
-                                              color: track.isLocked
-                                                  ? AppColors.secondaryText
-                                                  : widget.selectedTrack?.id ==
-                                                        track.id
-                                                  ? AppColors.primary
-                                                  : AppColors.primaryText,
-                                              fontSize: 10,
-                                              fontWeight: FontWeight.w700,
-                                            ),
-                                          ),
+                                          ],
                                         ),
                                       ),
-                                      GestureDetector(
-                                        onTap: widget.onClearSelection,
-                                        child: SizedBox(
-                                          width: contentWidth.toDouble(),
-                                          child: Stack(
-                                            clipBehavior: Clip.hardEdge,
-                                            children: [
-                                              Container(
-                                                decoration: const BoxDecoration(
-                                                  color: Color(0xFF17191D),
-                                                  border: Border(
-                                                    bottom: BorderSide(
-                                                      color: AppColors.divider,
-                                                    ),
-                                                  ),
-                                                ),
-                                                foregroundDecoration:
-                                                    isDragTarget
-                                                    ? BoxDecoration(
-                                                        color: isValidDragTarget
-                                                            ? AppColors.primary
-                                                                  .withValues(
-                                                                    alpha: 0.08,
-                                                                  )
-                                                            : Colors.red
-                                                                  .withValues(
-                                                                    alpha: 0.08,
-                                                                  ),
+                                    ),
+                                    ...List.generate(widget.tracks.length, (
+                                      index,
+                                    ) {
+                                      final track = widget.tracks[index];
+                                      final rowKey = _trackRowKeys.putIfAbsent(
+                                        track.id,
+                                        GlobalKey.new,
+                                      );
+                                      return SizedBox(
+                                        key: rowKey,
+                                        height: 48,
+                                        child: GestureDetector(
+                                          onTap: widget.onClearSelection,
+                                          child: SizedBox(
+                                            width: contentWidth.toDouble(),
+                                            child: Stack(
+                                              clipBehavior: Clip.hardEdge,
+                                              children: [
+                                                Container(
+                                                  decoration:
+                                                      const BoxDecoration(
+                                                        color: Color(
+                                                          0xFF17191D,
+                                                        ),
                                                         border: Border(
-                                                          top: BorderSide(
-                                                            color:
-                                                                isValidDragTarget
-                                                                ? AppColors
-                                                                      .primary
-                                                                : Colors
-                                                                      .redAccent,
-                                                            width: 1,
-                                                          ),
                                                           bottom: BorderSide(
-                                                            color:
-                                                                isValidDragTarget
-                                                                ? AppColors
-                                                                      .primary
-                                                                : Colors
-                                                                      .redAccent,
-                                                            width: 1,
+                                                            color: AppColors
+                                                                .divider,
                                                           ),
                                                         ),
-                                                      )
-                                                    : null,
-                                              ),
-                                              ..._buildEmptySlots(
-                                                track,
-                                                durationUs,
-                                              ),
-                                              for (final clip
-                                                  in widget.clips.where(
-                                                    (item) =>
-                                                        item.trackId ==
-                                                        track.id,
-                                                  ))
-                                                _buildClip(
-                                                  clip,
-                                                  track,
-                                                  contentWidth.toDouble(),
+                                                      ),
                                                 ),
-                                              if (_dragging case final moving?)
-                                                if (_dragDestination?.id ==
-                                                        track.id &&
-                                                    moving.trackId != track.id)
-                                                  _buildClipDragPreview(
-                                                    moving,
+                                                ..._buildEmptySlots(
+                                                  track,
+                                                  durationUs,
+                                                ),
+                                                for (final clip
+                                                    in widget.clips.where(
+                                                      (item) =>
+                                                          item.trackId ==
+                                                          track.id,
+                                                    ))
+                                                  _buildClip(
+                                                    clip,
                                                     track,
                                                     contentWidth.toDouble(),
-                                                    isValidDragTarget,
                                                   ),
-                                              if (track.type ==
-                                                      TrackType.effects &&
-                                                  widget.tracks
-                                                          .where(
-                                                            (item) =>
-                                                                item.type ==
-                                                                TrackType
-                                                                    .effects,
-                                                          )
-                                                          .firstOrNull
-                                                          ?.id ==
-                                                      track.id)
-                                                for (final entry
-                                                    in widget
-                                                        .effectsByClip
-                                                        .entries)
-                                                  if (_clipForEffect(entry.key)
-                                                      case final effectClip?)
-                                                    _buildEffectBlock(
-                                                      effectClip,
-                                                      entry.value,
-                                                      contentWidth.toDouble(),
-                                                    ),
-                                              Positioned(
-                                                left: widget.engine
-                                                    .timeToPixels(
-                                                      widget.playheadUs,
-                                                      widget.pixelsPerSecond,
-                                                    ),
-                                                top: 0,
-                                                bottom: 0,
-                                                width: 2,
-                                                child: Container(
-                                                  color: AppColors.primary,
+                                                if (track.type ==
+                                                        TrackType.effects &&
+                                                    widget.tracks
+                                                            .where(
+                                                              (item) =>
+                                                                  item.type ==
+                                                                  TrackType
+                                                                      .effects,
+                                                            )
+                                                            .firstOrNull
+                                                            ?.id ==
+                                                        track.id)
+                                                  for (final entry
+                                                      in widget
+                                                          .effectsByClip
+                                                          .entries)
+                                                    if (_clipForEffect(
+                                                          entry.key,
+                                                        )
+                                                        case final effectClip?)
+                                                      _buildEffectBlock(
+                                                        effectClip,
+                                                        entry.value,
+                                                        contentWidth.toDouble(),
+                                                      ),
+                                                ValueListenableBuilder<
+                                                  _ClipDragState?
+                                                >(
+                                                  valueListenable:
+                                                      _clipDragState,
+                                                  builder: (context, drag, _) {
+                                                    if (drag == null ||
+                                                        (drag.sourceTrack.id !=
+                                                                track.id &&
+                                                            drag
+                                                                    .destinationTrack
+                                                                    .id !=
+                                                                track.id)) {
+                                                      return const SizedBox.shrink();
+                                                    }
+                                                    final isSource =
+                                                        drag.sourceTrack.id ==
+                                                        track.id;
+                                                    final isTarget =
+                                                        drag
+                                                            .destinationTrack
+                                                            .id ==
+                                                        track.id;
+                                                    final isValid =
+                                                        isTarget &&
+                                                        _canDropOn(
+                                                          drag.clip,
+                                                          track,
+                                                          drag.startUs,
+                                                        );
+                                                    return Stack(
+                                                      children: [
+                                                        if (isTarget)
+                                                          Positioned.fill(
+                                                            child: IgnorePointer(
+                                                              child: Container(
+                                                                color:
+                                                                    (isValid
+                                                                            ? AppColors.primary
+                                                                            : Colors.redAccent)
+                                                                        .withValues(
+                                                                          alpha:
+                                                                              0.08,
+                                                                        ),
+                                                                foregroundDecoration: BoxDecoration(
+                                                                  border: Border(
+                                                                    top: BorderSide(
+                                                                      color:
+                                                                          isValid
+                                                                          ? AppColors.primary
+                                                                          : Colors.redAccent,
+                                                                    ),
+                                                                    bottom: BorderSide(
+                                                                      color:
+                                                                          isValid
+                                                                          ? AppColors.primary
+                                                                          : Colors.redAccent,
+                                                                    ),
+                                                                  ),
+                                                                ),
+                                                              ),
+                                                            ),
+                                                          ),
+                                                        if (isSource)
+                                                          _buildClipDragPlaceholder(
+                                                            drag.clip,
+                                                            contentWidth
+                                                                .toDouble(),
+                                                          ),
+                                                        if (isTarget)
+                                                          _buildClipDragPreview(
+                                                            drag.clip,
+                                                            contentWidth
+                                                                .toDouble(),
+                                                            drag.startUs,
+                                                            isValid,
+                                                          ),
+                                                      ],
+                                                    );
+                                                  },
                                                 ),
-                                              ),
-                                            ],
+                                                Positioned(
+                                                  left: widget.engine
+                                                      .timeToPixels(
+                                                        displayedPlayheadUs,
+                                                        _scale,
+                                                      ),
+                                                  top: 0,
+                                                  bottom: 0,
+                                                  width: 2,
+                                                  child: Container(
+                                                    color: AppColors.primary,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
                                           ),
                                         ),
-                                      ),
-                                    ],
-                                  ),
-                                );
-                              },
+                                      );
+                                    }),
+                                  ],
+                                ),
+                              ),
                             ),
                           ),
                         ],
@@ -2224,29 +2549,18 @@ class _TimelineAreaState extends State<_TimelineArea> {
 
     return [
       for (final (startUs, endUs) in gaps)
-        if (widget.engine.timeToPixels(
-              endUs - startUs,
-              widget.pixelsPerSecond,
-            ) >=
-            52)
+        if (widget.engine.timeToPixels(endUs - startUs, _scale) >= 52)
           Positioned(
-            left: widget.engine
-                .timeToPixels(startUs, widget.pixelsPerSecond)
-                .toDouble(),
+            left: widget.engine.timeToPixels(startUs, _scale).toDouble(),
             width: widget.engine
-                .timeToPixels(endUs - startUs, widget.pixelsPerSecond)
+                .timeToPixels(endUs - startUs, _scale)
                 .toDouble(),
             top: 0,
             bottom: 0,
             child: Center(
               child: SizedBox(
                 height: 32,
-                child:
-                    widget.engine.timeToPixels(
-                          endUs - startUs,
-                          widget.pixelsPerSecond,
-                        ) <
-                        78
+                child: widget.engine.timeToPixels(endUs - startUs, _scale) < 78
                     ? IconButton.filledTonal(
                         tooltip: 'Add media to ${track.name}',
                         onPressed: () => widget.onAddMedia(track, startUs),
@@ -2261,7 +2575,7 @@ class _TimelineAreaState extends State<_TimelineArea> {
                         width:
                             (widget.engine.timeToPixels(
                                       endUs - startUs,
-                                      widget.pixelsPerSecond,
+                                      _scale,
                                     ) -
                                     8)
                                 .clamp(72, 132)
@@ -2285,85 +2599,90 @@ class _TimelineAreaState extends State<_TimelineArea> {
 
   Widget _buildClip(timeline.Clip clip, Track track, double contentWidth) {
     final start = widget.engine
-        .timeToPixels(clip.timelineStartUs, widget.pixelsPerSecond)
+        .timeToPixels(clip.timelineStartUs, _scale)
         .toDouble();
     final width = widget.engine
-        .timeToPixels(clip.timelineDurationUs, widget.pixelsPerSecond)
+        .timeToPixels(clip.timelineDurationUs, _scale)
         .clamp(18, contentWidth)
         .toDouble();
     final isSelected = widget.selectedClip?.id == clip.id;
-    final isDragging = _dragging?.id == clip.id;
-    final isDraggingOnSource = isDragging && _dragDestination?.id == track.id;
     return Positioned(
-      left: isDraggingOnSource
-          ? widget.engine
-                .timeToPixels(_dragStartUs, widget.pixelsPerSecond)
-                .toDouble()
-          : start,
+      left: start,
       top: 5,
       width: width,
       height: 38,
       child: GestureDetector(
+        dragStartBehavior: DragStartBehavior.down,
         onTap: () => widget.onSelectClip(clip),
-        onPanStart: (_) {
+        onPanStart: (details) {
           if (_isPinching) return;
           if (widget.selectedClip?.id != clip.id) {
             widget.onSelectClip(clip);
           }
-          setState(() {
-            _dragging = clip;
-            _dragDestination = track;
-            _dragDelta = 0;
-            _dragStartUs = clip.timelineStartUs;
-          });
+          _dragPointerOrigin = details.globalPosition;
+          _dragOriginPixels = start;
+          unawaited(HapticFeedback.selectionClick());
+          _dragging = clip;
+          _dragDestination = track;
+          _dragStartUs = clip.timelineStartUs;
+          _clipDragState.value = _ClipDragState(
+            clip: clip,
+            sourceTrack: track,
+            destinationTrack: track,
+            startUs: _dragStartUs,
+          );
         },
         onPanUpdate: (details) {
           if (_isPinching || _dragging?.id != clip.id) return;
           final destination = _trackAtGlobalPosition(details.globalPosition);
-          setState(() {
-            _dragDelta += details.delta.dx;
-            final rawStartUs = widget.engine.pixelsToTime(
-              start + _dragDelta,
-              widget.pixelsPerSecond,
-            );
-            final candidateUs = rawStartUs < 0 ? 0 : rawStartUs;
-            if (destination != null) _dragDestination = destination;
-            final target = _dragDestination ?? track;
-            final targetClips = widget.clips
-                .where((item) => item.trackId == target.id)
-                .toList();
-            _dragStartUs = widget.snappingEnabled
-                ? widget.engine.snapTimeUs(
-                    candidateUs,
-                    widget.playheadUs,
-                    targetClips,
-                    widget.pixelsPerSecond,
-                    true,
-                  )
-                : candidateUs;
-          });
+          final rawStartUs = widget.engine.pixelsToTime(
+            _dragOriginPixels +
+                details.globalPosition.dx -
+                _dragPointerOrigin.dx,
+            _scale,
+          );
+          final candidateUs = rawStartUs < 0 ? 0 : rawStartUs;
+          if (destination != null) _dragDestination = destination;
+          final target = _dragDestination ?? track;
+          final targetClips = widget.clips
+              .where((item) => item.trackId == target.id)
+              .toList();
+          _dragStartUs = widget.snappingEnabled
+              ? widget.engine.snapTimeUs(
+                  candidateUs,
+                  widget.playheadUs,
+                  targetClips,
+                  _scale,
+                  true,
+                )
+              : candidateUs;
+          _clipDragState.value = _ClipDragState(
+            clip: clip,
+            sourceTrack: track,
+            destinationTrack: target,
+            startUs: _dragStartUs,
+          );
         },
         onPanEnd: (_) async {
           final moving = _dragging;
           final destination = _dragDestination;
           final startUs = _dragStartUs;
-          setState(() {
-            _dragging = null;
-            _dragDelta = 0;
-          });
+          _dragging = null;
+          _dragDestination = null;
+          _clipDragState.value = null;
           if (moving != null && destination != null) {
             await widget.onMoveClip(moving, destination, startUs);
           }
         },
-        child: AnimatedContainer(
-          duration: isDragging
-              ? Duration.zero
-              : const Duration(milliseconds: 120),
-          curve: Curves.easeOut,
+        onPanCancel: () {
+          if (_dragging?.id != clip.id) return;
+          _dragging = null;
+          _dragDestination = null;
+          _clipDragState.value = null;
+        },
+        child: Container(
           decoration: BoxDecoration(
-            color: AppColors.primary.withValues(
-              alpha: isDragging && !isDraggingOnSource ? 0.38 : 1,
-            ),
+            color: AppColors.primary,
             borderRadius: BorderRadius.circular(4),
             border: isSelected
                 ? Border.all(color: Colors.white, width: 2)
@@ -2388,15 +2707,13 @@ class _TimelineAreaState extends State<_TimelineArea> {
 
   Widget _buildClipDragPreview(
     timeline.Clip clip,
-    Track track,
     double contentWidth,
+    int startUs,
     bool isValid,
   ) {
-    final left = widget.engine
-        .timeToPixels(_dragStartUs, widget.pixelsPerSecond)
-        .toDouble();
+    final left = widget.engine.timeToPixels(startUs, _scale).toDouble();
     final width = widget.engine
-        .timeToPixels(clip.timelineDurationUs, widget.pixelsPerSecond)
+        .timeToPixels(clip.timelineDurationUs, _scale)
         .clamp(18, contentWidth)
         .toDouble();
     return Positioned(
@@ -2431,6 +2748,31 @@ class _TimelineAreaState extends State<_TimelineArea> {
     );
   }
 
+  Widget _buildClipDragPlaceholder(timeline.Clip clip, double contentWidth) {
+    final left = widget.engine
+        .timeToPixels(clip.timelineStartUs, _scale)
+        .toDouble();
+    final width = widget.engine
+        .timeToPixels(clip.timelineDurationUs, _scale)
+        .clamp(18, contentWidth)
+        .toDouble();
+    return Positioned(
+      left: left,
+      top: 5,
+      width: width,
+      height: 38,
+      child: IgnorePointer(
+        child: Container(
+          decoration: BoxDecoration(
+            color: const Color(0xB817191D),
+            borderRadius: BorderRadius.circular(4),
+            border: Border.all(color: AppColors.primary.withValues(alpha: 0.7)),
+          ),
+        ),
+      ),
+    );
+  }
+
   timeline.Clip? _clipForEffect(String clipId) =>
       widget.clips.where((clip) => clip.id == clipId).firstOrNull;
 
@@ -2440,10 +2782,10 @@ class _TimelineAreaState extends State<_TimelineArea> {
     double contentWidth,
   ) {
     final left = widget.engine
-        .timeToPixels(clip.timelineStartUs, widget.pixelsPerSecond)
+        .timeToPixels(clip.timelineStartUs, _scale)
         .toDouble();
     final width = widget.engine
-        .timeToPixels(clip.timelineDurationUs, widget.pixelsPerSecond)
+        .timeToPixels(clip.timelineDurationUs, _scale)
         .clamp(18, contentWidth)
         .toDouble();
     final label = CineRokEffectDisplay.fromValue(preset).label;
@@ -2480,8 +2822,6 @@ class _TimelineAreaState extends State<_TimelineArea> {
       ),
     );
   }
-
-  double _dragDelta = 0;
 }
 
 class _ClipActionChip extends StatelessWidget {
@@ -2568,16 +2908,37 @@ class _TimeRulerPainter extends CustomPainter {
       ..color = AppColors.secondaryText
       ..strokeWidth = 1;
     final textPainter = TextPainter(textDirection: TextDirection.ltr);
-    final intervalUs = pixelsPerSecond >= 500
-        ? 100000
-        : pixelsPerSecond >= 220
-        ? 1000000
-        : 10000000;
-    final minorUs = pixelsPerSecond >= 500
-        ? 100000
-        : pixelsPerSecond >= 220
-        ? 250000
-        : 2000000;
+    const niceIntervalsSeconds = <double>[
+      0.1,
+      0.2,
+      0.5,
+      1,
+      2,
+      5,
+      10,
+      15,
+      30,
+      60,
+      120,
+      300,
+      600,
+      900,
+      1800,
+      3600,
+      7200,
+      21600,
+      86400,
+    ];
+    final desiredIntervalSeconds = 72 / pixelsPerSecond;
+    final majorIntervalSeconds =
+        niceIntervalsSeconds
+            .where((interval) => interval >= desiredIntervalSeconds)
+            .firstOrNull ??
+        niceIntervalsSeconds.last;
+    final intervalUs = (majorIntervalSeconds * 1000000).round();
+    final majorIntervalPixels = majorIntervalSeconds * pixelsPerSecond;
+    final divisions = majorIntervalPixels >= 60 ? 4 : 2;
+    final minorUs = (intervalUs / divisions).round().clamp(1, intervalUs);
     for (var time = 0; time <= durationUs; time += minorUs) {
       final x = time / 1000000 * pixelsPerSecond;
       final major = time % intervalUs == 0;
@@ -2588,8 +2949,13 @@ class _TimeRulerPainter extends CustomPainter {
       );
       if (major) {
         final seconds = time / 1000000;
+        final hours = seconds ~/ 3600;
+        final minutes = (seconds % 3600) ~/ 60;
         textPainter.text = TextSpan(
-          text: seconds >= 60
+          text: hours > 0
+              ? '$hours:${minutes.toString().padLeft(2, '0')}'
+                    ':${(seconds % 60).round().toString().padLeft(2, '0')}'
+              : seconds >= 60
               ? '${seconds ~/ 60}:${(seconds % 60).round().toString().padLeft(2, '0')}'
               : '${seconds.toStringAsFixed(seconds % 1 == 0 ? 0 : 1)}s',
           style: const TextStyle(color: AppColors.secondaryText, fontSize: 8),
@@ -2610,18 +2976,10 @@ class _EditingToolbar extends StatelessWidget {
   const _EditingToolbar({
     required this.selectedClip,
     required this.selectedTrack,
-    required this.onLockTrack,
-    required this.onMuteTrack,
-    required this.onRenameTrack,
-    required this.onDeleteTrack,
   });
 
   final timeline.Clip? selectedClip;
   final Track? selectedTrack;
-  final Future<void> Function(Track) onLockTrack;
-  final Future<void> Function(Track) onMuteTrack;
-  final Future<void> Function(Track) onRenameTrack;
-  final Future<void> Function(Track) onDeleteTrack;
 
   @override
   Widget build(BuildContext context) {
@@ -2656,37 +3014,42 @@ class _EditingToolbar extends StatelessWidget {
             )
           else
             const Expanded(child: SizedBox()),
-          if (selectedTrack != null) ...[
-            if (selectedTrack!.type == TrackType.audio)
-              IconButton(
-                tooltip: selectedTrack!.isMuted ? 'Unmute track' : 'Mute track',
-                onPressed: () => onMuteTrack(selectedTrack!),
-                icon: Icon(
-                  selectedTrack!.isMuted ? Icons.volume_off : Icons.volume_up,
-                  size: 18,
-                ),
-              ),
-            IconButton(
-              tooltip: selectedTrack!.isLocked ? 'Unlock track' : 'Lock track',
-              onPressed: () => onLockTrack(selectedTrack!),
-              icon: Icon(
-                selectedTrack!.isLocked ? Icons.lock : Icons.lock_open,
-                size: 18,
-              ),
-            ),
-            IconButton(
-              tooltip: 'Rename track',
-              onPressed: () => onRenameTrack(selectedTrack!),
-              icon: const Icon(Icons.drive_file_rename_outline, size: 18),
-            ),
-            IconButton(
-              tooltip: 'Delete track',
-              onPressed: () => onDeleteTrack(selectedTrack!),
-              icon: const Icon(Icons.delete_outline, size: 18),
-            ),
-          ],
         ],
       ),
     );
   }
+}
+
+class _TimelineSnapshot {
+  const _TimelineSnapshot({
+    required this.sequence,
+    required this.tracks,
+    required this.clips,
+    required this.effectsByClip,
+    required this.playheadUs,
+    required this.selectedClipId,
+    required this.selectedTrackId,
+  });
+
+  final Sequence sequence;
+  final List<Track> tracks;
+  final List<timeline.Clip> clips;
+  final Map<String, String> effectsByClip;
+  final int playheadUs;
+  final String? selectedClipId;
+  final String? selectedTrackId;
+}
+
+class _ClipDragState {
+  const _ClipDragState({
+    required this.clip,
+    required this.sourceTrack,
+    required this.destinationTrack,
+    required this.startUs,
+  });
+
+  final timeline.Clip clip;
+  final Track sourceTrack;
+  final Track destinationTrack;
+  final int startUs;
 }

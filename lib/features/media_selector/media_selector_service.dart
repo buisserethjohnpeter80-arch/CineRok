@@ -62,6 +62,21 @@ class MediaSelectorService {
         .toList(growable: false);
   }
 
+  Future<String?> pickSharedProject() async {
+    final result = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const ['cinerok'],
+      allowMultiple: false,
+      withData: false,
+    );
+    if (result == null) return null;
+    final filePath = result.files.single.path;
+    if (filePath == null) {
+      throw StateError('The selected CineRok project could not be read.');
+    }
+    return filePath;
+  }
+
   Future<SelectedMedia?> recordVideo() async {
     final file = await _imagePicker.pickVideo(
       source: ImageSource.camera,
