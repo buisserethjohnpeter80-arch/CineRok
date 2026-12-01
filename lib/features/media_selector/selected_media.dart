@@ -5,9 +5,11 @@ class SelectedMedia {
     required this.sourcePath,
     required this.name,
     required this.type,
+    this.isTemporary = false,
   });
 
   final String sourcePath;
   final String name;
   final MediaType type;
+  final bool isTemporary;
 }

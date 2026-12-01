@@ -27,9 +27,11 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>CineRok uses the camera to record video for a project.</string>
+	<string>CineRok uses the camera to capture photos and videos for a project.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>CineRok uses the microphone to capture audio with recorded video.</string>
+	<string>CineRok uses the microphone to record voice notes and capture audio with video.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>CineRok lets you choose photos and videos to add to a project.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

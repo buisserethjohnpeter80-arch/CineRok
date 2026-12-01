@@ -82,8 +82,12 @@ class _AppShellState extends State<AppShell> {
         ),
       );
       if (mounted) await _reload();
-    } catch (error) {
-      if (mounted) _showError('Could not create project: $error');
+    } on FormatException catch (error) {
+      if (mounted) _showError(error.message);
+    } catch (_) {
+      if (mounted) {
+        _showError('Could not import this media. Please choose another file.');
+      }
     }
   }
 
@@ -198,7 +202,7 @@ class _AppShellState extends State<AppShell> {
         onSettings: _openSettings,
       ),
       MediaLibraryScreen(
-        media: [for (final project in _projects) ...project.media],
+        projects: _projects,
         isLoading: _isLoading,
         error: _loadError,
         onRetry: _reload,

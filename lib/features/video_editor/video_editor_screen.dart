@@ -12,6 +12,8 @@ import '../../models/sequence.dart';
 import '../../models/track.dart';
 import '../../models/video_effect.dart';
 import '../media_selector/media_selector_service.dart';
+import '../media_selector/selected_media.dart';
+import '../media_selector/voice_recorder_sheet.dart';
 import '../export_manager/export_manager.dart';
 import '../../services/project_service.dart';
 import '../../services/thumbnail_service.dart';
@@ -20,7 +22,9 @@ import '../playback/playback_controller.dart';
 import '../playback/video_preview.dart';
 import '../timeline/timeline_engine.dart';
 
-enum _MediaPickerAction { importFile }
+enum _TrackMediaChoice { gallery, camera, audioLibrary, recordVoice }
+
+enum _CameraCaptureChoice { photo, video }
 
 enum _ClipAction {
   cut,
@@ -395,6 +399,8 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
                       onClearSelection: () =>
                           setState(() => _selectedClip = null),
                       onMoveClip: _moveClip,
+                      onTrimClip: _trimClip,
+                      mediaAssets: _mediaAssets,
                       onZoomChanged: (value) =>
                           setState(() => _pixelsPerSecond = value),
                       onAddTrack: _addTrack,
@@ -548,6 +554,40 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
         if (clip != null) await _chooseClipEffect(clip);
       case _ClipAction.toggleSnapping:
         setState(() => _snappingEnabled = !_snappingEnabled);
+    }
+  }
+
+  Future<void> _trimClip(timeline.Clip updated) async {
+    final repository = widget.projectService.timelineRepository;
+    final track = _tracks
+        .where((item) => item.id == updated.trackId)
+        .firstOrNull;
+    if (repository == null || track == null || track.isLocked) return;
+    final before = _captureTimelineSnapshot();
+    final updatedClips = [
+      for (final clip in _clips)
+        if (clip.id == updated.id) updated else clip,
+    ];
+    final durationUs = updatedClips.fold<int>(
+      0,
+      (end, clip) => clip.timelineEndUs > end ? clip.timelineEndUs : end,
+    );
+    final updatedSequence = _sequence!.copyWith(durationUs: durationUs);
+    try {
+      await repository.saveClipAndMoves(updated, const []);
+      await repository.saveDuration(updatedSequence.id, durationUs);
+      if (!mounted) return;
+      _recordUndo(before);
+      setState(() {
+        _clips = updatedClips;
+        _sequence = updatedSequence;
+        _selectedClip = updated;
+      });
+      _playback?.updateClips(updatedClips);
+      _playback?.updateSequence(updatedSequence);
+      await _playback?.seek(_playback!.playheadUs, loadOnly: true);
+    } catch (error) {
+      _showActionMessage('Could not trim clip. Please try again.');
     }
   }
 
@@ -1021,89 +1061,152 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     }).toList();
     final choice = await showModalBottomSheet<Object>(
       context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.surface,
       showDragHandle: true,
       builder: (sheetContext) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Add media to ${track.name}',
-                style: const TextStyle(fontWeight: FontWeight.w700),
-              ),
-              const SizedBox(height: 8),
-              if (compatibleMedia.isEmpty)
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.58,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
                 Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
                   child: Text(
-                    track.type == TrackType.video
-                        ? 'No video or photo in this project yet.'
-                        : 'No audio in this project yet.',
-                    style: const TextStyle(color: AppColors.secondaryText),
-                  ),
-                )
-              else
-                Flexible(
-                  child: ListView.builder(
-                    shrinkWrap: true,
-                    itemCount: compatibleMedia.length,
-                    itemBuilder: (context, index) {
-                      final asset = compatibleMedia[index];
-                      return ListTile(
-                        dense: true,
-                        leading: Icon(
-                          asset.type == MediaType.audio
-                              ? Icons.audiotrack
-                              : asset.type == MediaType.image
-                              ? Icons.image_outlined
-                              : Icons.movie_outlined,
-                          color: AppColors.primary,
-                        ),
-                        title: Text(
-                          asset.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        onTap: () => Navigator.pop(sheetContext, asset),
-                      );
-                    },
+                    'Add to ${track.name}',
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
-              const SizedBox(height: 8),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed: () => Navigator.pop(
-                    sheetContext,
-                    _MediaPickerAction.importFile,
+                if (track.type == TrackType.audio) ...[
+                  ListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                    leading: const Icon(
+                      Icons.library_music_outlined,
+                      color: AppColors.primary,
+                    ),
+                    title: const Text('Choose audio'),
+                    subtitle: const Text('Select an audio file on your phone'),
+                    onTap: () => Navigator.pop(
+                      sheetContext,
+                      _TrackMediaChoice.audioLibrary,
+                    ),
                   ),
-                  icon: const Icon(Icons.add_photo_alternate_outlined),
-                  label: const Text('Import from device'),
-                ),
-              ),
-            ],
+                  ListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                    leading: const Icon(
+                      Icons.mic_none,
+                      color: AppColors.primary,
+                    ),
+                    title: const Text('Record voice'),
+                    subtitle: const Text('Record a voice note in CineRok'),
+                    onTap: () => Navigator.pop(
+                      sheetContext,
+                      _TrackMediaChoice.recordVoice,
+                    ),
+                  ),
+                ] else ...[
+                  ListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                    leading: const Icon(
+                      Icons.photo_library_outlined,
+                      color: AppColors.primary,
+                    ),
+                    title: const Text('Gallery'),
+                    subtitle: const Text('Choose a photo or video'),
+                    onTap: () =>
+                        Navigator.pop(sheetContext, _TrackMediaChoice.gallery),
+                  ),
+                  ListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                    leading: const Icon(
+                      Icons.photo_camera_outlined,
+                      color: AppColors.primary,
+                    ),
+                    title: const Text('Camera'),
+                    subtitle: const Text('Take a photo or record a video'),
+                    onTap: () =>
+                        Navigator.pop(sheetContext, _TrackMediaChoice.camera),
+                  ),
+                ],
+                if (compatibleMedia.isNotEmpty) ...[
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(4, 10, 4, 4),
+                    child: Text(
+                      'In this project',
+                      style: TextStyle(
+                        color: AppColors.secondaryText,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  Flexible(
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: compatibleMedia.length,
+                      itemBuilder: (context, index) {
+                        final asset = compatibleMedia[index];
+                        return ListTile(
+                          dense: true,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                          ),
+                          leading: Icon(
+                            asset.type == MediaType.audio
+                                ? Icons.audiotrack
+                                : asset.type == MediaType.image
+                                ? Icons.image_outlined
+                                : Icons.movie_outlined,
+                            color: AppColors.primary,
+                          ),
+                          title: Text(
+                            asset.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          onTap: () => Navigator.pop(sheetContext, asset),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ],
+            ),
           ),
         ),
       ),
     );
     if (!mounted || choice == null) return;
 
+    late MediaAsset asset;
+    SelectedMedia? selectedMedia;
     try {
-      MediaAsset? asset;
       if (choice is MediaAsset) {
         asset = choice;
-      } else if (choice == _MediaPickerAction.importFile) {
-        final selection = await widget.mediaSelector.pickProjectMedia(
-          allowMultiple: false,
-        );
-        if (selection == null || selection.isEmpty || !mounted) return;
-        if (!_mediaMatchesTrack(selection.first.type, track.type)) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Choose media that fits the ${track.name} track.'),
-            ),
+      } else {
+        final sourceChoice = choice as _TrackMediaChoice;
+        selectedMedia = switch (sourceChoice) {
+          _TrackMediaChoice.gallery =>
+            await widget.mediaSelector.pickGalleryMedia(),
+          _TrackMediaChoice.audioLibrary =>
+            await widget.mediaSelector.pickAudioMedia(),
+          _TrackMediaChoice.camera => await _captureTrackMedia(),
+          _TrackMediaChoice.recordVoice => await _recordVoiceForTrack(),
+        };
+        if (!mounted || selectedMedia == null) return;
+        if (!_mediaMatchesTrack(selectedMedia.type, track.type)) {
+          _showActionMessage(
+            track.type == TrackType.audio
+                ? 'Choose an audio file for this track.'
+                : 'Choose a photo or video for this track.',
           );
           return;
         }
@@ -1120,22 +1223,73 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
         );
         final added = await widget.projectService.addMediaToProject(
           currentProject,
-          selection,
+          [selectedMedia],
         );
         if (added.isEmpty || !mounted) return;
         setState(() => _mediaAssets = [..._mediaAssets, ...added]);
         _playback?.updateMedia(_mediaAssets);
         asset = added.first;
       }
-      if (asset != null) await _insertMediaClip(asset, track, startUs);
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Could not add media: $error')));
+      await _insertMediaClip(asset, track, startUs);
+    } on FormatException catch (error) {
+      _showActionMessage(error.message);
+    } on ArgumentError {
+      _showActionMessage(
+        track.type == TrackType.audio
+            ? 'Choose a supported audio file: MP3, M4A, AAC, WAV, FLAC, OGG, or AIFF.'
+            : 'Choose a supported photo or video from your gallery.',
+      );
+    } catch (_) {
+      _showActionMessage('Media could not be added. Please try again.');
+    } finally {
+      if (selectedMedia != null) {
+        await widget.mediaSelector.cleanupTemporaryMedia(selectedMedia);
       }
     }
   }
+
+  Future<SelectedMedia?> _captureTrackMedia() async {
+    final capture = await showModalBottomSheet<_CameraCaptureChoice>(
+      context: context,
+      backgroundColor: AppColors.surface,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.photo_camera_outlined),
+                title: const Text('Take photo'),
+                onTap: () =>
+                    Navigator.pop(sheetContext, _CameraCaptureChoice.photo),
+              ),
+              ListTile(
+                leading: const Icon(Icons.videocam_outlined),
+                title: const Text('Record video'),
+                onTap: () =>
+                    Navigator.pop(sheetContext, _CameraCaptureChoice.video),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (capture == null || !mounted) return null;
+    return capture == _CameraCaptureChoice.photo
+        ? widget.mediaSelector.capturePhoto()
+        : widget.mediaSelector.recordVideo();
+  }
+
+  Future<SelectedMedia?> _recordVoiceForTrack() =>
+      showModalBottomSheet<SelectedMedia>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: AppColors.surface,
+        showDragHandle: true,
+        builder: (_) => const VoiceRecorderSheet(),
+      );
 
   Future<void> _insertMediaClip(
     MediaAsset asset,
@@ -1806,6 +1960,8 @@ class _TimelineArea extends StatefulWidget {
     required this.onTrackLongPress,
     required this.onClearSelection,
     required this.onMoveClip,
+    required this.onTrimClip,
+    required this.mediaAssets,
     required this.onZoomChanged,
     required this.onAddTrack,
     required this.onAddMedia,
@@ -1829,6 +1985,8 @@ class _TimelineArea extends StatefulWidget {
   final ValueChanged<Track> onTrackLongPress;
   final VoidCallback onClearSelection;
   final Future<void> Function(timeline.Clip, Track, int) onMoveClip;
+  final Future<void> Function(timeline.Clip) onTrimClip;
+  final List<MediaAsset> mediaAssets;
   final ValueChanged<double> onZoomChanged;
   final Future<void> Function(TrackType) onAddTrack;
   final Future<void> Function(Track, int) onAddMedia;
@@ -1862,6 +2020,10 @@ class _TimelineAreaState extends State<_TimelineArea> {
   double _pendingZoomScale = 180;
   bool _zoomScrollScheduled = false;
   bool _isPinching = false;
+  timeline.Clip? _trimPreviewClip;
+  timeline.Clip? _trimOriginalClip;
+  bool _trimmingLeft = false;
+  double _trimPointerOriginX = 0;
 
   double get _minimumZoomScale {
     final durationSeconds = widget.sequence.durationUs <= 0
@@ -2047,6 +2209,125 @@ class _TimelineAreaState extends State<_TimelineArea> {
     });
   }
 
+  void _startClipTrim(timeline.Clip clip, bool fromLeft, double globalX) {
+    final track = widget.tracks
+        .where((item) => item.id == clip.trackId)
+        .firstOrNull;
+    if (_isPinching || track == null || track.isLocked) return;
+    _trimOriginalClip = clip;
+    _trimmingLeft = fromLeft;
+    _trimPointerOriginX = globalX;
+    setState(() => _trimPreviewClip = clip);
+    unawaited(HapticFeedback.selectionClick());
+  }
+
+  void _updateClipTrim(double globalX) {
+    final original = _trimOriginalClip;
+    if (original == null || _isPinching) return;
+    final trackClips =
+        widget.clips
+            .where(
+              (item) =>
+                  item.trackId == original.trackId && item.id != original.id,
+            )
+            .toList()
+          ..sort((a, b) => a.timelineStartUs.compareTo(b.timelineStartUs));
+    timeline.Clip? previous;
+    timeline.Clip? next;
+    for (final other in trackClips) {
+      if (other.timelineEndUs <= original.timelineStartUs) previous = other;
+      if (other.timelineStartUs >= original.timelineEndUs) {
+        next = other;
+        break;
+      }
+    }
+    const minimumSourceDurationUs = 100000;
+    final minimumTimelineDurationUs = (minimumSourceDurationUs / original.speed)
+        .ceil();
+    final deltaUs = widget.engine.pixelsToTime(
+      globalX - _trimPointerOriginX,
+      _scale,
+    );
+    timeline.Clip updated;
+    if (_trimmingLeft) {
+      final minimumStartUs = previous?.timelineEndUs ?? 0;
+      final maximumStartUs = original.timelineEndUs - minimumTimelineDurationUs;
+      final candidateStartUs = (original.timelineStartUs + deltaUs)
+          .clamp(minimumStartUs, maximumStartUs)
+          .toInt();
+      final sourceInUs =
+          (original.sourceInUs +
+                  ((candidateStartUs - original.timelineStartUs) *
+                          original.speed)
+                      .round())
+              .clamp(0, original.sourceOutUs - minimumSourceDurationUs)
+              .toInt();
+      final timelineStartUs =
+          original.timelineStartUs +
+          ((sourceInUs - original.sourceInUs) / original.speed).round();
+      updated = original.copyWith(
+        sourceInUs: sourceInUs,
+        timelineStartUs: timelineStartUs,
+      );
+    } else {
+      final asset = widget.mediaAssets
+          .where((item) => item.id == original.mediaAssetId)
+          .firstOrNull;
+      final maximumSourceOutUs = asset?.durationMs != null
+          ? math.max(original.sourceOutUs, asset!.durationMs! * 1000)
+          : original.type == timeline.ClipType.image
+          ? math.max(
+              original.sourceOutUs,
+              widget.sequence.durationUs + 60000000,
+            )
+          : original.sourceOutUs;
+      final maximumEndUs = math.min(
+        next?.timelineStartUs ??
+            original.timelineStartUs +
+                ((maximumSourceOutUs - original.sourceInUs) / original.speed)
+                    .round(),
+        original.timelineStartUs +
+            ((maximumSourceOutUs - original.sourceInUs) / original.speed)
+                .round(),
+      );
+      final minimumEndUs = original.timelineStartUs + minimumTimelineDurationUs;
+      final candidateEndUs = (original.timelineEndUs + deltaUs)
+          .clamp(minimumEndUs, math.max(minimumEndUs, maximumEndUs))
+          .toInt();
+      final sourceOutUs =
+          (original.sourceInUs +
+                  ((candidateEndUs - original.timelineStartUs) * original.speed)
+                      .round())
+              .clamp(
+                original.sourceInUs + minimumSourceDurationUs,
+                maximumSourceOutUs,
+              )
+              .toInt();
+      updated = original.copyWith(sourceOutUs: sourceOutUs);
+    }
+    setState(() => _trimPreviewClip = updated);
+  }
+
+  Future<void> _finishClipTrim() async {
+    final original = _trimOriginalClip;
+    final updated = _trimPreviewClip;
+    _trimOriginalClip = null;
+    if (original != null &&
+        updated != null &&
+        (original.sourceInUs != updated.sourceInUs ||
+            original.sourceOutUs != updated.sourceOutUs ||
+            original.timelineStartUs != updated.timelineStartUs)) {
+      await widget.onTrimClip(updated);
+    }
+    if (mounted) setState(() => _trimPreviewClip = null);
+  }
+
+  void _cancelClipTrim() {
+    if (_trimOriginalClip == null) return;
+    _trimOriginalClip = null;
+    setState(() => _trimPreviewClip = null);
+  }
+
   void _handlePointerEnd(PointerEvent event) {
     _activePointers.remove(event.pointer);
     if (_activePointers.length == 2) {
@@ -2130,6 +2411,48 @@ class _TimelineAreaState extends State<_TimelineArea> {
                 ),
               ],
             ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showAddTrackOptions() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppColors.surface,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 2, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(4, 2, 4, 8),
+                child: Text(
+                  'Add track',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                ),
+              ),
+              for (final option in const [
+                (TrackType.video, Icons.video_library_outlined, 'Video'),
+                (TrackType.audio, Icons.audiotrack, 'Audio'),
+                (TrackType.text, Icons.title, 'Text'),
+                (TrackType.effects, Icons.auto_awesome_outlined, 'Effects'),
+              ])
+                ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                  leading: Icon(option.$2, color: AppColors.primary),
+                  title: Text('Add ${option.$3} Track'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    unawaited(widget.onAddTrack(option.$1));
+                  },
+                ),
+            ],
           ),
         ),
       ),
@@ -2220,8 +2543,8 @@ class _TimelineAreaState extends State<_TimelineArea> {
                 ),
                 const Spacer(),
                 IconButton(
-                  tooltip: 'Add video track',
-                  onPressed: () => widget.onAddTrack(TrackType.video),
+                  tooltip: 'Add track',
+                  onPressed: _showAddTrackOptions,
                   icon: const Icon(Icons.add_box_outlined, size: 20),
                 ),
               ],
@@ -2383,7 +2706,10 @@ class _TimelineAreaState extends State<_TimelineArea> {
                                                           track.id,
                                                     ))
                                                   _buildClip(
-                                                    clip,
+                                                    _trimPreviewClip?.id ==
+                                                            clip.id
+                                                        ? _trimPreviewClip!
+                                                        : clip,
                                                     track,
                                                     contentWidth.toDouble(),
                                                   ),
@@ -2680,30 +3006,69 @@ class _TimelineAreaState extends State<_TimelineArea> {
           _dragDestination = null;
           _clipDragState.value = null;
         },
-        child: Container(
-          decoration: BoxDecoration(
-            color: AppColors.primary,
-            borderRadius: BorderRadius.circular(4),
-            border: isSelected
-                ? Border.all(color: Colors.white, width: 2)
-                : null,
-          ),
-          padding: const EdgeInsets.symmetric(horizontal: 5),
-          alignment: Alignment.centerLeft,
-          child: Text(
-            clip.name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: AppColors.primaryText,
-              fontSize: 9,
-              fontWeight: FontWeight.w700,
+        child: Stack(
+          children: [
+            Container(
+              decoration: BoxDecoration(
+                color: AppColors.primary,
+                borderRadius: BorderRadius.circular(4),
+                border: isSelected
+                    ? Border.all(color: Colors.white, width: 2)
+                    : null,
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              alignment: Alignment.centerLeft,
+              child: Text(
+                clip.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: AppColors.primaryText,
+                  fontSize: 9,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
             ),
-          ),
+            if (isSelected && !track.isLocked) ...[
+              _trimHandle(clip, fromLeft: true),
+              _trimHandle(clip, fromLeft: false),
+            ],
+          ],
         ),
       ),
     );
   }
+
+  Widget _trimHandle(timeline.Clip clip, {required bool fromLeft}) =>
+      Positioned(
+        left: fromLeft ? 0 : null,
+        right: fromLeft ? null : 0,
+        top: 0,
+        bottom: 0,
+        width: 18,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onHorizontalDragStart: (details) =>
+              _startClipTrim(clip, fromLeft, details.globalPosition.dx),
+          onHorizontalDragUpdate: (details) =>
+              _updateClipTrim(details.globalPosition.dx),
+          onHorizontalDragEnd: (_) => unawaited(_finishClipTrim()),
+          onHorizontalDragCancel: _cancelClipTrim,
+          child: Center(
+            child: Container(
+              width: 4,
+              height: 24,
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(4),
+                boxShadow: const [
+                  BoxShadow(color: Color(0x55000000), blurRadius: 3),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
 
   Widget _buildClipDragPreview(
     timeline.Clip clip,
