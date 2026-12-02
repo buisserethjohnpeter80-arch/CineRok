@@ -15,8 +15,11 @@ import UIKit
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    guard let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "CineRokMediaPlugin") else {
+      return
+    }
     CineRokMediaPlugin.register(
-      with: engineBridge.pluginRegistry.registrar(forPlugin: "CineRokMediaPlugin")
+      with: registrar
     )
   }
 }
@@ -377,14 +380,14 @@ private final class CineRokMediaPlugin: NSObject, FlutterPlugin {
           image = filter.outputImage ?? image
         }
       case "vintage":
-        image = applyColorMatrix(image, values: [
+        image = self.applyColorMatrix(image, values: [
           0.55, 0.35, 0.10, 0, 12.0 / 255,
           0.18, 0.70, 0.12, 0, 8.0 / 255,
           0.10, 0.28, 0.62, 0, 0,
           0, 0, 0, 1, 0
         ])
       case "vivid":
-        image = applyColorMatrix(image, values: [
+        image = self.applyColorMatrix(image, values: [
           1.18, -0.08, -0.08, 0, 0,
           -0.08, 1.18, -0.08, 0, 0,
           -0.08, -0.08, 1.18, 0, 0,
