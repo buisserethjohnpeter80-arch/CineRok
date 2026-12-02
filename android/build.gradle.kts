@@ -1,6 +1,10 @@
 allprojects {
     repositories {
         google()
+        // Keep Maven Central as a fallback if the mirror has not synced an artifact yet.
+        maven {
+            url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+        }
         mavenCentral()
     }
 }
