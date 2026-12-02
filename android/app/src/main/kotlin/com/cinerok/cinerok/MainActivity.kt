@@ -530,7 +530,9 @@ private class TimelineTextOverlay(
         canvas.save()
         canvas.translate(left, top)
         if (Color.alpha(backgroundColor) > 0) {
-            val background = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = backgroundColor }
+            val background = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = backgroundColor
+            }
             canvas.drawRoundRect(
                 RectF(-paddingX, -paddingY, layout.width + paddingX, layout.height + paddingY),
                 fontSize * 0.18f,
