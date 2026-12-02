@@ -100,8 +100,9 @@ class _ExportShareScreenState extends State<ExportShareScreen> {
 
   String get _estimatedSizeLabel {
     final megabytes = _estimatedBytes / (1024 * 1024);
-    if (megabytes >= 1024)
+    if (megabytes >= 1024) {
       return '~ ${(megabytes / 1024).toStringAsFixed(1)} GB';
+    }
     return '~ ${megabytes.round()} MB';
   }
 
