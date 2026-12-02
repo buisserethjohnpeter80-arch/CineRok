@@ -80,9 +80,8 @@ class VideoPreview extends StatelessWidget {
                     asset != null &&
                     effectStack.isNotEmpty)
                   EffectVideoPreview(
-                    key: ValueKey(clip!.id),
                     controller: controller,
-                    clip: clip,
+                    clip: clip!,
                     sourcePath: asset.path,
                     effects: effectStack,
                   )

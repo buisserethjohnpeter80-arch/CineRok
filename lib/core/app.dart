@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../features/media_selector/media_selector_service.dart';
 import '../features/project_manager/app_shell.dart';
+import 'cinerok_route_observer.dart';
 import '../services/project_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/splash_screen.dart';
@@ -31,6 +32,7 @@ class _CineRokAppState extends State<CineRokApp> {
     return MaterialApp(
       title: 'CineRok',
       debugShowCheckedModeBanner: false,
+      navigatorObservers: [cinerokRouteObserver],
       theme: AppTheme.dark,
       home: AnimatedSwitcher(
         duration: const Duration(milliseconds: 400),

@@ -42,9 +42,58 @@ class CineRokPlaybackController extends ChangeNotifier {
   Timer? _playbackTimer;
   DateTime? _lastTick;
   bool _seeking = false;
+  int _activeEffectPreviewCount = 0;
+  int? _effectPreviewSourcePositionUs;
   int? _queuedSeekPositionUs;
   bool _queuedSeekLoadOnly = false;
   Completer<void>? _queuedSeekCompleter;
+
+  bool get _effectPreviewOwnsVisualPlayback => _activeEffectPreviewCount > 0;
+
+  void reportEffectPreviewPosition({
+    required String clipId,
+    required int sourcePositionUs,
+  }) {
+    if (!_effectPreviewOwnsVisualPlayback || _activeClipId != clipId) return;
+    _effectPreviewSourcePositionUs = sourcePositionUs;
+  }
+
+  Future<void> attachEffectPreview() async {
+    _activeEffectPreviewCount++;
+    if (_activeEffectPreviewCount != 1) return;
+    final video = _activeController;
+    if (video?.value.isInitialized == true) {
+      // The native effect preview decodes the same source with the GPU effect
+      // stack. Keep this decoder paused so the device does not render it twice.
+      await video!.pause();
+    }
+  }
+
+  Future<void> detachEffectPreview() async {
+    if (_activeEffectPreviewCount == 0) return;
+    _activeEffectPreviewCount--;
+    if (_effectPreviewOwnsVisualPlayback) return;
+    final clip = clipAt(playheadUs);
+    final video = _activeController;
+    if (clip?.type != ClipType.video ||
+        video?.value.isInitialized != true ||
+        _activeClipId != clip?.id) {
+      return;
+    }
+    try {
+      await video!.seekTo(
+        Duration(microseconds: clip!.sourcePositionUs(playheadUs)),
+      );
+      await video.setPlaybackSpeed(clip.speed);
+      await video.setVolume(clip.volume.clamp(0, 1).toDouble());
+      if (isPlaying && !_effectPreviewOwnsVisualPlayback) {
+        await video.play();
+      }
+    } catch (error) {
+      playbackError = error;
+      notifyListeners();
+    }
+  }
 
   void updateClips(List<Clip> updatedClips) {
     clips = List<Clip>.unmodifiable(updatedClips);
@@ -96,7 +145,9 @@ class CineRokPlaybackController extends ChangeNotifier {
         (previewClip?.type == ClipType.video && !activeVideoReady) ||
         (previewClip?.type != ClipType.video && _activeController != null)) {
       await seek(playheadUs, loadOnly: true);
-      if (wasPlaying && previewClip?.type == ClipType.video) {
+      if (wasPlaying &&
+          previewClip?.type == ClipType.video &&
+          !_effectPreviewOwnsVisualPlayback) {
         await _activeController?.play();
       }
     } else {
@@ -151,7 +202,9 @@ class CineRokPlaybackController extends ChangeNotifier {
     isPlaying = true;
     _lastTick = DateTime.now();
     _scheduleAudioSync(playheadUs, forceSeek: true);
-    await _activeController?.play();
+    if (!_effectPreviewOwnsVisualPlayback) {
+      await _activeController?.play();
+    }
     _playbackTimer ??= Timer.periodic(
       const Duration(milliseconds: 33),
       (_) => _tick(),
@@ -165,7 +218,19 @@ class CineRokPlaybackController extends ChangeNotifier {
     final elapsed = now.difference(_lastTick ?? now).inMicroseconds;
     _lastTick = now;
     final clip = clipAt(playheadUs);
-    if (clip != null &&
+    if (_effectPreviewOwnsVisualPlayback && clip?.type == ClipType.video) {
+      // Use the active native preview as the playback clock so the timeline
+      // follows the actual rendered decoder instead of drifting on a timer.
+      final sourcePositionUs = _effectPreviewSourcePositionUs;
+      if (sourcePositionUs != null && _activeClipId == clip!.id) {
+        final clipOffsetUs = ((sourcePositionUs - clip.sourceInUs) / clip.speed)
+            .clamp(0, clip.timelineDurationUs)
+            .toInt();
+        playheadUs = clip.timelineStartUs + clipOffsetUs;
+      } else {
+        playheadUs += (elapsed * clip!.speed).round();
+      }
+    } else if (clip != null &&
         clip.type == ClipType.video &&
         _activeClipId == clip.id &&
         _activeController?.value.isInitialized == true) {
@@ -221,6 +286,7 @@ class CineRokPlaybackController extends ChangeNotifier {
     try {
       final clamped = positionUs.clamp(0, sequence.durationUs).toInt();
       playheadUs = clamped;
+      _effectPreviewSourcePositionUs = null;
       _scheduleAudioSync(clamped, forceSeek: true);
       final clip = clipAt(clamped);
       if (clip == null || clip.type != ClipType.video) {
@@ -264,7 +330,9 @@ class CineRokPlaybackController extends ChangeNotifier {
       await _activeController!.setPlaybackSpeed(clip.speed);
       isBuffering = false;
       playbackError = null;
-      if (isPlaying && !loadOnly) await _activeController!.play();
+      if (isPlaying && !loadOnly && !_effectPreviewOwnsVisualPlayback) {
+        await _activeController!.play();
+      }
       notifyListeners();
     } finally {
       _seeking = false;

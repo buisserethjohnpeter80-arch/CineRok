@@ -55,6 +55,8 @@ private class CineRokEffectPreviewPlatformView(
     private var effectsJson: List<*> = emptyList<Any>()
     private var frameWidth = 1920
     private var frameHeight = 1080
+    private var isActive = true
+    private var lastSyncArgs: Map<*, *> = emptyMap<Any, Any>()
     private val videoSizeListener = object : Player.Listener {
         override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
             if (videoSize.width <= 0 || videoSize.height <= 0 ||
@@ -78,13 +80,18 @@ private class CineRokEffectPreviewPlatformView(
         when (call.method) {
             "sync" -> {
                 val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
-                sync(args)
-                result.success(null)
+                result.success(sync(args))
             }
             "updateEffects" -> {
                 val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
                 effectsJson = args["effects"] as? List<*> ?: emptyList<Any>()
                 applyEffects()
+                result.success(null)
+            }
+            "setActive" -> {
+                val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
+                isActive = args["active"] as? Boolean ?: true
+                if (isActive) sync(lastSyncArgs) else player.playWhenReady = false
                 result.success(null)
             }
             else -> result.notImplemented()
@@ -94,6 +101,7 @@ private class CineRokEffectPreviewPlatformView(
     private fun configureClip(args: Map<*, *>) {
         clipPath = args["path"] as? String
         clipType = args["type"] as? String
+        isActive = args["isActive"] as? Boolean ?: true
         effectsJson = args["effects"] as? List<*> ?: emptyList<Any>()
         val path = clipPath ?: return
         applyEffects()
@@ -125,18 +133,23 @@ private class CineRokEffectPreviewPlatformView(
         )
     }
 
-    private fun sync(args: Map<*, *>) {
+    private fun sync(args: Map<*, *>): Long? {
+        lastSyncArgs = args
         val targetUs = (args["sourcePositionUs"] as? Number)?.toLong()?.coerceAtLeast(0L)
-            ?: return
+            ?: return null
         val targetMs = targetUs / 1000L
         val isPlaying = args["isPlaying"] as? Boolean ?: false
         val speed = ((args["speed"] as? Number)?.toFloat() ?: 1f).coerceIn(0.25f, 4f)
-        player.volume = 0f
+        player.volume = ((args["volume"] as? Number)?.toFloat() ?: 1f)
+            .coerceIn(0f, 1f)
         player.playbackParameters = androidx.media3.common.PlaybackParameters(speed)
-        if (!isPlaying || kotlin.math.abs(player.currentPosition - targetMs) > 120L) {
+        val shouldSeek =
+            !isPlaying || kotlin.math.abs(player.currentPosition - targetMs) > 120L
+        if (shouldSeek) {
             player.seekTo(targetMs)
         }
-        player.playWhenReady = isPlaying
+        player.playWhenReady = isActive && isPlaying
+        return if (shouldSeek) targetUs else player.currentPosition * 1000L
     }
 
     override fun dispose() {

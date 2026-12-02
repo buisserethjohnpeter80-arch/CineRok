@@ -1129,6 +1129,8 @@ private final class CineRokEffectPreviewPlatformView: NSObject, FlutterPlatformV
   private var desiredTimeUs: Int64 = 0
   private var sourceInUs: Int64 = 0
   private var desiredPlaying = false
+  private var isActive = true
+  private var playbackVolume: Float = 1
   private var playbackSpeed: Float = 1
 
   init(
@@ -1145,24 +1147,31 @@ private final class CineRokEffectPreviewPlatformView: NSObject, FlutterPlatformV
     super.init()
     previewView.playerLayer.player = player
     previewView.playerLayer.videoGravity = .resizeAspect
-    player.isMuted = true
+    player.isMuted = false
     player.actionAtItemEnd = .pause
     sourcePath = arguments["path"] as? String
     effects = arguments["effects"] as? [[String: Any]] ?? []
     desiredTimeUs = (arguments["sourcePositionUs"] as? NSNumber)?.int64Value ?? 0
     sourceInUs = (arguments["sourceInUs"] as? NSNumber)?.int64Value ?? 0
     desiredPlaying = arguments["isPlaying"] as? Bool ?? false
+    isActive = arguments["isActive"] as? Bool ?? true
+    playbackVolume = Float((arguments["volume"] as? NSNumber)?.doubleValue ?? 1)
+      .clamped(to: 0...1)
+    player.volume = playbackVolume
     playbackSpeed = Float((arguments["speed"] as? NSNumber)?.doubleValue ?? 1)
       .clamped(to: 0.25...4)
     channel.setMethodCallHandler { [weak self] call, result in
       guard let self else { result(FlutterError(code: "preview_disposed", message: "Preview is unavailable.", details: nil)); return }
       switch call.method {
       case "sync":
-        self.sync(call.arguments as? [String: Any] ?? [:])
-        result(nil)
+        result(self.sync(call.arguments as? [String: Any] ?? [:]))
       case "updateEffects":
         self.effects = (call.arguments as? [String: Any])?["effects"] as? [[String: Any]] ?? []
         self.applyVideoComposition()
+        result(nil)
+      case "setActive":
+        self.isActive = (call.arguments as? [String: Any])?["active"] as? Bool ?? true
+        self.applyPlaybackState()
         result(nil)
       default:
         result(FlutterMethodNotImplemented)
@@ -1173,11 +1182,15 @@ private final class CineRokEffectPreviewPlatformView: NSObject, FlutterPlatformV
 
   func view() -> UIView { previewView }
 
-  private func sync(_ args: [String: Any]) {
+  private func sync(_ args: [String: Any]) -> Int64 {
     if let position = (args["sourcePositionUs"] as? NSNumber)?.int64Value {
       desiredTimeUs = max(0, position)
     }
     if let playing = args["isPlaying"] as? Bool { desiredPlaying = playing }
+    if let volume = (args["volume"] as? NSNumber)?.doubleValue {
+      playbackVolume = Float(volume).clamped(to: 0...1)
+      player.volume = playbackVolume
+    }
     if let sourceIn = (args["sourceInUs"] as? NSNumber)?.int64Value {
       sourceInUs = max(0, sourceIn)
     }
@@ -1190,17 +1203,20 @@ private final class CineRokEffectPreviewPlatformView: NSObject, FlutterPlatformV
     }
     let currentUs = CMTimeGetSeconds(player.currentTime()) * 1_000_000
     if !currentUs.isFinite || abs(currentUs - Double(desiredTimeUs)) > 120_000 {
+      let targetUs = desiredTimeUs
       player.seek(to: CMTime(value: desiredTimeUs, timescale: 1_000_000),
                   toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
         self?.applyPlaybackState()
       }
+      return targetUs
     } else {
       applyPlaybackState()
+      return max(0, Int64(currentUs))
     }
   }
 
   private func applyPlaybackState() {
-    if desiredPlaying {
+    if desiredPlaying && isActive {
       player.playImmediately(atRate: playbackSpeed)
     } else {
       player.pause()

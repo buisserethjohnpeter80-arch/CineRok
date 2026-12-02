@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 
+import '../../core/cinerok_route_observer.dart';
 import '../../models/clip.dart' as timeline;
 import '../../models/project.dart';
 import '../../models/media_asset.dart';
@@ -70,7 +71,7 @@ class VideoEditorScreen extends StatefulWidget {
 }
 
 class _VideoEditorScreenState extends State<VideoEditorScreen>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, RouteAware {
   Sequence? _sequence;
   List<Track> _tracks = const [];
   List<timeline.Clip> _clips = const [];
@@ -96,6 +97,10 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
   bool _isExporting = false;
   bool _isCapturingFrame = false;
   DateTime _lastPlayheadSave = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastPlaybackUiRefresh = DateTime.fromMillisecondsSinceEpoch(0);
+  Timer? _playbackUiRefreshTimer;
+  ModalRoute<dynamic>? _route;
+  bool _isCurrentRoute = true;
   Object? _loadError;
 
   @override
@@ -105,6 +110,44 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     _aspectRatio = widget.project.aspectRatio;
     _mediaAssets = widget.project.media;
     _loadTimeline();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final nextRoute = ModalRoute.of(context);
+    if (_route == nextRoute) return;
+    if (_route is PageRoute<dynamic>) {
+      cinerokRouteObserver.unsubscribe(this);
+    }
+    _route = nextRoute;
+    if (nextRoute is PageRoute<dynamic>) {
+      cinerokRouteObserver.subscribe(this, nextRoute);
+      _setRouteCurrent(nextRoute.isCurrent);
+    }
+  }
+
+  @override
+  void didPush() => _setRouteCurrent(true);
+
+  @override
+  void didPushNext() => _setRouteCurrent(false);
+
+  @override
+  void didPopNext() => _setRouteCurrent(true);
+
+  @override
+  void didPop() => _setRouteCurrent(false);
+
+  void _setRouteCurrent(bool isCurrent) {
+    if (_isCurrentRoute == isCurrent) return;
+    _isCurrentRoute = isCurrent;
+    if (!isCurrent) {
+      _playbackUiRefreshTimer?.cancel();
+      _playbackUiRefreshTimer = null;
+    } else if (mounted) {
+      setState(() {});
+    }
   }
 
   Future<void> _loadTimeline() async {
@@ -239,8 +282,27 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
 
   void _playbackChanged() {
     if (!mounted) return;
-    setState(() {});
     final now = DateTime.now();
+    if (_isCurrentRoute) {
+      const minimumUiRefreshInterval = Duration(milliseconds: 50);
+      final elapsed = now.difference(_lastPlaybackUiRefresh);
+      if (elapsed >= minimumUiRefreshInterval) {
+        _playbackUiRefreshTimer?.cancel();
+        _playbackUiRefreshTimer = null;
+        _lastPlaybackUiRefresh = now;
+        setState(() {});
+      } else {
+        _playbackUiRefreshTimer ??= Timer(
+          minimumUiRefreshInterval - elapsed,
+          () {
+            _playbackUiRefreshTimer = null;
+            if (!mounted || !_isCurrentRoute) return;
+            _lastPlaybackUiRefresh = DateTime.now();
+            setState(() {});
+          },
+        );
+      }
+    }
     if (_playback?.isPlaying == true &&
         now.difference(_lastPlayheadSave) >= const Duration(seconds: 1)) {
       _lastPlayheadSave = now;
@@ -286,6 +348,10 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    if (_route is PageRoute<dynamic>) {
+      cinerokRouteObserver.unsubscribe(this);
+    }
+    _playbackUiRefreshTimer?.cancel();
     _playback?.dispose();
     super.dispose();
   }
