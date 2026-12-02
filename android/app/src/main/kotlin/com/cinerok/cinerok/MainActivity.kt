@@ -3,9 +3,17 @@ package com.cinerok.cinerok
 import android.media.MediaMetadataRetriever
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
 import android.net.Uri
 import android.content.Intent
 import android.os.Environment
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.plugin.common.MethodChannel
@@ -25,7 +33,9 @@ import androidx.media3.common.audio.DefaultGainProvider
 import androidx.media3.common.audio.GainProcessor
 import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.effect.AlphaScale
+import androidx.media3.effect.CanvasOverlay
 import androidx.media3.effect.Crop
+import androidx.media3.effect.OverlayEffect
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.ScaleAndRotateTransformation
 import androidx.media3.effect.RgbFilter
@@ -234,7 +244,7 @@ class MainActivity : FlutterActivity() {
 
     @OptIn(UnstableApi::class)
     private fun exportTimeline(call: MethodCall, result: MethodChannel.Result) {
-        val clips = call.argument<List<Map<String, Any>>>("clips").orEmpty()
+        val clips = call.argument<List<Map<String, Any?>>>("clips").orEmpty()
         val trackTypes = call.argument<Map<String, String>>("trackTypes").orEmpty()
         if (clips.none { it["type"] == "video" || it["type"] == "image" }) {
             result.error("empty_timeline", "Add a video or photo before exporting", null)
@@ -242,6 +252,12 @@ class MainActivity : FlutterActivity() {
         }
         try {
             val sequences = mutableListOf<EditedMediaItemSequence>()
+            val textClips = clips.filter { clip ->
+                val textTrackId = clip["trackId"] as? String
+                clip["type"] == "text" &&
+                    textTrackId != null && trackTypes[textTrackId] == "text" &&
+                    !((clip["textContent"] as? String).isNullOrBlank())
+            }
             val grouped = clips.groupBy { it["trackId"] as String }
             for ((trackId, trackClips) in grouped) {
                 val trackType = trackTypes[trackId]
@@ -308,6 +324,32 @@ class MainActivity : FlutterActivity() {
                     when (preset) {
                         "noir" -> effects.add(RgbFilter.createGrayscaleFilter())
                         "negative" -> effects.add(RgbFilter.createInvertedFilter())
+                    }
+                    val textDrawings = textClips.mapNotNull { textClip ->
+                        val textStartUs = (textClip["timelineStartUs"] as? Number)
+                            ?.toLong() ?: return@mapNotNull null
+                        val textSourceInUs = (textClip["sourceInUs"] as? Number)
+                            ?.toLong() ?: 0L
+                        val textSourceOutUs = (textClip["sourceOutUs"] as? Number)
+                            ?.toLong() ?: return@mapNotNull null
+                        val textSpeed = ((textClip["speed"] as? Number)?.toFloat() ?: 1f)
+                            .coerceIn(0.25f, 4f)
+                        val textEndUs = textStartUs +
+                            ((textSourceOutUs - textSourceInUs) / textSpeed).toLong()
+                        val localStartUs = maxOf(0L, textStartUs - startUs)
+                        val localEndUs = minOf(durationUs, textEndUs - startUs)
+                        if (localEndUs <= localStartUs) return@mapNotNull null
+                        val content = textClip["textContent"] as? String
+                            ?: return@mapNotNull null
+                        mapOf(
+                            "text" to content,
+                            "startUs" to localStartUs,
+                            "endUs" to localEndUs,
+                            "style" to (textClip["textStyle"] as? Map<*, *>).orEmpty(),
+                        )
+                    }
+                    if (textDrawings.isNotEmpty()) {
+                        effects.add(OverlayEffect(listOf(TimelineTextOverlay(textDrawings))))
                     }
                     val volume = ((clip["volume"] as? Number)?.toFloat() ?: 1f)
                         .coerceIn(0f, 1f)
@@ -417,5 +459,86 @@ class MainActivity : FlutterActivity() {
         init {
             System.loadLibrary("cinerok_effects")
         }
+    }
+}
+
+@OptIn(UnstableApi::class)
+private class TimelineTextOverlay(
+    private val textClips: List<Map<String, Any?>>,
+) : CanvasOverlay(true) {
+    override fun onDraw(canvas: Canvas, presentationTimeUs: Long) {
+        for (clip in textClips) {
+            val startUs = clip["startUs"] as? Long ?: continue
+            val endUs = clip["endUs"] as? Long ?: continue
+            if (presentationTimeUs < startUs || presentationTimeUs >= endUs) continue
+            val text = clip["text"] as? String ?: continue
+            val style = clip["style"] as? Map<*, *> ?: emptyMap<Any, Any>()
+            drawText(canvas, text, style)
+        }
+    }
+
+    private fun drawText(canvas: Canvas, text: String, style: Map<*, *>) {
+        val fontSize = ((style["fontSize"] as? Number)?.toFloat() ?: 32f)
+            .coerceIn(12f, 88f) * canvas.width / 360f
+        val color = ((style["colorValue"] as? Number)?.toLong() ?: 0xFFFFFFFFL).toInt()
+        val backgroundColor = ((style["backgroundColorValue"] as? Number)?.toLong()
+            ?: 0xB0000000L).toInt()
+        val bold = style["isBold"] as? Boolean ?: true
+        val italic = style["isItalic"] as? Boolean ?: false
+        val fontFamily = when (style["fontFamily"] as? String) {
+            "serif" -> Typeface.SERIF
+            "monospace" -> Typeface.MONOSPACE
+            else -> Typeface.SANS_SERIF
+        }
+        val typefaceStyle = when {
+            bold && italic -> Typeface.BOLD_ITALIC
+            bold -> Typeface.BOLD
+            italic -> Typeface.ITALIC
+            else -> Typeface.NORMAL
+        }
+        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = color
+            textSize = fontSize
+            typeface = Typeface.create(fontFamily, typefaceStyle)
+            setShadowLayer(fontSize * 0.08f, 0f, fontSize * 0.04f, Color.BLACK)
+        }
+        val horizontalMargin = (canvas.width * 0.06f).toInt()
+        val contentWidth = (canvas.width * 0.88f).toInt().coerceAtLeast(1)
+        val alignment = when (style["alignment"] as? String) {
+            "left" -> Layout.Alignment.ALIGN_NORMAL
+            "right" -> Layout.Alignment.ALIGN_OPPOSITE
+            else -> Layout.Alignment.ALIGN_CENTER
+        }
+        val layout = StaticLayout.Builder.obtain(text, 0, text.length, paint, contentWidth)
+            .setAlignment(alignment)
+            .setIncludePad(false)
+            .build()
+        val paddingX = fontSize * 0.32f
+        val paddingY = fontSize * 0.18f
+        val left = when (alignment) {
+            Layout.Alignment.ALIGN_NORMAL -> horizontalMargin.toFloat()
+            Layout.Alignment.ALIGN_OPPOSITE ->
+                (canvas.width - horizontalMargin - layout.width).toFloat()
+            else -> (canvas.width - layout.width) / 2f
+        }
+        val topMargin = (canvas.height * 0.08f).toInt()
+        val top = when (style["verticalPosition"] as? String) {
+            "top" -> topMargin.toFloat()
+            "center" -> (canvas.height - layout.height) / 2f
+            else -> (canvas.height - topMargin - layout.height).toFloat()
+        }
+        canvas.save()
+        canvas.translate(left, top)
+        if (Color.alpha(backgroundColor) > 0) {
+            val background = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = backgroundColor }
+            canvas.drawRoundRect(
+                RectF(-paddingX, -paddingY, layout.width + paddingX, layout.height + paddingY),
+                fontSize * 0.18f,
+                fontSize * 0.18f,
+                background,
+            )
+        }
+        layout.draw(canvas)
+        canvas.restore()
     }
 }

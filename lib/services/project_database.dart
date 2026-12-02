@@ -10,13 +10,14 @@ class ProjectDatabase {
     final databasePath = path.join(await getDatabasesPath(), 'cinerok.db');
     final database = await openDatabase(
       databasePath,
-      version: 4,
+      version: 5,
       onConfigure: (db) async => db.execute('PRAGMA foreign_keys = ON'),
       onCreate: (db, version) async {
         await _createV1(db);
         await _createV2(db);
         await _createV3(db);
         await _createV4(db);
+        await _createV5(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
@@ -32,6 +33,7 @@ class ProjectDatabase {
         }
         if (oldVersion < 3) await _createV3(db);
         if (oldVersion < 4) await _createV4(db);
+        if (oldVersion < 5) await _createV5(db);
       },
     );
     return ProjectDatabase._(database);
@@ -143,5 +145,64 @@ class ProjectDatabase {
     await db.execute(
       'ALTER TABLE clips ADD COLUMN is_reversed INTEGER NOT NULL DEFAULT 0',
     );
+  }
+
+  static Future<void> _createV5(Database db) async {
+    await db.execute(
+      'CREATE TEMP TABLE clip_effects_backup AS SELECT * FROM clip_effects',
+    );
+    await db.execute('DROP TABLE clip_effects');
+    await db.execute('''
+      CREATE TABLE clips_v5 (
+        id TEXT PRIMARY KEY,
+        track_id TEXT NOT NULL,
+        media_asset_id TEXT,
+        type TEXT NOT NULL,
+        name TEXT NOT NULL,
+        timeline_start_us INTEGER NOT NULL,
+        source_in_us INTEGER NOT NULL,
+        source_out_us INTEGER NOT NULL,
+        volume REAL NOT NULL DEFAULT 1,
+        speed REAL NOT NULL DEFAULT 1,
+        crop_scale REAL NOT NULL DEFAULT 1,
+        opacity REAL NOT NULL DEFAULT 1,
+        rotation_degrees INTEGER NOT NULL DEFAULT 0,
+        is_reversed INTEGER NOT NULL DEFAULT 0,
+        text_content TEXT,
+        text_style_json TEXT,
+        FOREIGN KEY(track_id) REFERENCES tracks(id) ON DELETE CASCADE,
+        FOREIGN KEY(media_asset_id) REFERENCES project_media(id) ON DELETE CASCADE
+      )
+    ''');
+    await db.execute('''
+      INSERT INTO clips_v5 (
+        id, track_id, media_asset_id, type, name, timeline_start_us,
+        source_in_us, source_out_us, volume, speed, crop_scale, opacity,
+        rotation_degrees, is_reversed
+      )
+      SELECT id, track_id, media_asset_id, type, name, timeline_start_us,
+        source_in_us, source_out_us, volume, speed, crop_scale, opacity,
+        rotation_degrees, is_reversed FROM clips
+    ''');
+    await db.execute('DROP TABLE clips');
+    await db.execute('ALTER TABLE clips_v5 RENAME TO clips');
+    await db.execute(
+      'CREATE INDEX clips_track_start ON clips(track_id, timeline_start_us)',
+    );
+    await db.execute('''
+      CREATE TABLE clip_effects (
+        clip_id TEXT PRIMARY KEY,
+        track_id TEXT NOT NULL,
+        preset TEXT NOT NULL,
+        intensity REAL NOT NULL DEFAULT 1,
+        FOREIGN KEY(clip_id) REFERENCES clips(id) ON DELETE CASCADE,
+        FOREIGN KEY(track_id) REFERENCES tracks(id) ON DELETE CASCADE
+      )
+    ''');
+    await db.execute('''
+      INSERT INTO clip_effects (clip_id, track_id, preset, intensity)
+      SELECT clip_id, track_id, preset, intensity FROM clip_effects_backup
+    ''');
+    await db.execute('DROP TABLE clip_effects_backup');
   }
 }

@@ -46,6 +46,24 @@ class CineRokPlaybackController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> applyClipPlaybackSettings(Clip clip) async {
+    try {
+      final video = _activeController;
+      if (_activeClipId == clip.id && video?.value.isInitialized == true) {
+        await video!.setPlaybackSpeed(clip.speed);
+        await video.setVolume(clip.volume.clamp(0, 1).toDouble());
+      }
+      final audio = _audioPlayers[clip.id];
+      if (audio?.value.isInitialized == true) {
+        await audio!.setPlaybackSpeed(clip.speed);
+        await audio.setVolume(clip.volume.clamp(0, 1).toDouble());
+      }
+    } catch (error) {
+      playbackError = error;
+      notifyListeners();
+    }
+  }
+
   void updateMedia(List<MediaAsset> updatedMedia) {
     media = List<MediaAsset>.unmodifiable(updatedMedia);
     notifyListeners();
@@ -85,17 +103,26 @@ class CineRokPlaybackController extends ChangeNotifier {
   }
 
   Clip? clipAt(int positionUs) {
-    // Audio clips are deliberately excluded from the single-video preview.
-    for (final clip in clips.reversed) {
-      if (clip.type != ClipType.video && clip.type != ClipType.image) continue;
-      final track = tracks.where((item) => item.id == clip.trackId).firstOrNull;
-      if (track != null &&
-          track.isVisible &&
-          clip.containsTimelinePosition(positionUs)) {
-        return clip;
+    // Show the highest visible video track, independent of clip insertion order.
+    final trackById = {for (final track in tracks) track.id: track};
+    final activeVisuals = clips.where((clip) {
+      if (clip.type != ClipType.video && clip.type != ClipType.image) {
+        return false;
       }
-    }
-    return null;
+      final track = trackById[clip.trackId];
+      return track != null &&
+          track.type == TrackType.video &&
+          track.isVisible &&
+          clip.containsTimelinePosition(positionUs);
+    }).toList();
+    activeVisuals.sort((first, second) {
+      final firstOrder = trackById[first.trackId]!.order;
+      final secondOrder = trackById[second.trackId]!.order;
+      final trackOrder = secondOrder.compareTo(firstOrder);
+      if (trackOrder != 0) return trackOrder;
+      return second.timelineStartUs.compareTo(first.timelineStartUs);
+    });
+    return activeVisuals.firstOrNull;
   }
 
   Future<void> play() async {
@@ -187,7 +214,10 @@ class CineRokPlaybackController extends ChangeNotifier {
       }
       if (_activeClipId != clip.id || _activeAssetId != asset.id) {
         await _disposeActiveVideo();
-        final controller = VideoPlayerController.file(File(asset.path));
+        final controller = VideoPlayerController.file(
+          File(asset.path),
+          videoPlayerOptions: const VideoPlayerOptions(mixWithOthers: true),
+        );
         _activeController = controller;
         _activeAssetId = asset.id;
         _activeClipId = clip.id;
@@ -249,7 +279,10 @@ class CineRokPlaybackController extends ChangeNotifier {
         if (asset == null || !await File(asset.path).exists()) continue;
         var player = _audioPlayers[clip.id];
         if (player == null) {
-          player = VideoPlayerController.file(File(asset.path));
+          player = VideoPlayerController.file(
+            File(asset.path),
+            videoPlayerOptions: const VideoPlayerOptions(mixWithOthers: true),
+          );
           _audioPlayers[clip.id] = player;
           await player.initialize();
         }

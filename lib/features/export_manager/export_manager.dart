@@ -25,13 +25,17 @@ class ExportManager {
       final track = tracks.where((item) => item.id == clip.trackId).firstOrNull;
       return track != null &&
           !track.isMuted &&
-          (track.type != TrackType.video || track.isVisible) &&
+          ((track.type != TrackType.video && track.type != TrackType.text) ||
+              track.isVisible) &&
           (clip.type == ClipType.video ||
               clip.type == ClipType.image ||
-              clip.type == ClipType.audio);
+              clip.type == ClipType.audio ||
+              clip.type == ClipType.text);
     }).toList();
-    if (exportable.isEmpty) {
-      throw StateError('Add a video, photo or audio clip before exporting.');
+    if (!exportable.any(
+      (clip) => clip.type == ClipType.video || clip.type == ClipType.image,
+    )) {
+      throw StateError('Add a video or photo before exporting.');
     }
     final payload = [
       for (final clip in exportable)
@@ -39,7 +43,9 @@ class ExportManager {
           'id': clip.id,
           'trackId': clip.trackId,
           'type': clip.type.name,
-          'path': mediaPaths[clip.mediaAssetId],
+          'path': clip.mediaAssetId == null
+              ? null
+              : mediaPaths[clip.mediaAssetId!],
           'timelineStartUs': clip.timelineStartUs,
           'sourceInUs': clip.sourceInUs,
           'sourceOutUs': clip.sourceOutUs,
@@ -50,6 +56,8 @@ class ExportManager {
           'rotationDegrees': clip.rotationDegrees,
           'isReversed': clip.isReversed,
           'effect': clipEffects[clip.id] ?? 'none',
+          'textContent': clip.textContent,
+          'textStyle': clip.textStyle?.toMap(),
         },
     ];
     return await _channel.invokeMethod<String>('exportTimeline', {

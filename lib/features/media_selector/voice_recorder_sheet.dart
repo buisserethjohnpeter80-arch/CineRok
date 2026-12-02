@@ -99,8 +99,13 @@ class _VoiceRecorderSheetState extends State<VoiceRecorderSheet> {
         throw const FileSystemException('The recording is empty.');
       }
       if (!mounted) return;
+      final startedAt = _recordingStartedAt;
+      final elapsed = startedAt == null
+          ? _elapsed
+          : DateTime.now().difference(startedAt);
       setState(() {
         _recordingPath = savedPath;
+        _elapsed = elapsed;
         _isRecording = false;
         _isBusy = false;
         _recordingStartedAt = null;
@@ -126,6 +131,7 @@ class _VoiceRecorderSheetState extends State<VoiceRecorderSheet> {
         name: path.basename(recordingPath),
         type: MediaType.audio,
         isTemporary: true,
+        durationMs: _elapsed.inMilliseconds,
       ),
     );
   }

@@ -300,6 +300,23 @@ class TimelineRepository {
     await _database.database.insert('clips', clip.toMap());
   }
 
+  Future<void> insertClipAndUpdateDuration(
+    Clip clip,
+    String sequenceId,
+    int durationUs,
+  ) async {
+    final db = _database.database;
+    await db.transaction((tx) async {
+      await tx.insert('clips', clip.toMap());
+      await tx.update(
+        'sequences',
+        {'duration_us': durationUs},
+        where: 'id = ?',
+        whereArgs: [sequenceId],
+      );
+    });
+  }
+
   Future<void> deleteClip(String clipId) async {
     await _database.database.delete(
       'clips',
@@ -325,6 +342,37 @@ class TimelineRepository {
           whereArgs: [shifted.id],
         );
       }
+    });
+  }
+
+  Future<void> saveClipMovesAndDuration({
+    required Clip clip,
+    required List<Clip> shiftedClips,
+    required String sequenceId,
+    required int durationUs,
+  }) async {
+    final db = _database.database;
+    final values = clip.toMap()
+      ..remove('id')
+      ..remove('media_asset_id')
+      ..remove('type')
+      ..remove('name');
+    await db.transaction((tx) async {
+      await tx.update('clips', values, where: 'id = ?', whereArgs: [clip.id]);
+      for (final shifted in shiftedClips) {
+        await tx.update(
+          'clips',
+          {'timeline_start_us': shifted.timelineStartUs},
+          where: 'id = ?',
+          whereArgs: [shifted.id],
+        );
+      }
+      await tx.update(
+        'sequences',
+        {'duration_us': durationUs},
+        where: 'id = ?',
+        whereArgs: [sequenceId],
+      );
     });
   }
 
@@ -584,8 +632,14 @@ class TimelineRepository {
       }
       for (final clip in source.clips) {
         final targetTrackId = trackIdMap[clip.trackId];
-        final targetMediaId = mediaIdMap[clip.mediaAssetId];
-        if (targetTrackId == null || targetMediaId == null) continue;
+        final targetMediaId = clip.mediaAssetId == null
+            ? null
+            : mediaIdMap[clip.mediaAssetId!];
+        if (targetTrackId == null ||
+            (clip.mediaAssetId == null && clip.type != ClipType.text) ||
+            (clip.mediaAssetId != null && targetMediaId == null)) {
+          continue;
+        }
         await tx.insert('clips', {
           ...clip.toMap(),
           'id': '${target.id}_${clip.id.hashCode.abs()}',

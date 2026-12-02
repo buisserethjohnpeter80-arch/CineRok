@@ -54,7 +54,7 @@ class ProjectService {
     }
     final manifest = <String, Object?>{
       'format': 'cinerok-project',
-      'version': 1,
+      'version': 2,
       'project': {
         'name': project.name,
         'durationMs': project.durationMs,
@@ -103,7 +103,7 @@ class ProjectService {
     }
     if (manifest is! Map<String, dynamic> ||
         manifest['format'] != 'cinerok-project' ||
-        manifest['version'] != 1) {
+        (manifest['version'] != 1 && manifest['version'] != 2)) {
       await _cleanupExtraction(decoded);
       throw FormatException('This CineRok project version is not supported.');
     }
@@ -204,8 +204,12 @@ class ProjectService {
         }
         final oldId = raw['id'] as String;
         final trackId = trackIdMap[raw['track_id'] as String];
-        final mediaId = mediaIdMap[raw['media_asset_id'] as String];
-        if (trackId == null || mediaId == null) {
+        final oldMediaId = raw['media_asset_id'] as String?;
+        final mediaId = oldMediaId == null ? null : mediaIdMap[oldMediaId];
+        final isTextClip = raw['type'] == ClipType.text.name;
+        if (trackId == null ||
+            (oldMediaId != null && mediaId == null) ||
+            (!isTextClip && mediaId == null)) {
           throw FormatException('A clip refers to missing project data.');
         }
         final newClipId = '${id}_clip_$index';
@@ -228,6 +232,8 @@ class ProjectService {
             opacity: clip.opacity,
             rotationDegrees: clip.rotationDegrees,
             isReversed: clip.isReversed,
+            textContent: clip.textContent,
+            textStyle: clip.textStyle,
           ),
         );
         clipIdMap[oldId] = newClipId;
@@ -327,16 +333,21 @@ class ProjectService {
           ),
         );
         copiedFiles.add(file);
-        int? durationMs;
+        int? durationMs = selected.durationMs;
         if (selected.type == MediaType.video ||
             selected.type == MediaType.audio) {
           final controller = VideoPlayerController.file(file);
           try {
             try {
               await controller.initialize();
-              durationMs = controller.value.duration.inMilliseconds;
+              final detectedDurationMs =
+                  controller.value.duration.inMilliseconds;
+              if (detectedDurationMs > 0) {
+                durationMs = detectedDurationMs;
+              }
             } catch (_) {
-              durationMs = null;
+              // Keep a duration supplied by the recorder if metadata probing
+              // is unavailable for the platform's audio decoder.
             }
           } finally {
             await controller.dispose();

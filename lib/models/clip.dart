@@ -1,3 +1,7 @@
+import 'dart:convert';
+
+import 'text_clip_style.dart';
+
 enum ClipType { video, image, audio, text, effect }
 
 class Clip {
@@ -16,11 +20,13 @@ class Clip {
     this.opacity = 1,
     this.rotationDegrees = 0,
     this.isReversed = false,
+    this.textContent,
+    this.textStyle,
   });
 
   final String id;
   final String trackId;
-  final String mediaAssetId;
+  final String? mediaAssetId;
   final ClipType type;
   final String name;
   final int timelineStartUs;
@@ -32,6 +38,8 @@ class Clip {
   final double opacity;
   final int rotationDegrees;
   final bool isReversed;
+  final String? textContent;
+  final TextClipStyle? textStyle;
 
   int get durationUs => sourceOutUs - sourceInUs;
   int get timelineDurationUs => (durationUs / speed).round();
@@ -58,12 +66,16 @@ class Clip {
     'opacity': opacity,
     'rotation_degrees': rotationDegrees,
     'is_reversed': isReversed ? 1 : 0,
+    'text_content': textContent,
+    'text_style_json': textStyle == null
+        ? null
+        : jsonEncode(textStyle!.toMap()),
   };
 
   factory Clip.fromMap(Map<String, Object?> map) => Clip(
     id: map['id']! as String,
     trackId: map['track_id']! as String,
-    mediaAssetId: map['media_asset_id']! as String,
+    mediaAssetId: map['media_asset_id'] as String?,
     type: ClipType.values.byName(map['type']! as String),
     name: map['name']! as String,
     timelineStartUs: map['timeline_start_us']! as int,
@@ -75,7 +87,22 @@ class Clip {
     opacity: (map['opacity'] as num?)?.toDouble() ?? 1,
     rotationDegrees: (map['rotation_degrees'] as num?)?.toInt() ?? 0,
     isReversed: map['is_reversed'] == 1,
+    textContent: map['text_content'] as String?,
+    textStyle: _textStyleFromJson(map['text_style_json'] as String?),
   );
+
+  static TextClipStyle? _textStyleFromJson(String? json) {
+    if (json == null || json.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(json);
+      if (decoded is Map<String, dynamic>) {
+        return TextClipStyle.fromMap(decoded);
+      }
+    } catch (_) {
+      return null;
+    }
+    return null;
+  }
 
   Clip copyWith({
     String? id,
@@ -90,6 +117,8 @@ class Clip {
     double? opacity,
     int? rotationDegrees,
     bool? isReversed,
+    String? textContent,
+    TextClipStyle? textStyle,
   }) => Clip(
     id: id ?? this.id,
     trackId: trackId ?? this.trackId,
@@ -105,5 +134,7 @@ class Clip {
     opacity: opacity ?? this.opacity,
     rotationDegrees: rotationDegrees ?? this.rotationDegrees,
     isReversed: isReversed ?? this.isReversed,
+    textContent: textContent ?? this.textContent,
+    textStyle: textStyle ?? this.textStyle,
   );
 }

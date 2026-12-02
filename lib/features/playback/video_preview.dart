@@ -6,6 +6,8 @@ import 'package:video_player/video_player.dart';
 
 import '../../models/clip.dart';
 import '../../models/media_asset.dart';
+import '../../models/text_clip_style.dart';
+import '../../models/track.dart';
 import '../../models/video_effect.dart';
 import '../../services/thumbnail_service.dart';
 import '../../theme/app_theme.dart';
@@ -34,6 +36,17 @@ class VideoPreview extends StatelessWidget {
     final clip = controller.clipAt(controller.playheadUs);
     final asset = clip == null ? null : controller.assetForClip(clip);
     final active = controller.activeController;
+    final activeTextClips = projectClips.where((textClip) {
+      if (textClip.type != ClipType.text ||
+          textClip.textContent == null ||
+          !textClip.containsTimelinePosition(controller.playheadUs)) {
+        return false;
+      }
+      final track = controller.tracks
+          .where((item) => item.id == textClip.trackId)
+          .firstOrNull;
+      return track?.type == TrackType.text && (track?.isVisible ?? false);
+    }).toList()..sort((a, b) => a.timelineStartUs.compareTo(b.timelineStartUs));
     final filter = clip?.type == ClipType.video
         ? CineRokEffectDisplay.fromValue(effectPreset).colorFilter
         : null;
@@ -109,7 +122,19 @@ class VideoPreview extends StatelessWidget {
             width: size.width,
             height: size.height,
             child: ClipRect(
-              child: Opacity(opacity: clip?.opacity ?? 1, child: transformed),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Opacity(opacity: clip?.opacity ?? 1, child: transformed),
+                  for (final textClip in activeTextClips)
+                    _TextClipOverlay(
+                      text: textClip.textContent!,
+                      style: textClip.textStyle ?? const TextClipStyle(),
+                      fontScale: size.width / 360,
+                      canvasSize: size,
+                    ),
+                ],
+              ),
             ),
           );
         },
@@ -143,6 +168,86 @@ class VideoPreview extends StatelessWidget {
       return active.value.aspectRatio;
     }
     return 16 / 9;
+  }
+}
+
+class _TextClipOverlay extends StatelessWidget {
+  const _TextClipOverlay({
+    required this.text,
+    required this.style,
+    required this.fontScale,
+    required this.canvasSize,
+  });
+
+  final String text;
+  final TextClipStyle style;
+  final double fontScale;
+  final Size canvasSize;
+
+  @override
+  Widget build(BuildContext context) {
+    final alignment = switch (style.verticalPosition) {
+      TextVerticalPosition.top => switch (style.alignment) {
+        TextAlignment.left => Alignment.topLeft,
+        TextAlignment.center => Alignment.topCenter,
+        TextAlignment.right => Alignment.topRight,
+      },
+      TextVerticalPosition.center => switch (style.alignment) {
+        TextAlignment.left => Alignment.centerLeft,
+        TextAlignment.center => Alignment.center,
+        TextAlignment.right => Alignment.centerRight,
+      },
+      TextVerticalPosition.bottom => switch (style.alignment) {
+        TextAlignment.left => Alignment.bottomLeft,
+        TextAlignment.center => Alignment.bottomCenter,
+        TextAlignment.right => Alignment.bottomRight,
+      },
+    };
+    final textAlign = switch (style.alignment) {
+      TextAlignment.left => TextAlign.left,
+      TextAlignment.center => TextAlign.center,
+      TextAlignment.right => TextAlign.right,
+    };
+    return Positioned.fill(
+      child: Align(
+        alignment: alignment,
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: canvasSize.width * 0.06,
+            vertical: canvasSize.height * 0.08,
+          ),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: canvasSize.width * 0.88),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: Color(style.backgroundColorValue),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text(
+                text,
+                textAlign: textAlign,
+                softWrap: true,
+                style: TextStyle(
+                  color: Color(style.colorValue),
+                  fontSize: style.fontSize * fontScale,
+                  fontFamily: switch (style.fontFamily) {
+                    TextFontFamily.sansSerif => 'sans-serif',
+                    TextFontFamily.serif => 'serif',
+                    TextFontFamily.monospace => 'monospace',
+                  },
+                  fontWeight: style.isBold ? FontWeight.w700 : FontWeight.w400,
+                  fontStyle: style.isItalic
+                      ? FontStyle.italic
+                      : FontStyle.normal,
+                  shadows: const [Shadow(color: Colors.black54, blurRadius: 2)],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 
