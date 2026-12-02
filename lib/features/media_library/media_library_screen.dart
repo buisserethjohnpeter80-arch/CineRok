@@ -1,11 +1,10 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 
 import '../../models/media_asset.dart';
 import '../../models/project.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/empty_state.dart';
+import '../../widgets/media_thumbnail.dart';
 
 class MediaLibraryScreen extends StatefulWidget {
   const MediaLibraryScreen({
@@ -270,11 +269,6 @@ class _MediaTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final icon = switch (asset.type) {
-      MediaType.video => Icons.videocam_outlined,
-      MediaType.image => Icons.image_outlined,
-      MediaType.audio => Icons.audiotrack_outlined,
-    };
     return Container(
       decoration: BoxDecoration(
         color: AppColors.surface,
@@ -288,13 +282,11 @@ class _MediaTile extends StatelessWidget {
             child: SizedBox(
               width: 58,
               height: 54,
-              child: asset.type == MediaType.image
-                  ? Image.file(
-                      File(asset.path),
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) => _MediaIcon(icon: icon),
-                    )
-                  : _MediaIcon(icon: icon),
+              child: MediaThumbnail(
+                asset: asset,
+                width: 58,
+                height: 54,
+              ),
             ),
           ),
           const SizedBox(width: 12),
@@ -334,22 +326,6 @@ class _MediaTile extends StatelessWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _MediaIcon extends StatelessWidget {
-  const _MediaIcon({required this.icon});
-
-  final IconData icon;
-
-  @override
-  Widget build(BuildContext context) {
-    return ColoredBox(
-      color: AppColors.background,
-      child: Center(
-        child: Icon(icon, size: 22, color: AppColors.secondaryText),
       ),
     );
   }

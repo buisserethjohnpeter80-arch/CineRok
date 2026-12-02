@@ -20,6 +20,11 @@ import UIKit
 }
 
 private final class CineRokMediaPlugin: NSObject, FlutterPlugin {
+  private let thumbnailQueue = DispatchQueue(
+    label: "com.cinerok.media-thumbnails",
+    qos: .utility
+  )
+
   static func register(with registrar: FlutterPluginRegistrar) {
     let channel = FlutterMethodChannel(
       name: "cinerok/media",
@@ -44,27 +49,40 @@ private final class CineRokMediaPlugin: NSObject, FlutterPlugin {
       return
     }
 
-    let asset = AVURLAsset(url: URL(fileURLWithPath: sourcePath))
-    let generator = AVAssetImageGenerator(asset: asset)
-    generator.appliesPreferredTrackTransform = true
-    do {
-      let image = try generator.copyCGImage(
-        at: CMTime(value: Int64(positionMs), timescale: 1000),
-        actualTime: nil
+    let maxWidth = min(max(args["maxWidth"] as? Int ?? 640, 64), 2048)
+    let maxHeight = min(max(args["maxHeight"] as? Int ?? 640, 64), 2048)
+    thumbnailQueue.async {
+      let asset = AVURLAsset(url: URL(fileURLWithPath: sourcePath))
+      let generator = AVAssetImageGenerator(asset: asset)
+      generator.appliesPreferredTrackTransform = true
+      generator.maximumSize = CGSize(
+        width: CGFloat(maxWidth),
+        height: CGFloat(maxHeight)
       )
-      let outputURL = URL(fileURLWithPath: outputPath)
-      try FileManager.default.createDirectory(
-        at: outputURL.deletingLastPathComponent(),
-        withIntermediateDirectories: true
-      )
-      guard let data = UIImage(cgImage: image).jpegData(compressionQuality: 0.76) else {
-        result(FlutterError(code: "thumbnail_failed", message: "Could not encode video frame", details: nil))
-        return
+      do {
+        let image = try generator.copyCGImage(
+          at: CMTime(value: Int64(positionMs), timescale: 1000),
+          actualTime: nil
+        )
+        let outputURL = URL(fileURLWithPath: outputPath)
+        try FileManager.default.createDirectory(
+          at: outputURL.deletingLastPathComponent(),
+          withIntermediateDirectories: true
+        )
+        guard let data = UIImage(cgImage: image).jpegData(compressionQuality: 0.80) else {
+          DispatchQueue.main.async {
+            result(FlutterError(code: "thumbnail_failed", message: "Could not encode video frame", details: nil))
+          }
+          return
+        }
+        try data.write(to: outputURL, options: .atomic)
+        DispatchQueue.main.async { result(outputURL.path) }
+      } catch {
+        let message = error.localizedDescription
+        DispatchQueue.main.async {
+          result(FlutterError(code: "thumbnail_failed", message: message, details: nil))
+        }
       }
-      try data.write(to: outputURL, options: .atomic)
-      result(outputURL.path)
-    } catch {
-      result(FlutterError(code: "thumbnail_failed", message: error.localizedDescription, details: nil))
     }
   }
 }

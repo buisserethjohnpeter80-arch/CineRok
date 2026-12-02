@@ -92,11 +92,15 @@ class ThumbnailService {
             'sourcePath': sourcePath,
             'positionMs': timeMs,
             'outputPath': outputPath,
+            'maxWidth': 640,
+            'maxHeight': 640,
           },
         );
         if (generated != null) _resolved[key] = generated;
         return generated;
       } on PlatformException {
+        return null;
+      } on MissingPluginException {
         return null;
       } finally {
         _pending.remove(key);

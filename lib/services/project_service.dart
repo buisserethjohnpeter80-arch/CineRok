@@ -533,6 +533,17 @@ class ProjectService {
     if (await directory.exists()) {
       await directory.delete(recursive: true);
     }
+    try {
+      final documents = await getApplicationDocumentsDirectory();
+      final thumbnailDirectory = Directory(
+        path.join(documents.path, 'CineRok', 'thumbnails', project.id),
+      );
+      if (await thumbnailDirectory.exists()) {
+        await thumbnailDirectory.delete(recursive: true);
+      }
+    } catch (_) {
+      // The project is deleted already; thumbnail cleanup is best effort.
+    }
   }
 
   Future<Directory> _projectDirectory(String id) async {

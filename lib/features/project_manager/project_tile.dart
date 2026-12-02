@@ -2,8 +2,10 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import '../../models/media_asset.dart';
 import '../../models/project.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/media_thumbnail.dart';
 
 enum _ProjectAction { share, rename, duplicate, delete }
 
@@ -37,7 +39,7 @@ class ProjectTile extends StatelessWidget {
           padding: const EdgeInsets.all(10),
           child: Row(
             children: [
-              _ProjectThumbnail(path: project.thumbnailPath),
+              _ProjectThumbnail(project: project),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -181,24 +183,44 @@ class ProjectTile extends StatelessWidget {
 }
 
 class _ProjectThumbnail extends StatelessWidget {
-  const _ProjectThumbnail({required this.path});
+  const _ProjectThumbnail({required this.project});
 
-  final String? path;
+  final Project project;
 
   @override
   Widget build(BuildContext context) {
+    final coverAsset = project.media
+        .where(
+          (asset) =>
+              asset.type == MediaType.video || asset.type == MediaType.image,
+        )
+        .toList()
+      ..sort((first, second) => first.order.compareTo(second.order));
+    final fallbackAsset = coverAsset.firstOrNull;
+    final thumbnailPath = project.thumbnailPath;
+
+    Widget fallback() => fallbackAsset == null
+        ? const _ThumbnailFallback()
+        : MediaThumbnail(
+            asset: fallbackAsset,
+            width: 83,
+            height: 62,
+            showVideoBadge: false,
+          );
+
     return ClipRRect(
       borderRadius: BorderRadius.circular(11),
       child: SizedBox(
         width: 83,
         height: 62,
-        child: path != null
+        child: thumbnailPath != null
             ? Image.file(
-                File(path!),
+                File(thumbnailPath),
                 fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => const _ThumbnailFallback(),
+                cacheWidth: 166,
+                errorBuilder: (_, _, _) => fallback(),
               )
-            : const _ThumbnailFallback(),
+            : fallback(),
       ),
     );
   }

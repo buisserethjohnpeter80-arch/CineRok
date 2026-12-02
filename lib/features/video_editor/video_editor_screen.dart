@@ -404,6 +404,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
                               .firstOrNull;
                         });
                       },
+                      onEditTextClip: _editTextClipFromTimeline,
                       onSelectTrack: (track) => setState(() {
                         _selectedTrack = track;
                         _selectedClip = null;
@@ -1162,6 +1163,25 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
         textStyle: draft.style,
       ),
     );
+  }
+
+  Future<void> _editTextClipFromTimeline(timeline.Clip clip) async {
+    final track = _tracks.where((item) => item.id == clip.trackId).firstOrNull;
+    if (track == null || clip.type != timeline.ClipType.text) return;
+    if (track.isLocked) {
+      _showActionMessage('Unlock the text track before editing it.');
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _selectedClip = clip;
+      _selectedTrack = track;
+    });
+    try {
+      await _editTextClip(clip);
+    } catch (_) {
+      _showActionMessage('Could not open the text editor. Please try again.');
+    }
   }
 
   String _effectForClip(timeline.Clip clip) =>
@@ -2187,6 +2207,7 @@ class _TimelineArea extends StatefulWidget {
     required this.engine,
     required this.onSeek,
     required this.onSelectClip,
+    required this.onEditTextClip,
     required this.onSelectTrack,
     required this.onTrackLongPress,
     required this.onClearSelection,
@@ -2213,6 +2234,7 @@ class _TimelineArea extends StatefulWidget {
   final TimelineEngine engine;
   final Future<void> Function(int) onSeek;
   final ValueChanged<timeline.Clip> onSelectClip;
+  final Future<void> Function(timeline.Clip) onEditTextClip;
   final ValueChanged<Track> onSelectTrack;
   final ValueChanged<Track> onTrackLongPress;
   final VoidCallback onClearSelection;
@@ -3220,6 +3242,9 @@ class _TimelineAreaState extends State<_TimelineArea> {
       child: GestureDetector(
         dragStartBehavior: DragStartBehavior.down,
         onTap: () => widget.onSelectClip(clip),
+        onDoubleTap: clip.type == timeline.ClipType.text
+            ? () => unawaited(widget.onEditTextClip(clip))
+            : null,
         onPanStart: (details) {
           if (_isPinching) return;
           if (widget.selectedClip?.id != clip.id) {

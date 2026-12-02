@@ -10,6 +10,7 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
 import android.content.Intent
+import android.os.Build
 import android.os.Environment
 import android.text.Layout
 import android.text.StaticLayout
@@ -22,6 +23,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.ByteArrayOutputStream
 import java.util.UUID
+import java.util.concurrent.Executors
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
@@ -49,6 +51,7 @@ import androidx.media3.transformer.Transformer
 
 class MainActivity : FlutterActivity() {
     private val mediaChannel = "cinerok/media"
+    private val thumbnailExecutor = Executors.newSingleThreadExecutor()
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -76,39 +79,65 @@ class MainActivity : FlutterActivity() {
                     result.notImplemented()
                     return@setMethodCallHandler
                 }
-                val sourcePath = call.argument<String>("sourcePath")
-                val positionMs = call.argument<Int>("positionMs")
-                val outputPath = call.argument<String>("outputPath")
-                if (sourcePath == null || positionMs == null || outputPath == null) {
-                    result.error("invalid_arguments", "Missing video thumbnail arguments", null)
-                    return@setMethodCallHandler
+                generateVideoThumbnail(call, result)
+            }
+    }
+
+    private fun generateVideoThumbnail(
+        call: MethodCall,
+        result: MethodChannel.Result,
+    ) {
+        val sourcePath = call.argument<String>("sourcePath")
+        val positionMs = call.argument<Int>("positionMs")
+        val outputPath = call.argument<String>("outputPath")
+        if (sourcePath == null || positionMs == null || outputPath == null) {
+            result.error("invalid_arguments", "Missing video thumbnail arguments", null)
+            return
+        }
+        val maxWidth = (call.argument<Int>("maxWidth") ?: 640).coerceIn(64, 2048)
+        val maxHeight = (call.argument<Int>("maxHeight") ?: 640).coerceIn(64, 2048)
+
+        thumbnailExecutor.execute {
+            val retriever = MediaMetadataRetriever()
+            var bitmap: Bitmap? = null
+            try {
+                retriever.setDataSource(sourcePath)
+                bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                    retriever.getScaledFrameAtTime(
+                        positionMs.toLong() * 1000,
+                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                        maxWidth,
+                        maxHeight,
+                    )
+                } else {
+                    retriever.getFrameAtTime(
+                        positionMs.toLong() * 1000,
+                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                    )
                 }
-                try {
-                    val retriever = MediaMetadataRetriever()
-                    try {
-                        retriever.setDataSource(sourcePath)
-                        val bitmap = retriever.getFrameAtTime(
-                            positionMs.toLong() * 1000,
-                            MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                        )
-                        if (bitmap == null) {
-                            result.error("thumbnail_unavailable", "Could not decode this video frame", null)
-                            return@setMethodCallHandler
-                        }
-                        val file = File(outputPath)
-                        file.parentFile?.mkdirs()
-                        FileOutputStream(file).use { output ->
-                            bitmap.compress(Bitmap.CompressFormat.JPEG, 76, output)
-                        }
-                        bitmap.recycle()
-                        result.success(file.absolutePath)
-                    } finally {
-                        retriever.release()
-                    }
-                } catch (error: Exception) {
+                val frame = bitmap
+                    ?: throw IllegalStateException("Could not decode this video frame")
+                val file = File(outputPath)
+                file.parentFile?.mkdirs()
+                val saved = FileOutputStream(file).use { output ->
+                    frame.compress(Bitmap.CompressFormat.JPEG, 80, output)
+                }
+                if (!saved) throw IllegalStateException("Could not save the video frame")
+                runOnUiThread { result.success(file.absolutePath) }
+            } catch (error: Exception) {
+                runOnUiThread {
                     result.error("thumbnail_failed", error.message, null)
                 }
+            } finally {
+                bitmap?.recycle()
+                retriever.release()
             }
+        }
+    }
+
+    override fun onDestroy() {
+        thumbnailExecutor.shutdownNow()
+        super.onDestroy()
     }
 
     private fun shareProjectBundle(call: MethodCall, result: MethodChannel.Result) {
