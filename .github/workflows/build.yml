@@ -1,4 +1,4 @@
-name: CineRok Android APK
+name: CineRok Mobile Builds
 
 on:
   push:
@@ -11,6 +11,18 @@ permissions:
   contents: read
 
 jobs:
+  ios-simulator:
+    name: iOS Simulator Build
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.7'
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter build ios --simulator --no-codesign
+
   android:
     name: Android APK
     runs-on: ubuntu-latest

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
@@ -21,6 +22,7 @@ import '../media_selector/media_selector_service.dart';
 import '../media_selector/selected_media.dart';
 import '../media_selector/voice_recorder_sheet.dart';
 import '../export_manager/export_manager.dart';
+import '../export_manager/export_share_screen.dart';
 import '../../services/project_service.dart';
 import '../../services/thumbnail_service.dart';
 import '../../theme/app_theme.dart';
@@ -1231,9 +1233,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
         ),
       );
 
-      final project = await widget.projectService.getProject(
-        widget.project.id,
-      );
+      final project = await widget.projectService.getProject(widget.project.id);
       if (project == null) throw StateError('Project is unavailable.');
       final added = await widget.projectService.addMediaToProject(project, [
         SelectedMedia(
@@ -1799,44 +1799,86 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     if (!_exportManager.isAvailable) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Export is currently available on Android.'),
+          content: Text('Video export is not available on this device yet.'),
         ),
       );
       return;
     }
-    setState(() => _isExporting = true);
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => const AlertDialog(
-        content: Row(
-          children: [
-            CircularProgressIndicator(strokeWidth: 2),
-            SizedBox(width: 16),
-            Expanded(child: Text('Rendering your video…')),
-          ],
+    final previewBytes = await _capturePreviewForExport();
+    if (!mounted) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => ExportShareScreen(
+          previewBytes: previewBytes,
+          durationUs: _sequence!.durationUs,
+          aspectRatio: _projectAspectRatio,
+          onExport: (profile) async {
+            setState(() => _isExporting = true);
+            try {
+              await _playback?.pause();
+              return await _exportManager.exportTimeline(
+                clips: _clips,
+                tracks: _tracks,
+                mediaPaths: {
+                  for (final asset in _mediaAssets) asset.id: asset.path,
+                },
+                clipEffects: _effectsByClip,
+                outputWidth: profile.width,
+                outputHeight: profile.height,
+                frameRate: profile.frameRate,
+                videoBitrate: profile.videoBitrate,
+              );
+            } finally {
+              if (mounted) setState(() => _isExporting = false);
+            }
+          },
+          onSaveToGallery: _exportManager.saveToGallery,
+          onShare: _exportManager.shareExport,
         ),
       ),
     );
+  }
+
+  double get _projectAspectRatio {
+    final parts = _aspectRatio.split(':');
+    if (parts.length == 2) {
+      final width = double.tryParse(parts.first);
+      final height = double.tryParse(parts.last);
+      if (width != null && height != null && width > 0 && height > 0) {
+        return width / height;
+      }
+    }
+    final ratio = _playback?.activeController?.value.aspectRatio;
+    return ratio != null && ratio.isFinite && ratio > 0 ? ratio : 16 / 9;
+  }
+
+  Future<Uint8List?> _capturePreviewForExport() async {
+    final boundary = _previewCaptureKey.currentContext?.findRenderObject();
+    if (boundary is! RenderRepaintBoundary || !boundary.hasSize) return null;
+    final playback = _playback;
+    final resumePlayback = playback?.isPlaying ?? false;
+    ui.Image? image;
     try {
-      await _playback?.pause();
-      final outputPath = await _exportManager.exportTimeline(
-        clips: _clips,
-        tracks: _tracks,
-        mediaPaths: {for (final asset in _mediaAssets) asset.id: asset.path},
-        clipEffects: _effectsByClip,
-      );
-      if (!mounted) return;
-      Navigator.of(context, rootNavigator: true).pop();
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Video exported: $outputPath')));
-    } catch (error) {
-      if (!mounted) return;
-      Navigator.of(context, rootNavigator: true).pop();
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Export failed: $error')));
+      if (resumePlayback) await playback?.pause();
+      await WidgetsBinding.instance.endOfFrame;
+      image = await boundary.toImage(pixelRatio: 1.5);
+      final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+      if (bytes == null) return null;
+      return bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes);
+    } catch (_) {
+      return null;
     } finally {
-      if (mounted) setState(() => _isExporting = false);
+      image?.dispose();
+      if (resumePlayback &&
+          mounted &&
+          playback != null &&
+          !playback.isPlaying) {
+        try {
+          await playback.play();
+        } catch (_) {
+          // Opening the export page should not depend on resuming playback.
+        }
+      }
     }
   }
 

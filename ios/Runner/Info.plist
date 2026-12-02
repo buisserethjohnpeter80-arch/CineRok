@@ -32,6 +32,8 @@
 	<string>CineRok uses the microphone to record voice notes and capture audio with video.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>CineRok lets you choose photos and videos to add to a project.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>CineRok saves your exported videos to your Photos library.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

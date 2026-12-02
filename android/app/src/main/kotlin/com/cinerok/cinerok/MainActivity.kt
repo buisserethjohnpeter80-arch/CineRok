@@ -9,9 +9,11 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
+import android.content.ContentValues
 import android.content.Intent
 import android.os.Build
 import android.os.Environment
+import android.provider.MediaStore
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
@@ -38,6 +40,7 @@ import androidx.media3.effect.AlphaScale
 import androidx.media3.effect.CanvasOverlay
 import androidx.media3.effect.Crop
 import androidx.media3.effect.OverlayEffect
+import androidx.media3.effect.Presentation
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.ScaleAndRotateTransformation
 import androidx.media3.effect.RgbFilter
@@ -48,10 +51,13 @@ import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
+import androidx.media3.transformer.DefaultEncoderFactory
+import androidx.media3.transformer.VideoEncoderSettings
 
 class MainActivity : FlutterActivity() {
     private val mediaChannel = "cinerok/media"
     private val thumbnailExecutor = Executors.newSingleThreadExecutor()
+    private val exportIoExecutor = Executors.newSingleThreadExecutor()
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -70,6 +76,14 @@ class MainActivity : FlutterActivity() {
                 if (call.method != "videoThumbnail") {
                     if (call.method == "exportTimeline") {
                         exportTimeline(call, result)
+                        return@setMethodCallHandler
+                    }
+                    if (call.method == "saveExportToGallery") {
+                        saveExportToGallery(call, result)
+                        return@setMethodCallHandler
+                    }
+                    if (call.method == "shareExport") {
+                        shareExport(call, result)
                         return@setMethodCallHandler
                     }
                     if (call.method == "processImageEffect") {
@@ -137,6 +151,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         thumbnailExecutor.shutdownNow()
+        exportIoExecutor.shutdownNow()
         super.onDestroy()
     }
 
@@ -275,6 +290,17 @@ class MainActivity : FlutterActivity() {
     private fun exportTimeline(call: MethodCall, result: MethodChannel.Result) {
         val clips = call.argument<List<Map<String, Any?>>>("clips").orEmpty()
         val trackTypes = call.argument<Map<String, String>>("trackTypes").orEmpty()
+        val outputWidth = call.argument<Int>("outputWidth") ?: 1920
+        val outputHeight = call.argument<Int>("outputHeight") ?: 1080
+        val frameRate = call.argument<Int>("frameRate") ?: 30
+        val videoBitrate = call.argument<Int>("videoBitrate") ?: 9_000_000
+        if (outputWidth !in 2..4096 || outputHeight !in 2..4096 ||
+            outputWidth % 2 != 0 || outputHeight % 2 != 0 ||
+            frameRate !in setOf(24, 30, 60) || videoBitrate !in 1_000_000..60_000_000
+        ) {
+            result.error("invalid_export_profile", "Unsupported export settings", null)
+            return
+        }
         if (clips.none { it["type"] == "video" || it["type"] == "image" }) {
             result.error("empty_timeline", "Add a video or photo before exporting", null)
             return
@@ -354,6 +380,15 @@ class MainActivity : FlutterActivity() {
                         "noir" -> effects.add(RgbFilter.createGrayscaleFilter())
                         "negative" -> effects.add(RgbFilter.createInvertedFilter())
                     }
+                    if (!isAudioTrack) {
+                        effects.add(
+                            Presentation.createForWidthAndHeight(
+                                outputWidth,
+                                outputHeight,
+                                Presentation.LAYOUT_SCALE_TO_FIT,
+                            ),
+                        )
+                    }
                     val textDrawings = textClips.mapNotNull { textClip ->
                         val textStartUs = (textClip["timelineStartUs"] as? Number)
                             ?.toLong() ?: return@mapNotNull null
@@ -396,7 +431,7 @@ class MainActivity : FlutterActivity() {
                             override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
                         })
                     }
-                    if (type == "image") builder.setFrameRate(30)
+                    if (!isAudioTrack) builder.setFrameRate(frameRate)
                     if (effects.isNotEmpty() || audioProcessors.isNotEmpty()) {
                         builder.setEffects(Effects(audioProcessors, effects))
                     }
@@ -412,9 +447,15 @@ class MainActivity : FlutterActivity() {
             val outputDirectory = File(filesDir, "exports").apply { mkdirs() }
             val output = File(outputDirectory, "CineRok-${System.currentTimeMillis()}.mp4")
             val composition = Composition.Builder(sequences).build()
+            val encoderFactory = DefaultEncoderFactory.Builder(this)
+                .setRequestedVideoEncoderSettings(
+                    VideoEncoderSettings.Builder().setBitrate(videoBitrate).build(),
+                )
+                .build()
             val transformer = Transformer.Builder(this)
                 .setVideoMimeType(MimeTypes.VIDEO_H264)
                 .setAudioMimeType(MimeTypes.AUDIO_AAC)
+                .setEncoderFactory(encoderFactory)
                 .addListener(object : Transformer.Listener {
                     override fun onCompleted(
                         composition: Composition,
@@ -435,6 +476,79 @@ class MainActivity : FlutterActivity() {
             transformer.start(composition, output.absolutePath)
         } catch (error: Exception) {
             result.error("export_failed", error.message, null)
+        }
+    }
+
+    private fun saveExportToGallery(call: MethodCall, result: MethodChannel.Result) {
+        val sourcePath = call.argument<String>("path")
+        if (sourcePath == null) {
+            result.error("invalid_arguments", "Missing exported video", null)
+            return
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            result.error("unsupported_android_version", "Gallery saving requires Android 10 or later", null)
+            return
+        }
+        val source = File(sourcePath)
+        if (!source.isFile) {
+            result.error("export_missing", "The exported video is no longer available", null)
+            return
+        }
+
+        exportIoExecutor.execute {
+            var destination: Uri? = null
+            try {
+                val values = ContentValues().apply {
+                    put(MediaStore.Video.Media.DISPLAY_NAME, source.name)
+                    put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                    put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/CineRok")
+                    put(MediaStore.Video.Media.IS_PENDING, 1)
+                }
+                destination = contentResolver.insert(
+                    MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+                    values,
+                ) ?: throw IllegalStateException("Could not create a gallery item")
+                contentResolver.openOutputStream(destination!!, "w")!!.use { output ->
+                    source.inputStream().use { input -> input.copyTo(output) }
+                }
+                val publishedValues = ContentValues().apply {
+                    put(MediaStore.Video.Media.IS_PENDING, 0)
+                }
+                contentResolver.update(destination!!, publishedValues, null, null)
+                runOnUiThread { result.success(destination.toString()) }
+            } catch (error: Exception) {
+                destination?.let { contentResolver.delete(it, null, null) }
+                runOnUiThread {
+                    result.error("gallery_save_failed", error.message ?: "Could not save the video", null)
+                }
+            }
+        }
+    }
+
+    private fun shareExport(call: MethodCall, result: MethodChannel.Result) {
+        val value = call.argument<String>("uriOrPath")
+        if (value.isNullOrBlank()) {
+            result.error("invalid_arguments", "Missing exported video", null)
+            return
+        }
+        try {
+            val uri = if (value.startsWith("content://")) {
+                Uri.parse(value)
+            } else {
+                val file = File(value)
+                if (!file.isFile) throw IllegalStateException("The exported video is no longer available")
+                FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+            }
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "video/mp4"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                clipData = android.content.ClipData.newUri(contentResolver, "CineRok video", uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(sendIntent, "Share video"))
+            result.success(null)
+        } catch (error: Exception) {
+            result.error("share_failed", error.message ?: "Could not open the share menu", null)
         }
     }
 
