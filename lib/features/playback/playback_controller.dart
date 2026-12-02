@@ -25,6 +25,8 @@ class CineRokPlaybackController extends ChangeNotifier {
   final Map<String, VideoPlayerController> _audioPlayers = {};
   Set<String> _activeAudioIds = {};
   bool _syncingAudio = false;
+  int? _pendingAudioPositionUs;
+  bool _pendingAudioForceSeek = false;
   DateTime _lastAudioSync = DateTime.fromMillisecondsSinceEpoch(0);
 
   VideoPlayerController? _activeController;
@@ -40,6 +42,9 @@ class CineRokPlaybackController extends ChangeNotifier {
   Timer? _playbackTimer;
   DateTime? _lastTick;
   bool _seeking = false;
+  int? _queuedSeekPositionUs;
+  bool _queuedSeekLoadOnly = false;
+  Completer<void>? _queuedSeekCompleter;
 
   void updateClips(List<Clip> updatedClips) {
     clips = List<Clip>.unmodifiable(updatedClips);
@@ -79,13 +84,23 @@ class CineRokPlaybackController extends ChangeNotifier {
     tracks = List<Track>.unmodifiable(updatedTracks);
     final wasPlaying = isPlaying;
     final previewClip = clipAt(playheadUs);
-    if (previewClip?.id != _activeClipId) {
+    final previewAsset = previewClip?.type == ClipType.video
+        ? assetForClip(previewClip!)
+        : null;
+    final activeVideoReady =
+        previewClip?.type == ClipType.video &&
+        _activeController?.value.isInitialized == true &&
+        _activeClipId == previewClip!.id &&
+        _activeAssetId == previewAsset?.id;
+    if (previewClip?.id != _activeClipId ||
+        (previewClip?.type == ClipType.video && !activeVideoReady) ||
+        (previewClip?.type != ClipType.video && _activeController != null)) {
       await seek(playheadUs, loadOnly: true);
       if (wasPlaying && previewClip?.type == ClipType.video) {
         await _activeController?.play();
       }
     } else {
-      await _syncAudioAt(playheadUs, forceSeek: true);
+      _scheduleAudioSync(playheadUs, forceSeek: true);
       notifyListeners();
     }
   }
@@ -129,9 +144,13 @@ class CineRokPlaybackController extends ChangeNotifier {
     if (playheadUs >= sequence.durationUs) {
       await seek(0);
     }
+    final visualClip = clipAt(playheadUs);
+    if (visualClip?.id != _activeClipId) {
+      await seek(playheadUs, loadOnly: true);
+    }
     isPlaying = true;
     _lastTick = DateTime.now();
-    await _syncAudioAt(playheadUs, forceSeek: true);
+    _scheduleAudioSync(playheadUs, forceSeek: true);
     await _activeController?.play();
     _playbackTimer ??= Timer.periodic(
       const Duration(milliseconds: 33),
@@ -170,7 +189,7 @@ class CineRokPlaybackController extends ChangeNotifier {
       return;
     }
     final nextClip = clipAt(playheadUs);
-    await _syncAudioAt(playheadUs);
+    _scheduleAudioSync(playheadUs);
     if (nextClip?.type == ClipType.video && _activeClipId != nextClip!.id) {
       await seek(playheadUs, loadOnly: true);
       if (isPlaying) await _activeController?.play();
@@ -193,12 +212,16 @@ class CineRokPlaybackController extends ChangeNotifier {
   }
 
   Future<void> seek(int positionUs, {bool loadOnly = false}) async {
-    if (_seeking) return;
+    if (_seeking) {
+      _queuedSeekPositionUs = positionUs;
+      _queuedSeekLoadOnly = loadOnly;
+      return (_queuedSeekCompleter ??= Completer<void>()).future;
+    }
     _seeking = true;
     try {
       final clamped = positionUs.clamp(0, sequence.durationUs).toInt();
       playheadUs = clamped;
-      await _syncAudioAt(clamped, forceSeek: true);
+      _scheduleAudioSync(clamped, forceSeek: true);
       final clip = clipAt(clamped);
       if (clip == null || clip.type != ClipType.video) {
         await _disposeActiveVideo();
@@ -212,7 +235,9 @@ class CineRokPlaybackController extends ChangeNotifier {
         notifyListeners();
         return;
       }
-      if (_activeClipId != clip.id || _activeAssetId != asset.id) {
+      if (_activeClipId != clip.id ||
+          _activeAssetId != asset.id ||
+          _activeController?.value.isInitialized != true) {
         await _disposeActiveVideo();
         final controller = VideoPlayerController.file(
           File(asset.path),
@@ -243,7 +268,29 @@ class CineRokPlaybackController extends ChangeNotifier {
       notifyListeners();
     } finally {
       _seeking = false;
+      final queuedPositionUs = _queuedSeekPositionUs;
+      if (queuedPositionUs != null) {
+        final queuedLoadOnly = _queuedSeekLoadOnly;
+        final completer = _queuedSeekCompleter;
+        _queuedSeekPositionUs = null;
+        _queuedSeekCompleter = null;
+        try {
+          await seek(queuedPositionUs, loadOnly: queuedLoadOnly);
+          completer?.complete();
+        } catch (error, stackTrace) {
+          completer?.completeError(error, stackTrace);
+        }
+      }
     }
+  }
+
+  void _scheduleAudioSync(int positionUs, {bool forceSeek = false}) {
+    if (_syncingAudio) {
+      _pendingAudioPositionUs = positionUs;
+      _pendingAudioForceSeek = _pendingAudioForceSeek || forceSeek;
+      return;
+    }
+    unawaited(_syncAudioAt(positionUs, forceSeek: forceSeek));
   }
 
   Future<void> _syncAudioAt(int positionUs, {bool forceSeek = false}) async {
@@ -275,36 +322,52 @@ class CineRokPlaybackController extends ChangeNotifier {
       }
       _activeAudioIds = activeIds;
       for (final clip in activeClips) {
-        final asset = assetForClip(clip);
-        if (asset == null || !await File(asset.path).exists()) continue;
-        var player = _audioPlayers[clip.id];
-        if (player == null) {
-          player = VideoPlayerController.file(
-            File(asset.path),
-            videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+        VideoPlayerController? player;
+        try {
+          final asset = assetForClip(clip);
+          if (asset == null || !await File(asset.path).exists()) continue;
+          player = _audioPlayers[clip.id];
+          if (player == null) {
+            player = VideoPlayerController.file(
+              File(asset.path),
+              videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+            );
+            _audioPlayers[clip.id] = player;
+            await player.initialize();
+          }
+          await player.setVolume(
+            (clip.volume / activeClips.length).clamp(0, 1).toDouble(),
           );
-          _audioPlayers[clip.id] = player;
-          await player.initialize();
-        }
-        await player.setVolume(
-          (clip.volume / activeClips.length).clamp(0, 1).toDouble(),
-        );
-        await player.setPlaybackSpeed(clip.speed);
-        if (forceSeek || idsChanged) {
-          await player.seekTo(
-            Duration(microseconds: clip.sourcePositionUs(positionUs)),
-          );
-        }
-        if (isPlaying) {
-          await player.play();
-        } else {
-          await player.pause();
+          await player.setPlaybackSpeed(clip.speed);
+          if (forceSeek || idsChanged) {
+            await player.seekTo(
+              Duration(microseconds: clip.sourcePositionUs(positionUs)),
+            );
+          }
+          if (isPlaying) {
+            await player.play();
+          } else {
+            await player.pause();
+          }
+        } catch (error) {
+          playbackError = error;
+          if (player != null && !player.value.isInitialized) {
+            _audioPlayers.remove(clip.id);
+            await player.dispose();
+          }
         }
       }
     } catch (error) {
       playbackError = error;
     } finally {
       _syncingAudio = false;
+      final pendingPositionUs = _pendingAudioPositionUs;
+      if (pendingPositionUs != null) {
+        final pendingForceSeek = _pendingAudioForceSeek;
+        _pendingAudioPositionUs = null;
+        _pendingAudioForceSeek = false;
+        _scheduleAudioSync(pendingPositionUs, forceSeek: pendingForceSeek);
+      }
     }
   }
 
@@ -352,6 +415,7 @@ class CineRokPlaybackController extends ChangeNotifier {
     _activeController = null;
     _activeAssetId = null;
     _activeClipId = null;
+    isBuffering = false;
     if (controller != null) {
       controller.removeListener(_onControllerChanged);
       await controller.dispose();

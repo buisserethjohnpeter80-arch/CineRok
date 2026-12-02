@@ -1,9 +1,14 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:path/path.dart' as path;
+import 'package:path_provider/path_provider.dart';
 
 import '../../models/clip.dart' as timeline;
 import '../../models/project.dart';
@@ -73,6 +78,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
   final TimelineEngine _timelineEngine = const TimelineEngine();
   final ThumbnailService _thumbnailService = ThumbnailService();
   final ExportManager _exportManager = const ExportManager();
+  final GlobalKey _previewCaptureKey = GlobalKey();
   double _pixelsPerSecond = 180;
   bool _snappingEnabled = true;
   timeline.Clip? _selectedClip;
@@ -85,6 +91,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
   String _aspectRatio = 'original';
   bool _isLoading = true;
   bool _isExporting = false;
+  bool _isCapturingFrame = false;
   DateTime _lastPlayheadSave = DateTime.fromMillisecondsSinceEpoch(0);
   Object? _loadError;
 
@@ -347,17 +354,20 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
                     flex: 7,
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 8),
-                      child: VideoPreview(
-                        controller: _playback!,
-                        projectAspectRatio: _aspectRatio,
-                        projectClips: _clips,
-                        media: _mediaAssets,
-                        thumbnailService: _thumbnailService,
-                        effectPreset:
-                            _effectsByClip[_playback!
-                                .clipAt(_playback!.playheadUs)
-                                ?.id] ??
-                            'none',
+                      child: RepaintBoundary(
+                        key: _previewCaptureKey,
+                        child: VideoPreview(
+                          controller: _playback!,
+                          projectAspectRatio: _aspectRatio,
+                          projectClips: _clips,
+                          media: _mediaAssets,
+                          thumbnailService: _thumbnailService,
+                          effectPreset:
+                              _effectsByClip[_playback!
+                                  .clipAt(_playback!.playheadUs)
+                                  ?.id] ??
+                              'none',
+                        ),
                       ),
                     ),
                   ),
@@ -365,10 +375,10 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
                     playback: _playback!,
                     sequenceDurationUs: _sequence!.durationUs,
                     onPlayPause: _togglePlayback,
-                    onSeek: _seek,
                     onPrevious: _playback!.previousClip,
                     onNext: _playback!.nextClip,
                     onFullscreen: _openFullscreen,
+                    onCaptureFrame: _capturePreviewFrame,
                   ),
                   Expanded(
                     flex: 6,
@@ -498,6 +508,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     });
     _playback?.updateClips(updatedClips);
     _playback?.updateSequence(updatedSequence);
+    await _playback?.updateTracks(_tracks);
     await widget.projectService.timelineRepository?.saveMoves([moved]);
     await widget.projectService.timelineRepository?.saveDuration(
       updatedSequence.id,
@@ -1156,6 +1167,87 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
   String _effectForClip(timeline.Clip clip) =>
       _effectsByClip[clip.id] ?? 'none';
 
+  Future<void> _capturePreviewFrame() async {
+    if (_isCapturingFrame) return;
+    final playback = _playback;
+    if (playback == null || playback.clipAt(playback.playheadUs) == null) {
+      _showActionMessage('There is no visible frame to capture.');
+      return;
+    }
+    final boundary = _previewCaptureKey.currentContext?.findRenderObject();
+    if (boundary is! RenderRepaintBoundary || !boundary.hasSize) {
+      _showActionMessage('Preview is not ready to capture yet.');
+      return;
+    }
+    if (playback.isBuffering) {
+      _showActionMessage('Wait for the preview to finish loading.');
+      return;
+    }
+
+    _isCapturingFrame = true;
+    final resumePlayback = playback.isPlaying;
+    File? temporaryFile;
+    ui.Image? image;
+    try {
+      if (resumePlayback) await playback.pause();
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+      final pixelRatio = MediaQuery.devicePixelRatioOf(context)
+          .clamp(2.0, 3.0)
+          .toDouble();
+      image = await boundary.toImage(pixelRatio: pixelRatio);
+      final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+      if (byteData == null) throw StateError('Could not encode preview frame.');
+
+      final temporaryDirectory = await getTemporaryDirectory();
+      final timestamp = DateTime.now().microsecondsSinceEpoch;
+      temporaryFile = File(
+        path.join(temporaryDirectory.path, 'cinerok_frame_$timestamp.png'),
+      );
+      await temporaryFile.writeAsBytes(
+        byteData.buffer.asUint8List(
+          byteData.offsetInBytes,
+          byteData.lengthInBytes,
+        ),
+      );
+
+      final project = await widget.projectService.getProject(
+        widget.project.id,
+      );
+      if (project == null) throw StateError('Project is unavailable.');
+      final added = await widget.projectService.addMediaToProject(project, [
+        SelectedMedia(
+          sourcePath: temporaryFile.path,
+          name: 'Frame_${timestamp ~/ 1000}.png',
+          type: MediaType.image,
+        ),
+      ]);
+      if (!mounted) return;
+      setState(() => _mediaAssets = [..._mediaAssets, ...added]);
+      _playback?.updateMedia(_mediaAssets);
+      _showActionMessage('Frame saved to project media.');
+    } catch (_) {
+      _showActionMessage('Could not capture frame. Please try again.');
+    } finally {
+      image?.dispose();
+      if (temporaryFile != null && await temporaryFile.exists()) {
+        try {
+          await temporaryFile.delete();
+        } on FileSystemException {
+          // A temporary capture can be cleaned up by the operating system.
+        }
+      }
+      _isCapturingFrame = false;
+      if (resumePlayback && mounted && !playback.isPlaying) {
+        try {
+          await playback.play();
+        } catch (_) {
+          _showActionMessage('Could not resume playback.');
+        }
+      }
+    }
+  }
+
   void _showActionMessage(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -1170,12 +1262,14 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     final track = await repository.addTrack(_sequence!, type);
     final refreshed = await repository.load(widget.project.id);
     if (!mounted) return;
+    final updatedTracks = refreshed?.tracks ?? [..._tracks, track];
     setState(() {
-      _tracks = refreshed?.tracks ?? [..._tracks, track];
+      _tracks = updatedTracks;
       _selectedTrack =
-          refreshed?.tracks.where((item) => item.id == track.id).firstOrNull ??
+          updatedTracks.where((item) => item.id == track.id).firstOrNull ??
           track;
     });
+    await _playback?.updateTracks(updatedTracks);
     _recordUndo(before);
   }
 
@@ -1978,26 +2072,26 @@ class _PlaybackControls extends StatefulWidget {
     required this.playback,
     required this.sequenceDurationUs,
     required this.onPlayPause,
-    required this.onSeek,
     required this.onPrevious,
     required this.onNext,
     required this.onFullscreen,
+    required this.onCaptureFrame,
   });
 
   final CineRokPlaybackController playback;
   final int sequenceDurationUs;
   final VoidCallback onPlayPause;
-  final Future<void> Function(int) onSeek;
   final Future<void> Function() onPrevious;
   final Future<void> Function() onNext;
   final VoidCallback onFullscreen;
+  final Future<void> Function() onCaptureFrame;
 
   @override
   State<_PlaybackControls> createState() => _PlaybackControlsState();
 }
 
 class _PlaybackControlsState extends State<_PlaybackControls> {
-  double? _scrubbingUs;
+  bool _capturing = false;
 
   @override
   Widget build(BuildContext context) {
@@ -2027,28 +2121,35 @@ class _PlaybackControlsState extends State<_PlaybackControls> {
             onPressed: widget.onNext,
             icon: const Icon(Icons.skip_next, size: 21),
           ),
-          Expanded(
-            child: Slider(
-              value: (_scrubbingUs ?? playback.playheadUs.toDouble())
-                  .clamp(0, sequenceDurationUs)
-                  .toDouble(),
-              min: 0,
-              max: sequenceDurationUs == 0 ? 1 : sequenceDurationUs.toDouble(),
-              onChanged: (value) => setState(() => _scrubbingUs = value),
-              onChangeEnd: (value) {
-                setState(() => _scrubbingUs = null);
-                widget.onSeek(value.round());
-              },
-              activeColor: AppColors.primary,
-              inactiveColor: AppColors.divider,
-            ),
+          IconButton(
+            tooltip: 'Capture frame',
+            onPressed: _capturing
+                ? null
+                : () async {
+                    setState(() => _capturing = true);
+                    try {
+                      await widget.onCaptureFrame();
+                    } finally {
+                      if (mounted) setState(() => _capturing = false);
+                    }
+                  },
+            icon: _capturing
+                ? const SizedBox.square(
+                    dimension: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.photo_camera_outlined, size: 20),
           ),
-          Text(
-            '${_formatTime((_scrubbingUs ?? playback.playheadUs).round())} / '
-            '${_formatTime(sequenceDurationUs)}',
-            style: const TextStyle(
-              color: AppColors.secondaryText,
-              fontSize: 10,
+          Flexible(
+            child: Text(
+              '${_formatTime(playback.playheadUs)} / '
+              '${_formatTime(sequenceDurationUs)}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: AppColors.secondaryText,
+                fontSize: 10,
+              ),
             ),
           ),
           IconButton(
@@ -3105,9 +3206,12 @@ class _TimelineAreaState extends State<_TimelineArea> {
         .clamp(18, contentWidth)
         .toDouble();
     final isSelected = widget.selectedClip?.id == clip.id;
-    final clipColor = clip.type == timeline.ClipType.text
-        ? const Color(0xFF9B4DCA)
-        : AppColors.primary;
+    final clipColor = switch (clip.type) {
+      timeline.ClipType.video || timeline.ClipType.image => AppColors.primary,
+      timeline.ClipType.audio => const Color(0xFF3D9BE9),
+      timeline.ClipType.text => const Color(0xFF9B4DCA),
+      timeline.ClipType.effect => const Color(0xFFE85D9E),
+    };
     return Positioned(
       left: start,
       top: 5,
