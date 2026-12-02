@@ -8,10 +8,12 @@ import '../../models/clip.dart';
 import '../../models/media_asset.dart';
 import '../../models/text_clip_style.dart';
 import '../../models/track.dart';
+import '../../models/timeline_effect.dart';
 import '../../models/video_effect.dart';
 import '../../services/thumbnail_service.dart';
 import '../../theme/app_theme.dart';
 import 'playback_controller.dart';
+import 'effect_video_preview.dart';
 
 class VideoPreview extends StatelessWidget {
   const VideoPreview({
@@ -36,6 +38,7 @@ class VideoPreview extends StatelessWidget {
     final clip = controller.clipAt(controller.playheadUs);
     final asset = clip == null ? null : controller.assetForClip(clip);
     final active = controller.activeController;
+    final effectStack = CineRokEffectStack.decode(effectPreset);
     final activeTextClips = projectClips.where((textClip) {
       if (textClip.type != ClipType.text ||
           textClip.textContent == null ||
@@ -67,6 +70,21 @@ class VideoPreview extends StatelessWidget {
                       strokeWidth: 2,
                       color: AppColors.primary,
                     ),
+                  )
+                else if (((Platform.isAndroid &&
+                            (clip?.type == ClipType.video ||
+                                clip?.type == ClipType.image)) ||
+                        (Platform.isIOS &&
+                            (clip?.type == ClipType.video ||
+                                clip?.type == ClipType.image))) &&
+                    asset != null &&
+                    effectStack.isNotEmpty)
+                  EffectVideoPreview(
+                    key: ValueKey(clip!.id),
+                    controller: controller,
+                    clip: clip,
+                    sourcePath: asset.path,
+                    effects: effectStack,
                   )
                 else if (clip?.type == ClipType.image && asset != null)
                   _EffectImagePreview(

@@ -24,7 +24,7 @@ import UIKit
   }
 }
 
-private final class CineRokMediaPlugin: NSObject, FlutterPlugin {
+fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
   private let thumbnailQueue = DispatchQueue(
     label: "com.cinerok.media-thumbnails",
     qos: .utility
@@ -33,6 +33,61 @@ private final class CineRokMediaPlugin: NSObject, FlutterPlugin {
     label: "com.cinerok.video-export",
     qos: .userInitiated
   )
+  private static let rgbSplitKernel = CIKernel(source: """
+    kernel vec4 cinerokRgbSplit(sampler source, float motionX, float motionY,
+        float radial, float redOffset, float blueOffset, float mixAmount,
+        float originX, float originY, float imageWidth, float imageHeight) {
+      vec2 p = destCoord();
+      vec2 direction = vec2(motionX, motionY);
+      float aspect = imageWidth / max(imageHeight, 1.0);
+      if (radial > 0.0) {
+        vec2 center = vec2(originX + imageWidth * 0.5,
+                           originY + imageHeight * 0.5);
+        vec2 delta = p - center;
+        delta.y = delta.y / max(aspect, 0.0001);
+        float distanceFromCenter = length(delta);
+        direction = distanceFromCenter > 0.0001
+            ? normalize(delta) * radial
+            : vec2(0.0);
+      }
+      vec2 redPoint = p + direction * vec2(redOffset, redOffset * aspect);
+      vec2 bluePoint = p - direction * vec2(blueOffset, blueOffset * aspect);
+      vec4 original = sample(source, samplerTransform(source, p));
+      float red = sample(source, samplerTransform(source, redPoint)).r;
+      float blue = sample(source, samplerTransform(source, bluePoint)).b;
+      return mix(original, vec4(red, original.g, blue, original.a),
+                  clamp(mixAmount, 0.0, 1.0));
+    }
+    """)
+  private static let digitalGlitchKernel = CIKernel(source: """
+    float cinerokHash(vec2 p) {
+      return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+    }
+    kernel vec4 cinerokDigitalGlitch(sampler source, float timeSeconds,
+        float intensity, float frequency, float slicePercent, float rgbOffset,
+        float noiseAmount, float seed, float mixAmount, float originX,
+        float originY, float imageWidth, float imageHeight) {
+      vec2 p = destCoord();
+      float stepId = floor(max(timeSeconds, 0.0) * max(frequency, 1.0));
+      float sliceHeight = max(imageHeight * clamp(slicePercent, 1.0, 25.0) * 0.01, 1.0);
+      float row = floor((p.y - originY) / sliceHeight);
+      float shift = (cinerokHash(vec2(row + seed, stepId + seed * 17.0)) - 0.5)
+          * imageWidth * 0.08 * clamp(intensity, 0.0, 1.0);
+      vec2 shifted = p + vec2(shift, 0.0);
+      float channelOffset = imageWidth * clamp(rgbOffset, 0.0, 5.0) * 0.01
+          * clamp(intensity, 0.0, 1.0);
+      vec4 original = sample(source, samplerTransform(source, p));
+      float red = sample(source, samplerTransform(source, shifted + vec2(channelOffset, 0.0))).r;
+      float green = sample(source, samplerTransform(source, shifted)).g;
+      float blue = sample(source, samplerTransform(source, shifted - vec2(channelOffset, 0.0))).b;
+      float scanline = 0.96 + 0.04 * sin((p.y - originY) * 3.14159265);
+      vec2 noiseCell = floor((p - vec2(originX, originY)) / 3.0);
+      float noise = (cinerokHash(noiseCell + vec2(stepId + seed, seed * 31.0)) - 0.5)
+          * clamp(noiseAmount, 0.0, 100.0) * 0.0008 * clamp(intensity, 0.0, 1.0);
+      vec3 glitched = vec3(red, green, blue) * scanline + vec3(noise);
+      return vec4(mix(original.rgb, glitched, clamp(mixAmount, 0.0, 1.0)), original.a);
+    }
+    """)
 
   static func register(with registrar: FlutterPluginRegistrar) {
     let channel = FlutterMethodChannel(
@@ -41,6 +96,10 @@ private final class CineRokMediaPlugin: NSObject, FlutterPlugin {
     )
     let instance = CineRokMediaPlugin()
     registrar.addMethodCallDelegate(instance, channel: channel)
+    registrar.register(
+      CineRokEffectPreviewFactory(messenger: registrar.messenger()),
+      withId: "cinerok/effect_preview"
+    )
   }
 
   func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
@@ -360,13 +419,22 @@ private final class CineRokMediaPlugin: NSObject, FlutterPlugin {
     let videoComposition = AVMutableVideoComposition(asset: composition) { request in
       var image = request.sourceImage
       let timeUs = Int64(CMTimeGetSeconds(request.compositionTime) * 1_000_000)
-      let activeEffect = renderClips
+      let activeClip = renderClips
         .filter {
           ($0["_startUs"] as? Int64 ?? 0) <= timeUs &&
           ($0["_endUs"] as? Int64 ?? 0) > timeUs
         }
         .sorted { ($0["_trackOrder"] as? Int ?? 0) > ($1["_trackOrder"] as? Int ?? 0) }
-        .first?["effect"] as? String ?? "none"
+        .first
+      let clipStartUs = activeClip?["_startUs"] as? Int64 ?? timeUs
+      let clipTimeSeconds = Double(max(0, timeUs - clipStartUs)) / 1_000_000
+      let effectStack = activeClip?["effects"] as? [[String: Any]] ?? []
+      image = self.applyEffectStack(
+        image,
+        effects: effectStack,
+        timeSeconds: clipTimeSeconds
+      )
+      let activeEffect = activeClip?["effect"] as? String ?? "none"
       switch activeEffect {
       case "noir":
         if let filter = CIFilter(name: "CIColorControls") {
@@ -464,6 +532,163 @@ private final class CineRokMediaPlugin: NSObject, FlutterPlugin {
       throw session.error ?? NSError(domain: "CineRokExport", code: 6, userInfo: [NSLocalizedDescriptionKey: "Video export did not complete."])
     }
     return outputURL
+  }
+
+  fileprivate func applyEffectStack(
+    _ source: CIImage,
+    effects: [[String: Any]],
+    timeSeconds: Double
+  ) -> CIImage {
+    var image = source
+    let extent = source.extent
+    let width = Double(extent.width)
+    let height = Double(extent.height)
+    let outputScale = min(width, height) / 1080
+
+    for effect in effects.sorted(by: {
+      (($0["position"] as? NSNumber)?.intValue ?? 0) <
+        (($1["position"] as? NSNumber)?.intValue ?? 0)
+    }) {
+      if (effect["enabled"] as? Bool) == false { continue }
+      let parameters = effect["parameters"] as? [String: Any] ?? [:]
+      func value(_ key: String, _ fallback: Double) -> Double {
+        (parameters[key] as? NSNumber)?.doubleValue ?? fallback
+      }
+      let mixAmount = max(0, min(1, (effect["mix"] as? NSNumber)?.doubleValue ?? 1))
+      guard mixAmount > 0 else { continue }
+
+      switch effect["effectId"] as? String {
+      case "FX001":
+        guard let kernel = Self.rgbSplitKernel else { continue }
+        let mode = Int(max(0, min(7, value("mode", 0))))
+        let intensity = Float(max(0, min(1, value("intensity", 65) / 100)))
+        let speed = Float(max(0, min(1, value("speed", 0.5))))
+        let direction = Float(value("direction", 0))
+        let seed = UInt32(max(0, min(9999, value("seed", 1))))
+        let motion = evaluateRGBMotion(
+          mode: mode,
+          time: timeSeconds,
+          intensity: intensity,
+          speed: speed,
+          direction: direction,
+          seed: seed
+        )
+        let redShift = width * max(0, min(5, value("redOffset", 1.5))) * 0.01
+        let blueShift = width * max(0, min(5, value("blueOffset", 1.5))) * 0.01
+        let roi = max(redShift, blueShift) * max(1, abs(Double(motion.x)) + abs(Double(motion.y)))
+        if let output = kernel.apply(
+          extent: extent,
+          roiCallback: { _, rect in rect.insetBy(dx: -roi, dy: -roi) },
+          arguments: [
+            image,
+            NSNumber(value: motion.x), NSNumber(value: motion.y), NSNumber(value: motion.radial),
+            NSNumber(value: redShift), NSNumber(value: blueShift), NSNumber(value: mixAmount),
+            NSNumber(value: Double(extent.origin.x)), NSNumber(value: Double(extent.origin.y)),
+            NSNumber(value: width), NSNumber(value: height),
+          ]
+        ) {
+          image = output.cropped(to: extent)
+        }
+
+      case "FX002":
+        let radius = max(0, min(30, value("radius", 8))) * outputScale * mixAmount
+        guard radius > 0.01, let blur = CIFilter(name: "CIGaussianBlur") else { continue }
+        blur.setValue(image, forKey: kCIInputImageKey)
+        blur.setValue(radius, forKey: kCIInputRadiusKey)
+        image = (blur.outputImage ?? image).cropped(to: extent)
+
+      case "FX003":
+        guard let kernel = Self.digitalGlitchKernel else { continue }
+        let intensity = max(0, min(1, value("intensity", 35) / 100))
+        let frequency = max(1, min(30, value("frequency", 8)))
+        let sliceSize = max(1, min(25, value("sliceSize", 8)))
+        let rgbOffset = max(0, min(5, value("rgbOffset", 1.5)))
+        let noise = max(0, min(100, value("noise", 20)))
+        let seed = max(0, min(9999, value("seed", 1)))
+        let maxShift = width * (0.08 * intensity + rgbOffset * 0.01 * intensity)
+        if let output = kernel.apply(
+          extent: extent,
+          roiCallback: { _, rect in rect.insetBy(dx: -maxShift, dy: 0) },
+          arguments: [
+            image,
+            NSNumber(value: timeSeconds), NSNumber(value: intensity), NSNumber(value: frequency),
+            NSNumber(value: sliceSize), NSNumber(value: rgbOffset), NSNumber(value: noise),
+            NSNumber(value: seed), NSNumber(value: mixAmount),
+            NSNumber(value: Double(extent.origin.x)), NSNumber(value: Double(extent.origin.y)),
+            NSNumber(value: width), NSNumber(value: height),
+          ]
+        ) {
+          image = output.cropped(to: extent)
+        }
+
+      default:
+        continue
+      }
+    }
+    return image
+  }
+
+  private func evaluateRGBMotion(
+    mode: Int,
+    time: Double,
+    intensity: Float,
+    speed: Float,
+    direction: Float,
+    seed: UInt32
+  ) -> (x: Float, y: Float, radial: Float) {
+    let pi = Double.pi
+    let safeTime = max(0, time.isFinite ? time : 0)
+    let amount = max(0, min(1, intensity.isFinite ? intensity : 0))
+    let rate = max(0, min(1, speed.isFinite ? speed : 0))
+    let frequency = Double(rate) * 12
+    let phase = safeTime * frequency * 2 * pi
+    var angle = Double(direction.isFinite ? direction : 0) * pi / 180
+    var amplitude = amount
+    var radial: Float = 0
+
+    switch mode {
+    case 1:
+      let stepValue = (safeTime * frequency).rounded(.down)
+      let wrapped = stepValue.truncatingRemainder(dividingBy: 4_294_967_296)
+      let step = UInt32(truncatingIfNeeded: Int64(wrapped))
+      if rgbRandom(seed ^ step) > 0.65 {
+        amplitude *= 0.4 + rgbRandom(seed ^ step ^ 9187) * 0.6
+        angle += Double(rgbRandom(seed ^ step ^ 127)) * pi
+      } else {
+        amplitude *= 0.05
+      }
+    case 2:
+      radial = amount
+      amplitude = 0
+    case 3:
+      angle = pi / 2
+    case 4:
+      return (
+        amount * Float(0.7 * sin(phase) + 0.3 * sin(phase * 2.13)),
+        amount * Float(0.6 * sin(phase * 1.37)),
+        0
+      )
+    case 5:
+      amplitude *= Float(0.5 - 0.5 * cos(phase))
+    case 6:
+      radial = amount * 0.15
+      amplitude = 0
+    case 7:
+      angle += phase
+    default:
+      break
+    }
+    return (amplitude * Float(cos(angle)), amplitude * Float(sin(angle)), radial)
+  }
+
+  private func rgbRandom(_ value: UInt32) -> Float {
+    var value = value
+    value ^= value >> 16
+    value = value &* 0x7feb352d
+    value ^= value >> 15
+    value = value &* 0x846ca68b
+    value ^= value >> 16
+    return Float(value >> 8) / 16_777_216
   }
 
   private func fittedTransform(
@@ -715,5 +940,326 @@ private final class CineRokMediaPlugin: NSObject, FlutterPlugin {
       presenter.present(shareSheet, animated: true)
       result(nil)
     }
+  }
+}
+
+private final class CineRokEffectPreviewFactory: NSObject, FlutterPlatformViewFactory {
+  private let messenger: FlutterBinaryMessenger
+
+  init(messenger: FlutterBinaryMessenger) {
+    self.messenger = messenger
+  }
+
+  func createArgsCodec() -> FlutterMessageCodec & NSObjectProtocol {
+    FlutterStandardMessageCodec.sharedInstance()
+  }
+
+  func create(
+    withFrame frame: CGRect,
+    viewIdentifier viewId: Int64,
+    arguments args: Any?
+  ) -> FlutterPlatformView {
+    let arguments = args as? [String: Any] ?? [:]
+    if arguments["type"] as? String == "image" {
+      return CineRokEffectImagePreviewPlatformView(
+        frame: frame,
+        viewId: viewId,
+        arguments: arguments,
+        messenger: messenger
+      )
+    }
+    return CineRokEffectPreviewPlatformView(
+      frame: frame,
+      viewId: viewId,
+      arguments: arguments,
+      messenger: messenger
+    )
+  }
+}
+
+private final class CineRokEffectImagePreviewPlatformView: NSObject, FlutterPlatformView {
+  private let imageView: UIImageView
+  private let channel: FlutterMethodChannel
+  private let renderer = CineRokMediaPlugin()
+  private let context = CIContext()
+  private let renderQueue = DispatchQueue(label: "com.cinerok.effect-image-preview", qos: .userInitiated)
+  private var originalImage: CIImage?
+  private var effects: [[String: Any]] = []
+  private var sourceInUs: Int64 = 0
+  private var speed: Double = 1
+  private var lastRenderedTime: Double?
+  private var lastScheduledTime: Double?
+  private var renderGeneration = 0
+  private var renderToken: CineRokRenderCancellation?
+
+  init(
+    frame: CGRect,
+    viewId: Int64,
+    arguments: [String: Any],
+    messenger: FlutterBinaryMessenger
+  ) {
+    imageView = UIImageView(frame: frame)
+    channel = FlutterMethodChannel(
+      name: "cinerok/effect_preview/\(viewId)",
+      binaryMessenger: messenger
+    )
+    super.init()
+    imageView.backgroundColor = .black
+    imageView.contentMode = .scaleAspectFit
+    effects = arguments["effects"] as? [[String: Any]] ?? []
+    sourceInUs = (arguments["sourceInUs"] as? NSNumber)?.int64Value ?? 0
+    speed = ((arguments["speed"] as? NSNumber)?.doubleValue ?? 1).clamped(to: 0.25...4)
+    if let path = arguments["path"] as? String {
+      originalImage = CIImage(contentsOf: URL(fileURLWithPath: path), options: [.applyOrientationProperty: true])
+    }
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self else { result(FlutterError(code: "preview_disposed", message: "Preview is unavailable.", details: nil)); return }
+      switch call.method {
+      case "sync":
+        self.sync(call.arguments as? [String: Any] ?? [:])
+        result(nil)
+      case "updateEffects":
+        self.effects = (call.arguments as? [String: Any])?["effects"] as? [[String: Any]] ?? []
+        self.lastRenderedTime = nil
+        self.lastScheduledTime = nil
+        self.render(timeSeconds: 0)
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    render(timeSeconds: 0)
+  }
+
+  func view() -> UIView { imageView }
+
+  private func sync(_ args: [String: Any]) {
+    if let sourceIn = (args["sourceInUs"] as? NSNumber)?.int64Value {
+      sourceInUs = max(0, sourceIn)
+    }
+    if let nextSpeed = (args["speed"] as? NSNumber)?.doubleValue {
+      speed = nextSpeed.clamped(to: 0.25...4)
+    }
+    let positionUs = (args["sourcePositionUs"] as? NSNumber)?.int64Value ?? sourceInUs
+    let timeSeconds = Double(max(0, positionUs - sourceInUs)) / 1_000_000 / speed
+    guard shouldAnimate,
+          lastRenderedTime != timeSeconds,
+          lastScheduledTime != timeSeconds else { return }
+    render(timeSeconds: timeSeconds)
+  }
+
+  private var shouldAnimate: Bool {
+    effects.contains { effect in
+      guard (effect["enabled"] as? Bool) != false else { return false }
+      switch effect["effectId"] as? String {
+      case "FX003": return true
+      case "FX001":
+        let parameters = effect["parameters"] as? [String: Any] ?? [:]
+        let mode = (parameters["mode"] as? NSNumber)?.intValue ?? 0
+        return [1, 4, 5, 7].contains(mode)
+      default: return false
+      }
+    }
+  }
+
+  private func render(timeSeconds: Double) {
+    guard let source = originalImage else { return }
+    renderGeneration += 1
+    let generation = renderGeneration
+    let effectSnapshot = effects
+    let renderer = self.renderer
+    let context = self.context
+    renderToken?.cancel()
+    let token = CineRokRenderCancellation()
+    renderToken = token
+    lastScheduledTime = timeSeconds
+    renderQueue.async { [weak self] in
+      guard !token.isCancelled else { return }
+      var image = source
+      let maxDimension = max(image.extent.width, image.extent.height)
+      if maxDimension > 1280 {
+        let scale = 1280 / maxDimension
+        image = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+      }
+      guard !token.isCancelled else { return }
+      let output = renderer.applyEffectStack(
+        image,
+        effects: effectSnapshot,
+        timeSeconds: timeSeconds
+      )
+      guard let cgImage = context.createCGImage(output, from: output.extent) else { return }
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.renderGeneration == generation, !token.isCancelled else { return }
+        self.lastRenderedTime = timeSeconds
+        self.imageView.image = UIImage(cgImage: cgImage)
+      }
+    }
+  }
+
+  deinit {
+    renderToken?.cancel()
+    channel.setMethodCallHandler(nil)
+  }
+}
+
+private final class CineRokRenderCancellation {
+  private let lock = NSLock()
+  private var cancelled = false
+
+  var isCancelled: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return cancelled
+  }
+
+  func cancel() {
+    lock.lock()
+    cancelled = true
+    lock.unlock()
+  }
+}
+
+private final class CineRokEffectPreviewPlatformView: NSObject, FlutterPlatformView {
+  private let previewView: CineRokPlayerLayerView
+  private let player = AVPlayer()
+  private let channel: FlutterMethodChannel
+  private let renderer = CineRokMediaPlugin()
+  private var sourcePath: String?
+  private var effects: [[String: Any]] = []
+  private var desiredTimeUs: Int64 = 0
+  private var sourceInUs: Int64 = 0
+  private var desiredPlaying = false
+  private var playbackSpeed: Float = 1
+
+  init(
+    frame: CGRect,
+    viewId: Int64,
+    arguments: [String: Any],
+    messenger: FlutterBinaryMessenger
+  ) {
+    previewView = CineRokPlayerLayerView(frame: frame)
+    channel = FlutterMethodChannel(
+      name: "cinerok/effect_preview/\(viewId)",
+      binaryMessenger: messenger
+    )
+    super.init()
+    previewView.playerLayer.player = player
+    previewView.playerLayer.videoGravity = .resizeAspect
+    player.isMuted = true
+    player.actionAtItemEnd = .pause
+    sourcePath = arguments["path"] as? String
+    effects = arguments["effects"] as? [[String: Any]] ?? []
+    desiredTimeUs = (arguments["sourcePositionUs"] as? NSNumber)?.int64Value ?? 0
+    sourceInUs = (arguments["sourceInUs"] as? NSNumber)?.int64Value ?? 0
+    desiredPlaying = arguments["isPlaying"] as? Bool ?? false
+    playbackSpeed = Float((arguments["speed"] as? NSNumber)?.doubleValue ?? 1)
+      .clamped(to: 0.25...4)
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self else { result(FlutterError(code: "preview_disposed", message: "Preview is unavailable.", details: nil)); return }
+      switch call.method {
+      case "sync":
+        self.sync(call.arguments as? [String: Any] ?? [:])
+        result(nil)
+      case "updateEffects":
+        self.effects = (call.arguments as? [String: Any])?["effects"] as? [[String: Any]] ?? []
+        self.applyVideoComposition()
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    reloadItem()
+  }
+
+  func view() -> UIView { previewView }
+
+  private func sync(_ args: [String: Any]) {
+    if let position = (args["sourcePositionUs"] as? NSNumber)?.int64Value {
+      desiredTimeUs = max(0, position)
+    }
+    if let playing = args["isPlaying"] as? Bool { desiredPlaying = playing }
+    if let sourceIn = (args["sourceInUs"] as? NSNumber)?.int64Value {
+      sourceInUs = max(0, sourceIn)
+    }
+    if let speed = (args["speed"] as? NSNumber)?.doubleValue {
+      let nextSpeed = Float(speed).clamped(to: 0.25...4)
+      if nextSpeed != playbackSpeed {
+        playbackSpeed = nextSpeed
+        applyVideoComposition()
+      }
+    }
+    let currentUs = CMTimeGetSeconds(player.currentTime()) * 1_000_000
+    if !currentUs.isFinite || abs(currentUs - Double(desiredTimeUs)) > 120_000 {
+      player.seek(to: CMTime(value: desiredTimeUs, timescale: 1_000_000),
+                  toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+        self?.applyPlaybackState()
+      }
+    } else {
+      applyPlaybackState()
+    }
+  }
+
+  private func applyPlaybackState() {
+    if desiredPlaying {
+      player.playImmediately(atRate: playbackSpeed)
+    } else {
+      player.pause()
+    }
+  }
+
+  private func reloadItem() {
+    guard let sourcePath, FileManager.default.fileExists(atPath: sourcePath) else {
+      player.replaceCurrentItem(with: nil)
+      return
+    }
+    let asset = AVURLAsset(url: URL(fileURLWithPath: sourcePath))
+    let item = AVPlayerItem(asset: asset)
+    player.replaceCurrentItem(with: item)
+    applyVideoComposition()
+    player.seek(to: CMTime(value: desiredTimeUs, timescale: 1_000_000),
+                toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+      self?.applyPlaybackState()
+    }
+  }
+
+  private func applyVideoComposition() {
+    guard let item = player.currentItem,
+          let asset = item.asset as? AVURLAsset else { return }
+    guard !effects.isEmpty else {
+      item.videoComposition = nil
+      return
+    }
+    let renderer = self.renderer
+    let effects = self.effects
+    let sourceInUs = self.sourceInUs
+    let speed = Double(playbackSpeed)
+    item.videoComposition = AVVideoComposition(asset: asset) { request in
+      let sourceTimeUs = Int64(CMTimeGetSeconds(request.compositionTime) * 1_000_000)
+      let clipTimeSeconds = Double(max(0, sourceTimeUs - sourceInUs))
+        / 1_000_000 / max(speed, 0.25)
+      let image = renderer.applyEffectStack(
+        request.sourceImage,
+        effects: effects,
+        timeSeconds: clipTimeSeconds
+      )
+      request.finish(with: image, context: nil)
+    }
+  }
+
+  deinit {
+    channel.setMethodCallHandler(nil)
+    player.pause()
+    player.replaceCurrentItem(with: nil)
+  }
+}
+
+private final class CineRokPlayerLayerView: UIView {
+  override class var layerClass: AnyClass { AVPlayerLayer.self }
+  var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+}
+
+private extension Comparable {
+  func clamped(to range: ClosedRange<Self>) -> Self {
+    min(max(self, range.lowerBound), range.upperBound)
   }
 }

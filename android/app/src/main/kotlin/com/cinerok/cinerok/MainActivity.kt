@@ -61,6 +61,10 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        flutterEngine.platformViewsController.registry.registerViewFactory(
+            "cinerok/effect_preview",
+            CineRokEffectPreviewFactory(this, flutterEngine.dartExecutor.binaryMessenger),
+        )
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "cinerok/project_transfer",
@@ -88,6 +92,10 @@ class MainActivity : FlutterActivity() {
                     }
                     if (call.method == "processImageEffect") {
                         processImageEffect(call, result)
+                        return@setMethodCallHandler
+                    }
+                    if (call.method == "evaluateRgbMotion") {
+                        evaluateRgbMotion(call, result)
                         return@setMethodCallHandler
                     }
                     result.notImplemented()
@@ -376,6 +384,23 @@ class MainActivity : FlutterActivity() {
                     val opacity = ((clip["opacity"] as? Number)?.toFloat() ?: 1f)
                         .coerceIn(0f, 1f)
                     if (opacity < 1f) effects.add(AlphaScale(opacity))
+                    val effectStack = clip["effects"] as? List<*> ?: emptyList<Any>()
+                    effects.addAll(
+                        CineRokEffectFactory.create(
+                            effectStack,
+                            outputWidth,
+                            outputHeight,
+                        ) { mode, time, intensity, speed, direction, seed ->
+                            evaluateRGBMotionNative(
+                                mode,
+                                time,
+                                intensity,
+                                speed,
+                                direction,
+                                seed,
+                            )
+                        },
+                    )
                     when (preset) {
                         "noir" -> effects.add(RgbFilter.createGrayscaleFilter())
                         "negative" -> effects.add(RgbFilter.createInvertedFilter())
@@ -597,6 +622,42 @@ class MainActivity : FlutterActivity() {
         effectId: Int,
         intensity: Float,
     ): IntArray
+
+    private fun evaluateRgbMotion(
+        call: MethodCall,
+        result: MethodChannel.Result,
+    ) {
+        val mode = call.argument<Int>("mode")
+        val timeSeconds = call.argument<Double>("timeSeconds")
+        val intensity = call.argument<Double>("intensity")
+        val speed = call.argument<Double>("speed")
+        val direction = call.argument<Double>("direction")
+        val seed = call.argument<Int>("seed")
+        if (mode == null || timeSeconds == null || intensity == null ||
+            speed == null || direction == null || seed == null
+        ) {
+            result.error("invalid_arguments", "Missing RGB Split motion parameters", null)
+            return
+        }
+        val motion = evaluateRGBMotionNative(
+            mode.coerceIn(0, 7), timeSeconds, intensity.toFloat(),
+            speed.toFloat(), direction.toFloat(), seed,
+        )
+        if (motion.size != 3) {
+            result.error("effect_failed", "The RGB motion calculation failed", null)
+            return
+        }
+        result.success(mapOf("x" to motion[0], "y" to motion[1], "radial" to motion[2]))
+    }
+
+    internal external fun evaluateRGBMotionNative(
+        mode: Int,
+        timeSeconds: Double,
+        intensity: Float,
+        speed: Float,
+        directionDegrees: Float,
+        seed: Int,
+    ): DoubleArray
 
     companion object {
         init {

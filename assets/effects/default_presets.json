@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "presets": [
+    {
+      "id": "FX001",
+      "name": "RGB Split",
+      "category": "Distortion",
+      "algorithmVersion": 1,
+      "mix": 1.0,
+      "modes": [
+        { "name": "Classic", "motion": "static" },
+        { "name": "Glitch", "motion": "dynamic" },
+        { "name": "Radial", "motion": "static" },
+        { "name": "Vertical", "motion": "static" },
+        { "name": "Shake", "motion": "dynamic" },
+        { "name": "Pulse", "motion": "dynamic" },
+        { "name": "Cinema", "motion": "static" },
+        { "name": "Orbit", "motion": "dynamic" }
+      ],
+      "parameters": {
+        "mode": { "default": 0, "min": 0, "max": 7, "options": ["Classic", "Glitch", "Radial", "Vertical", "Shake", "Pulse", "Cinema", "Orbit"] },
+        "intensity": { "default": 65.0, "min": 0.0, "max": 100.0, "unit": "%" },
+        "redOffset": { "default": 1.5, "min": 0.0, "max": 5.0, "unit": "%" },
+        "blueOffset": { "default": 1.5, "min": 0.0, "max": 5.0, "unit": "%" },
+        "direction": { "default": 0.0, "min": 0.0, "max": 360.0, "unit": "degrees" },
+        "speed": { "default": 0.5, "min": 0.0, "max": 1.0 },
+        "seed": { "default": 1, "min": 0, "max": 9999 }
+      }
+    },
+    {
+      "id": "FX002",
+      "name": "Gaussian Blur",
+      "category": "Basic",
+      "algorithmVersion": 1,
+      "mix": 1.0,
+      "parameters": {
+        "radius": { "default": 8.0, "min": 0.0, "max": 30.0, "unit": "1080p pixels" }
+      }
+    },
+    {
+      "id": "FX003",
+      "name": "Digital Glitch",
+      "category": "Distortion",
+      "algorithmVersion": 1,
+      "mix": 1.0,
+      "parameters": {
+        "intensity": { "default": 35.0, "min": 0.0, "max": 100.0, "unit": "%" },
+        "frequency": { "default": 8.0, "min": 1.0, "max": 30.0, "unit": "Hz" },
+        "sliceSize": { "default": 8.0, "min": 1.0, "max": 25.0, "unit": "%" },
+        "rgbOffset": { "default": 1.5, "min": 0.0, "max": 5.0, "unit": "%" },
+        "noise": { "default": 20.0, "min": 0.0, "max": 100.0, "unit": "%" },
+        "seed": { "default": 1, "min": 0, "max": 9999, "unit": "" }
+      }
+    }
+  ]
+}

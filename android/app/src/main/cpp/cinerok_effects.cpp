@@ -1,6 +1,7 @@
 #include <jni.h>
 #include <algorithm>
 #include <cmath>
+#include "rgb_motion.h"
 
 namespace {
 int clampChannel(float value) {
@@ -56,4 +57,18 @@ Java_com_cinerok_cinerok_MainActivity_applyEffectNative(
   if (output != nullptr) env->SetIntArrayRegion(output, 0, length, pixels);
   env->ReleaseIntArrayElements(input, pixels, JNI_ABORT);
   return output;
+}
+
+extern "C" JNIEXPORT jdoubleArray JNICALL
+Java_com_cinerok_cinerok_MainActivity_evaluateRGBMotionNative(
+    JNIEnv* env, jobject, jint mode, jdouble time_seconds, jfloat intensity,
+    jfloat speed, jfloat direction_degrees, jint seed) {
+  const auto safe_mode = static_cast<RGBMode>(std::clamp(mode, 0, 7));
+  const RGBMotion motion = evaluateRGBMotion(
+      safe_mode, time_seconds, intensity, speed, direction_degrees,
+      static_cast<uint32_t>(seed));
+  const jdouble values[] = {motion.x, motion.y, motion.radial};
+  jdoubleArray result = env->NewDoubleArray(3);
+  if (result != nullptr) env->SetDoubleArrayRegion(result, 0, 3, values);
+  return result;
 }

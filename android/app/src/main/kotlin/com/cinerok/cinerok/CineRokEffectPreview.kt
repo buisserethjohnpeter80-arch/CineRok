@@ -1,0 +1,148 @@
+package com.cinerok.cinerok
+
+import android.content.Context
+import android.graphics.Color
+import android.net.Uri
+import android.view.View
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.common.StandardMessageCodec
+import io.flutter.plugin.platform.PlatformView
+import io.flutter.plugin.platform.PlatformViewFactory
+import java.io.File
+
+@OptIn(UnstableApi::class)
+internal class CineRokEffectPreviewFactory(
+    private val activity: MainActivity,
+    private val messenger: BinaryMessenger,
+) : PlatformViewFactory(StandardMessageCodec.INSTANCE) {
+    override fun create(context: Context, viewId: Int, args: Any?): PlatformView =
+        CineRokEffectPreviewPlatformView(
+            context,
+            messenger,
+            activity,
+            viewId,
+            args as? Map<*, *> ?: emptyMap<Any, Any>(),
+        )
+}
+
+@OptIn(UnstableApi::class)
+private class CineRokEffectPreviewPlatformView(
+    context: Context,
+    messenger: BinaryMessenger,
+    private val activity: MainActivity,
+    viewId: Int,
+    creationArgs: Map<*, *>,
+) : PlatformView, MethodChannel.MethodCallHandler {
+    private val player = ExoPlayer.Builder(context).build()
+    private val playerView = PlayerView(context).apply {
+        useController = false
+        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+        setShutterBackgroundColor(Color.BLACK)
+        setBackgroundColor(Color.BLACK)
+        this.player = this@CineRokEffectPreviewPlatformView.player
+    }
+    private val channel = MethodChannel(messenger, "cinerok/effect_preview/$viewId")
+    private var clipPath: String? = null
+    private var clipType: String? = null
+    private var effectsJson: List<*> = emptyList<Any>()
+    private var frameWidth = 1920
+    private var frameHeight = 1080
+    private val videoSizeListener = object : Player.Listener {
+        override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+            if (videoSize.width <= 0 || videoSize.height <= 0 ||
+                (frameWidth == videoSize.width && frameHeight == videoSize.height)
+            ) return
+            frameWidth = videoSize.width
+            frameHeight = videoSize.height
+            applyEffects()
+        }
+    }
+
+    init {
+        player.addListener(videoSizeListener)
+        channel.setMethodCallHandler(this)
+        configureClip(creationArgs)
+    }
+
+    override fun getView(): View = playerView
+
+    override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "sync" -> {
+                val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
+                sync(args)
+                result.success(null)
+            }
+            "updateEffects" -> {
+                val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
+                effectsJson = args["effects"] as? List<*> ?: emptyList<Any>()
+                applyEffects()
+                result.success(null)
+            }
+            else -> result.notImplemented()
+        }
+    }
+
+    private fun configureClip(args: Map<*, *>) {
+        clipPath = args["path"] as? String
+        clipType = args["type"] as? String
+        effectsJson = args["effects"] as? List<*> ?: emptyList<Any>()
+        val path = clipPath ?: return
+        applyEffects()
+        val uri = if (path.startsWith("content://")) Uri.parse(path) else Uri.fromFile(File(path))
+        val mediaItem = MediaItem.Builder().setUri(uri).apply {
+            if (clipType == "image") setImageDurationMs(86_400_000L)
+        }.build()
+        player.setMediaItem(mediaItem)
+        player.prepare()
+        sync(args)
+    }
+
+    private fun applyEffects() {
+        player.setVideoEffects(
+            CineRokEffectFactory.create(
+                effectsJson,
+                frameWidth,
+                frameHeight,
+            ) { mode, time, intensity, speed, direction, seed ->
+                activity.evaluateRGBMotionNative(
+                    mode,
+                    time,
+                    intensity,
+                    speed,
+                    direction,
+                    seed,
+                )
+            },
+        )
+    }
+
+    private fun sync(args: Map<*, *>) {
+        val targetUs = (args["sourcePositionUs"] as? Number)?.toLong()?.coerceAtLeast(0L)
+            ?: return
+        val targetMs = targetUs / 1000L
+        val isPlaying = args["isPlaying"] as? Boolean ?: false
+        val speed = ((args["speed"] as? Number)?.toFloat() ?: 1f).coerceIn(0.25f, 4f)
+        player.volume = 0f
+        player.playbackParameters = androidx.media3.common.PlaybackParameters(speed)
+        if (!isPlaying || kotlin.math.abs(player.currentPosition - targetMs) > 120L) {
+            player.seekTo(targetMs)
+        }
+        player.playWhenReady = isPlaying
+    }
+
+    override fun dispose() {
+        channel.setMethodCallHandler(null)
+        player.removeListener(videoSizeListener)
+        playerView.player = null
+        player.release()
+    }
+}

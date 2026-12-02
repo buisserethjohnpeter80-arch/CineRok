@@ -16,7 +16,7 @@ import '../../models/media_asset.dart';
 import '../../models/sequence.dart';
 import '../../models/track.dart';
 import '../../models/text_clip_style.dart';
-import '../../models/video_effect.dart';
+import '../../models/timeline_effect.dart';
 import '../media_selector/media_selector_service.dart';
 import '../media_selector/selected_media.dart';
 import '../media_selector/voice_recorder_sheet.dart';
@@ -29,6 +29,7 @@ import '../playback/playback_controller.dart';
 import '../playback/video_preview.dart';
 import '../timeline/timeline_engine.dart';
 import 'text_clip_editor_sheet.dart';
+import 'effect_stack_editor_sheet.dart';
 
 enum _TrackMediaChoice { gallery, camera, audioLibrary, recordVoice }
 
@@ -363,11 +364,9 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
                           projectClips: _clips,
                           media: _mediaAssets,
                           thumbnailService: _thumbnailService,
-                          effectPreset:
-                              _effectsByClip[_playback!
-                                  .clipAt(_playback!.playheadUs)
-                                  ?.id] ??
-                              'none',
+                          effectPreset: _effectPresetForClip(
+                            _playback!.clipAt(_playback!.playheadUs)?.id,
+                          ),
                         ),
                       ),
                     ),
@@ -1042,26 +1041,15 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
   }
 
   Future<void> _chooseClipEffect(timeline.Clip clip) async {
-    final effect = await showModalBottomSheet<CineRokEffect>(
+    final initialEffects = CineRokEffectStack.decode(_effectsByClip[clip.id]);
+    final effects = await showModalBottomSheet<List<CineRokEffectInstance>>(
       context: context,
+      isScrollControlled: true,
       showDragHandle: true,
-      builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final effect in CineRokEffect.values)
-              ListTile(
-                title: Text(effect.label),
-                trailing: _effectForClip(clip) == effect.name
-                    ? const Icon(Icons.check, color: AppColors.primary)
-                    : null,
-                onTap: () => Navigator.pop(context, effect),
-              ),
-          ],
-        ),
-      ),
+      backgroundColor: AppColors.surface,
+      builder: (_) => EffectStackEditorSheet(initialEffects: initialEffects),
     );
-    if (effect != null) await _setClipEffect(clip, effect);
+    if (effects != null) await _setClipEffectStack(clip, effects);
   }
 
   Future<TextClipDraft?> _showTextClipEditor({
@@ -1184,9 +1172,6 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       _showActionMessage('Could not open the text editor. Please try again.');
     }
   }
-
-  String _effectForClip(timeline.Clip clip) =>
-      _effectsByClip[clip.id] ?? 'none';
 
   Future<void> _capturePreviewFrame() async {
     if (_isCapturingFrame) return;
@@ -1750,6 +1735,19 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     );
   }
 
+  Map<String, String> get _effectiveClipEffects {
+    final fxTrack = _tracks
+        .where((track) => track.type == TrackType.effects)
+        .firstOrNull;
+    if (fxTrack != null && (!fxTrack.isVisible || fxTrack.isMuted)) {
+      return const {};
+    }
+    return _effectsByClip;
+  }
+
+  String _effectPresetForClip(String? clipId) =>
+      clipId == null ? 'none' : _effectiveClipEffects[clipId] ?? 'none';
+
   String _trackTypeLabel(TrackType type) => switch (type) {
     TrackType.video => 'video',
     TrackType.audio => 'audio',
@@ -1757,7 +1755,10 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     TrackType.effects => 'effects',
   };
 
-  Future<void> _setClipEffect(timeline.Clip clip, CineRokEffect effect) async {
+  Future<void> _setClipEffectStack(
+    timeline.Clip clip,
+    List<CineRokEffectInstance> effects,
+  ) async {
     final repository = widget.projectService.timelineRepository;
     final sequence = _sequence;
     if (repository == null || sequence == null) return;
@@ -1765,28 +1766,68 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     var effectTrack = _tracks
         .where((track) => track.type == TrackType.effects)
         .firstOrNull;
-    if (effect != CineRokEffect.none && effectTrack == null) {
-      effectTrack = await repository.addTrack(sequence, TrackType.effects);
-      final refreshed = await repository.load(widget.project.id);
-      if (!mounted) return;
-      setState(() {
-        _tracks = refreshed?.tracks ?? [..._tracks, effectTrack!];
-      });
-    }
-    if (effectTrack != null) {
-      await repository.saveClipEffect(
-        clipId: clip.id,
-        effectTrackId: effectTrack.id,
-        preset: effect.name,
-      );
+    Track? createdEffectTrack;
+    final storedValue = effects.isEmpty
+        ? 'none'
+        : CineRokEffectStack.encode(effects);
+    try {
+      if (effects.isNotEmpty && effectTrack == null) {
+        createdEffectTrack = await repository.addTrack(
+          sequence,
+          TrackType.effects,
+        );
+        effectTrack = createdEffectTrack;
+      }
+      if (!mounted) {
+        if (createdEffectTrack != null) {
+          await repository.deleteTrack(createdEffectTrack);
+        }
+        return;
+      }
+      if (createdEffectTrack != null) {
+        final refreshed = await repository.load(widget.project.id);
+        if (!mounted) {
+          await repository.deleteTrack(createdEffectTrack);
+          return;
+        }
+        setState(
+          () =>
+              _tracks = refreshed?.tracks ?? [..._tracks, createdEffectTrack!],
+        );
+      }
+      if (effectTrack != null) {
+        await repository.saveClipEffect(
+          clipId: clip.id,
+          effectTrackId: effectTrack.id,
+          preset: storedValue,
+        );
+      }
+    } catch (_) {
+      if (createdEffectTrack != null) {
+        try {
+          await repository.deleteTrack(createdEffectTrack);
+          final refreshed = await repository.load(widget.project.id);
+          if (mounted && refreshed != null) {
+            setState(() => _tracks = refreshed.tracks);
+          }
+        } catch (_) {
+          // Keep the original save error as the message shown to the user.
+        }
+      }
+      if (mounted) {
+        _showActionMessage(
+          'Could not save the effect stack. Please try again.',
+        );
+      }
+      return;
     }
     if (!mounted) return;
     setState(() {
       final next = Map<String, String>.from(_effectsByClip);
-      if (effect == CineRokEffect.none) {
+      if (effects.isEmpty) {
         next.remove(clip.id);
       } else {
-        next[clip.id] = effect.name;
+        next[clip.id] = storedValue;
       }
       _effectsByClip = next;
     });
@@ -1952,7 +1993,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
             controller: _playback!,
             aspectRatio: _aspectRatio,
             clips: _clips,
-            effectsByClip: _effectsByClip,
+            effectsByClip: _effectiveClipEffects,
             media: _mediaAssets,
             thumbnailService: _thumbnailService,
             onMinimize: () => Navigator.of(context).pop(),
@@ -3501,7 +3542,7 @@ class _TimelineAreaState extends State<_TimelineArea> {
         .timeToPixels(clip.timelineDurationUs, _scale)
         .clamp(18, contentWidth)
         .toDouble();
-    final label = CineRokEffectDisplay.fromValue(preset).label;
+    final label = CineRokEffectStack.legacyLabel(preset);
     return Positioned(
       left: left,
       top: 5,
