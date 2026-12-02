@@ -216,7 +216,7 @@ class CineRokPlaybackController extends ChangeNotifier {
         await _disposeActiveVideo();
         final controller = VideoPlayerController.file(
           File(asset.path),
-          videoPlayerOptions: const VideoPlayerOptions(mixWithOthers: true),
+          videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
         );
         _activeController = controller;
         _activeAssetId = asset.id;
@@ -281,7 +281,7 @@ class CineRokPlaybackController extends ChangeNotifier {
         if (player == null) {
           player = VideoPlayerController.file(
             File(asset.path),
-            videoPlayerOptions: const VideoPlayerOptions(mixWithOthers: true),
+            videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
           );
           _audioPlayers[clip.id] = player;
           await player.initialize();
