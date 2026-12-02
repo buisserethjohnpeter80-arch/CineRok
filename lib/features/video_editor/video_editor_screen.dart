@@ -76,6 +76,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
   List<timeline.Clip> _clips = const [];
   List<MediaAsset> _mediaAssets = const [];
   Map<String, String> _effectsByClip = const {};
+  final Map<String, String> _previewEffectsByClip = {};
   CineRokPlaybackController? _playback;
   final TimelineEngine _timelineEngine = const TimelineEngine();
   final ThumbnailService _thumbnailService = ThumbnailService();
@@ -420,6 +421,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
                       onAddTrack: _addTrack,
                       onAddMedia: _addMediaToTrack,
                       onAddText: _addTextToTrack,
+                      onAddEffect: _addEffectFromTrack,
                       onClipAction: _handleClipAction,
                       canPaste: _canPasteClipboard,
                     ),
@@ -1042,14 +1044,61 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
 
   Future<void> _chooseClipEffect(timeline.Clip clip) async {
     final initialEffects = CineRokEffectStack.decode(_effectsByClip[clip.id]);
-    final effects = await showModalBottomSheet<List<CineRokEffectInstance>>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      backgroundColor: AppColors.surface,
-      builder: (_) => EffectStackEditorSheet(initialEffects: initialEffects),
-    );
-    if (effects != null) await _setClipEffectStack(clip, effects);
+    try {
+      final effects = await showModalBottomSheet<List<CineRokEffectInstance>>(
+        context: context,
+        isScrollControlled: true,
+        showDragHandle: true,
+        backgroundColor: AppColors.surface,
+        builder: (_) => EffectStackEditorSheet(
+          initialEffects: initialEffects,
+          playbackController: _playback!,
+          onPreviewChanged: (previewEffects) {
+            if (!mounted) return;
+            setState(() {
+              _previewEffectsByClip[clip.id] = CineRokEffectStack.encode(
+                previewEffects,
+              );
+            });
+          },
+        ),
+      );
+      if (effects != null) await _setClipEffectStack(clip, effects);
+    } finally {
+      if (mounted) {
+        setState(() => _previewEffectsByClip.remove(clip.id));
+      }
+    }
+  }
+
+  Future<void> _addEffectFromTrack(int timelineUs) async {
+    final selected = _selectedClip;
+    final selectedTrack = selected == null
+        ? null
+        : _tracks.where((track) => track.id == selected.trackId).firstOrNull;
+    final selectedIsVisual =
+        selected != null &&
+        (selected.type == timeline.ClipType.video ||
+            selected.type == timeline.ClipType.image);
+    final target =
+        _playback?.clipAt(timelineUs) ??
+        (selectedIsVisual && selectedTrack != null ? selected : null);
+    if (target == null) {
+      _showActionMessage('Select a video or photo clip to add an effect.');
+      return;
+    }
+    final targetTrack = _tracks
+        .where((track) => track.id == target.trackId)
+        .firstOrNull;
+    if (targetTrack == null || targetTrack.isLocked) {
+      _showActionMessage('Unlock the video track before adding an effect.');
+      return;
+    }
+    setState(() {
+      _selectedClip = target;
+      _selectedTrack = targetTrack;
+    });
+    await _chooseClipEffect(target);
   }
 
   Future<TextClipDraft?> _showTextClipEditor({
@@ -1742,7 +1791,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     if (fxTrack != null && (!fxTrack.isVisible || fxTrack.isMuted)) {
       return const {};
     }
-    return _effectsByClip;
+    return {..._effectsByClip, ..._previewEffectsByClip};
   }
 
   String _effectPresetForClip(String? clipId) =>
@@ -2300,6 +2349,7 @@ class _TimelineArea extends StatefulWidget {
     required this.onAddTrack,
     required this.onAddMedia,
     required this.onAddText,
+    required this.onAddEffect,
     required this.onClipAction,
     required this.canPaste,
   });
@@ -2327,6 +2377,7 @@ class _TimelineArea extends StatefulWidget {
   final Future<void> Function(TrackType) onAddTrack;
   final Future<void> Function(Track, int) onAddMedia;
   final Future<void> Function(Track, int, int) onAddText;
+  final Future<void> Function(int) onAddEffect;
   final Future<void> Function(_ClipAction) onClipAction;
   final bool canPaste;
 
@@ -3214,13 +3265,19 @@ class _TimelineAreaState extends State<_TimelineArea> {
     if (track.isLocked ||
         (track.type != TrackType.video &&
             track.type != TrackType.audio &&
-            track.type != TrackType.text)) {
+            track.type != TrackType.text &&
+            track.type != TrackType.effects)) {
       return const [];
     }
     final isTextTrack = track.type == TrackType.text;
-    final trackClips =
-        widget.clips.where((clip) => clip.trackId == track.id).toList()
-          ..sort((a, b) => a.timelineStartUs.compareTo(b.timelineStartUs));
+    final isEffectsTrack = track.type == TrackType.effects;
+    final trackClips = isEffectsTrack
+        ? widget.effectsByClip.keys
+              .map(_clipForEffect)
+              .whereType<timeline.Clip>()
+              .toList()
+        : widget.clips.where((clip) => clip.trackId == track.id).toList();
+    trackClips.sort((a, b) => a.timelineStartUs.compareTo(b.timelineStartUs));
     final gaps = <(int, int)>[];
     var cursorUs = 0;
     for (final clip in trackClips) {
@@ -3249,17 +3306,26 @@ class _TimelineAreaState extends State<_TimelineArea> {
                   child:
                       widget.engine.timeToPixels(endUs - startUs, _scale) < 88
                       ? IconButton.filledTonal(
-                          tooltip: isTextTrack
+                          tooltip: isEffectsTrack
+                              ? 'Add effect to a video or photo clip'
+                              : isTextTrack
                               ? 'Add text to ${track.name}'
                               : 'Add media to ${track.name}',
-                          onPressed: () => isTextTrack
+                          onPressed: () => isEffectsTrack
+                              ? widget.onAddEffect(startUs)
+                              : isTextTrack
                               ? widget.onAddText(
                                   track,
                                   startUs,
                                   endUs - startUs,
                                 )
                               : widget.onAddMedia(track, startUs),
-                          icon: const Icon(Icons.add, size: 18),
+                          icon: Icon(
+                            isEffectsTrack
+                                ? Icons.auto_awesome_outlined
+                                : Icons.add,
+                            size: 18,
+                          ),
                           color: AppColors.primaryText,
                           style: IconButton.styleFrom(
                             backgroundColor: AppColors.surface,
@@ -3276,15 +3342,28 @@ class _TimelineAreaState extends State<_TimelineArea> {
                                   .clamp(72, 132)
                                   .toDouble(),
                           child: OutlinedButton.icon(
-                            onPressed: () => isTextTrack
+                            onPressed: () => isEffectsTrack
+                                ? widget.onAddEffect(startUs)
+                                : isTextTrack
                                 ? widget.onAddText(
                                     track,
                                     startUs,
                                     endUs - startUs,
                                   )
                                 : widget.onAddMedia(track, startUs),
-                            icon: const Icon(Icons.add, size: 16),
-                            label: Text(isTextTrack ? 'Add text' : 'Add media'),
+                            icon: Icon(
+                              isEffectsTrack
+                                  ? Icons.auto_awesome_outlined
+                                  : Icons.add,
+                              size: 16,
+                            ),
+                            label: Text(
+                              isEffectsTrack
+                                  ? 'Add effect'
+                                  : isTextTrack
+                                  ? 'Add text'
+                                  : 'Add media',
+                            ),
                             style: OutlinedButton.styleFrom(
                               foregroundColor: AppColors.primaryText,
                               padding: const EdgeInsets.symmetric(

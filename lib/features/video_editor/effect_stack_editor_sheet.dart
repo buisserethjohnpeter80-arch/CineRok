@@ -2,11 +2,19 @@ import 'package:flutter/material.dart';
 
 import '../../models/timeline_effect.dart';
 import '../../theme/app_theme.dart';
+import '../playback/playback_controller.dart';
 
 class EffectStackEditorSheet extends StatefulWidget {
-  const EffectStackEditorSheet({required this.initialEffects, super.key});
+  const EffectStackEditorSheet({
+    required this.initialEffects,
+    required this.onPreviewChanged,
+    required this.playbackController,
+    super.key,
+  });
 
   final List<CineRokEffectInstance> initialEffects;
+  final ValueChanged<List<CineRokEffectInstance>> onPreviewChanged;
+  final CineRokPlaybackController playbackController;
 
   @override
   State<EffectStackEditorSheet> createState() => _EffectStackEditorSheetState();
@@ -15,6 +23,7 @@ class EffectStackEditorSheet extends StatefulWidget {
 class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
   late List<CineRokEffectInstance> _effects;
   int? _selectedIndex;
+  bool _isAdjusting = false;
 
   @override
   void initState() {
@@ -37,135 +46,245 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
           top: 8,
           bottom: MediaQuery.viewInsetsOf(context).bottom + 12,
         ),
-        child: SizedBox(
-          height: MediaQuery.sizeOf(context).height * 0.78,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const Icon(
-                    Icons.auto_awesome,
-                    color: AppColors.primary,
-                    size: 20,
+        child: AnimatedSize(
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeInOut,
+          alignment: Alignment.bottomCenter,
+          child: SizedBox(
+            height:
+                MediaQuery.sizeOf(context).height *
+                (_isAdjusting ? 0.40 : 0.48),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.auto_awesome,
+                      color: AppColors.primary,
+                      size: 20,
+                    ),
+                    const SizedBox(width: 9),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            'Effects',
+                            style: TextStyle(
+                              fontSize: 19,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          Text(
+                            'Preview updates as you adjust',
+                            style: TextStyle(
+                              color: AppColors.secondaryText,
+                              fontSize: 11,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    AnimatedBuilder(
+                      animation: widget.playbackController,
+                      builder: (context, _) {
+                        final isPlaying = widget.playbackController.isPlaying;
+                        return IconButton(
+                          tooltip: isPlaying ? 'Pause preview' : 'Play preview',
+                          onPressed: () async {
+                            if (isPlaying) {
+                              await widget.playbackController.pause();
+                            } else {
+                              await widget.playbackController.play();
+                            }
+                          },
+                          icon: Icon(
+                            isPlaying ? Icons.pause : Icons.play_arrow,
+                            color: AppColors.primary,
+                          ),
+                        );
+                      },
+                    ),
+                    IconButton(
+                      tooltip: 'Close',
+                      onPressed: () => Navigator.pop(context),
+                      icon: const Icon(Icons.close),
+                    ),
+                  ],
+                ),
+                if (!_isAdjusting) ...[
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    height: 48,
+                    child: _effects.isEmpty
+                        ? const Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              'Choose an effect to add it to this clip.',
+                              style: TextStyle(color: AppColors.secondaryText),
+                            ),
+                          )
+                        : ReorderableListView(
+                            scrollDirection: Axis.horizontal,
+                            buildDefaultDragHandles: false,
+                            onReorderItem: (oldIndex, newIndex) {
+                              setState(() {
+                                final item = _effects.removeAt(oldIndex);
+                                _effects.insert(newIndex, item);
+                                _effects = [
+                                  for (var i = 0; i < _effects.length; i++)
+                                    _effects[i].copyWith(position: i),
+                                ];
+                                if (_selectedIndex == oldIndex) {
+                                  _selectedIndex = newIndex;
+                                } else if (_selectedIndex != null &&
+                                    oldIndex < _selectedIndex! &&
+                                    newIndex >= _selectedIndex!) {
+                                  _selectedIndex = _selectedIndex! - 1;
+                                } else if (_selectedIndex != null &&
+                                    oldIndex > _selectedIndex! &&
+                                    newIndex <= _selectedIndex!) {
+                                  _selectedIndex = _selectedIndex! + 1;
+                                }
+                              });
+                              widget.onPreviewChanged(
+                                List.unmodifiable(_effects),
+                              );
+                            },
+                            children: [
+                              for (var i = 0; i < _effects.length; i++)
+                                ReorderableDragStartListener(
+                                  key: ValueKey(_effects[i].instanceId),
+                                  index: i,
+                                  child: Padding(
+                                    padding: const EdgeInsets.only(right: 8),
+                                    child: ChoiceChip(
+                                      label: Text(
+                                        _effects[i].definition?.name ??
+                                            'Effect',
+                                      ),
+                                      selected: _selectedIndex == i,
+                                      onSelected: (_) => setState(() {
+                                        _selectedIndex = i;
+                                        _isAdjusting = false;
+                                      }),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
                   ),
-                  const SizedBox(width: 9),
-                  const Expanded(
+                  const SizedBox(height: 8),
+                ],
+                if (_isAdjusting && selected != null && definition != null) ...[
+                  Row(
+                    children: [
+                      IconButton(
+                        tooltip: 'Back to effects',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => setState(() => _isAdjusting = false),
+                        icon: const Icon(Icons.arrow_back),
+                      ),
+                      Expanded(
+                        child: Text(
+                          'Adjust ${definition.name}',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () => _resetSelected(definition),
+                        child: const Text('Reset'),
+                      ),
+                    ],
+                  ),
+                  const Divider(height: 12),
+                  Expanded(child: _settings(selected, definition)),
+                ] else ...[
+                  const Align(
+                    alignment: Alignment.centerLeft,
                     child: Text(
                       'Effects',
                       style: TextStyle(
-                        fontSize: 19,
                         fontWeight: FontWeight.w700,
+                        color: AppColors.secondaryText,
                       ),
                     ),
                   ),
-                  IconButton(
-                    tooltip: 'Close',
-                    onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.close),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              SizedBox(
-                height: 54,
-                child: _effects.isEmpty
-                    ? const Align(
-                        alignment: Alignment.centerLeft,
-                        child: Text(
-                          'No effects added',
-                          style: TextStyle(color: AppColors.secondaryText),
-                        ),
-                      )
-                    : ReorderableListView(
-                        scrollDirection: Axis.horizontal,
-                        buildDefaultDragHandles: false,
-                        onReorderItem: (oldIndex, newIndex) {
-                          setState(() {
-                            final item = _effects.removeAt(oldIndex);
-                            _effects.insert(newIndex, item);
-                            _effects = [
-                              for (var i = 0; i < _effects.length; i++)
-                                _effects[i].copyWith(position: i),
-                            ];
-                            if (_selectedIndex == oldIndex) {
-                              _selectedIndex = newIndex;
-                            } else if (_selectedIndex != null &&
-                                oldIndex < _selectedIndex! &&
-                                newIndex >= _selectedIndex!) {
-                              _selectedIndex = _selectedIndex! - 1;
-                            } else if (_selectedIndex != null &&
-                                oldIndex > _selectedIndex! &&
-                                newIndex <= _selectedIndex!) {
-                              _selectedIndex = _selectedIndex! + 1;
-                            }
-                          });
-                        },
-                        children: [
-                          for (var i = 0; i < _effects.length; i++)
-                            ReorderableDragStartListener(
-                              key: ValueKey(_effects[i].instanceId),
-                              index: i,
-                              child: Padding(
-                                padding: const EdgeInsets.only(right: 8),
-                                child: ChoiceChip(
-                                  label: Text(
-                                    _effects[i].definition?.name ?? 'Effect',
-                                  ),
-                                  selected: _selectedIndex == i,
-                                  onSelected: (_) =>
-                                      setState(() => _selectedIndex = i),
-                                ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    height: 102,
+                    child: Row(
+                      children: [
+                        for (
+                          var i = 0;
+                          i < CineRokEffectRegistry.all.length;
+                          i++
+                        )
+                          Expanded(
+                            child: Padding(
+                              padding: EdgeInsets.only(
+                                right: i == CineRokEffectRegistry.all.length - 1
+                                    ? 0
+                                    : 8,
+                              ),
+                              child: _effectCard(
+                                CineRokEffectRegistry.all[i],
+                                selected:
+                                    selected?.effectId ==
+                                    CineRokEffectRegistry.all[i].id,
                               ),
                             ),
-                        ],
+                          ),
+                      ],
+                    ),
+                  ),
+                  const Expanded(
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        'Tap a card to select an effect, then choose Adjust to fine-tune it.',
+                        style: TextStyle(
+                          color: AppColors.secondaryText,
+                          fontSize: 11,
+                        ),
                       ),
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final effect in CineRokEffectRegistry.all)
-                    OutlinedButton.icon(
-                      onPressed: () => _addEffect(effect),
-                      icon: const Icon(Icons.add, size: 16),
-                      label: Text('${effect.id} ${effect.name}'),
-                    ),
-                ],
-              ),
-              const Divider(height: 24),
-              if (selected != null && definition != null)
-                Expanded(child: _settings(selected, definition))
-              else
-                const Expanded(
-                  child: Center(
-                    child: Text(
-                      'Add an effect to configure its parameters.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: AppColors.secondaryText),
                     ),
                   ),
+                ],
+                Row(
+                  children: [
+                    if (!_isAdjusting)
+                      TextButton(
+                        onPressed: _selectedIndex == null
+                            ? null
+                            : _removeSelected,
+                        child: const Text('Remove effect'),
+                      )
+                    else
+                      TextButton(
+                        onPressed: _selectedIndex == null
+                            ? null
+                            : _removeSelected,
+                        child: const Text('Remove'),
+                      ),
+                    const Spacer(),
+                    TextButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: const Text('Cancel'),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton(
+                      onPressed: () => Navigator.pop(context, _effects),
+                      child: const Text('Apply'),
+                    ),
+                  ],
                 ),
-              Row(
-                children: [
-                  TextButton(
-                    onPressed: _selectedIndex == null ? null : _removeSelected,
-                    child: const Text('Remove effect'),
-                  ),
-                  const Spacer(),
-                  TextButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: const Text('Cancel'),
-                  ),
-                  const SizedBox(width: 8),
-                  FilledButton(
-                    onPressed: () => Navigator.pop(context, _effects),
-                    child: const Text('Apply'),
-                  ),
-                ],
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -309,16 +428,122 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
   );
 
   void _addEffect(EffectDefinition definition) {
+    final existingIndex = _effects.lastIndexWhere(
+      (effect) => effect.effectId == definition.id,
+    );
+    if (existingIndex >= 0) {
+      setState(() {
+        _selectedIndex = existingIndex;
+        _isAdjusting = false;
+      });
+      return;
+    }
     setState(() {
       _effects.add(CineRokEffectInstance.create(definition, _effects.length));
       _selectedIndex = _effects.length - 1;
+      _isAdjusting = false;
     });
+    widget.onPreviewChanged(List.unmodifiable(_effects));
+  }
+
+  Widget _effectCard(EffectDefinition effect, {required bool selected}) {
+    final appliedIndex = _effects.lastIndexWhere(
+      (instance) => instance.effectId == effect.id,
+    );
+    final isApplied = appliedIndex >= 0;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => _addEffect(effect),
+        child: Ink(
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: selected ? AppColors.primary : AppColors.divider,
+              width: selected ? 1.5 : 1,
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  _effectIcon(effect.id),
+                  color: AppColors.primary,
+                  size: 22,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  effect.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 10),
+                ),
+                const SizedBox(height: 2),
+                if (isApplied)
+                  TextButton.icon(
+                    onPressed: () {
+                      setState(() {
+                        _selectedIndex = appliedIndex;
+                        _isAdjusting = true;
+                      });
+                    },
+                    icon: const Icon(Icons.tune, size: 13),
+                    label: const Text('Adjust'),
+                    style: TextButton.styleFrom(
+                      foregroundColor: AppColors.primary,
+                      textStyle: const TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                      ),
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      minimumSize: const Size(0, 30),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  )
+                else
+                  const Text(
+                    'Add',
+                    style: TextStyle(
+                      fontSize: 10,
+                      color: AppColors.secondaryText,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  IconData _effectIcon(String id) => switch (id) {
+    'FX001' => Icons.color_lens_outlined,
+    'FX002' => Icons.blur_on_outlined,
+    'FX003' => Icons.broken_image_outlined,
+    _ => Icons.auto_awesome_outlined,
+  };
+
+  void _resetSelected(EffectDefinition definition) {
+    final index = _selectedIndex;
+    if (index == null) return;
+    final current = _effects[index];
+    final defaults = <String, double>{
+      for (final parameter in definition.parameters)
+        parameter.key: parameter.defaultValue,
+    };
+    _update(current.copyWith(parameters: defaults, mix: 1, enabled: true));
   }
 
   void _update(CineRokEffectInstance updated) {
     final index = _selectedIndex;
     if (index == null) return;
     setState(() => _effects[index] = updated);
+    widget.onPreviewChanged(List.unmodifiable(_effects));
   }
 
   void _removeSelected() {
@@ -333,6 +558,8 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
       _selectedIndex = _effects.isEmpty
           ? null
           : index.clamp(0, _effects.length - 1);
+      _isAdjusting = false;
     });
+    widget.onPreviewChanged(List.unmodifiable(_effects));
   }
 }
