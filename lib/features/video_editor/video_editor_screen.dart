@@ -434,6 +434,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
                           effectPreset: _effectPresetForClip(
                             _playback!.clipAt(_playback!.playheadUs)?.id,
                           ),
+                          effectPresetForClip: _textEffectPresetForClip,
                         ),
                       ),
                     ),
@@ -453,7 +454,6 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
                       sequence: _sequence!,
                       tracks: _tracks,
                       clips: _clips,
-                      effectsByClip: _effectsByClip,
                       selectedClip: _selectedClip,
                       selectedTrack: _selectedTrack,
                       pixelsPerSecond: _pixelsPerSecond,
@@ -767,21 +767,24 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
         updatedClips: updatedRippleClips,
         addedClips: addedClips,
       );
-      final effectTrack = _tracks
-          .where((item) => item.type == TrackType.effects)
+      final pastedTrack = _tracks
+          .where((item) => item.id == pasted.trackId)
           .firstOrNull;
-      if (effectTrack != null && effect != null) {
+      if (pastedTrack != null && effect != null) {
         await repository.saveClipEffect(
           clipId: pasted.id,
-          effectTrackId: effectTrack.id,
+          effectTrackId: pastedTrack.id,
           preset: effect,
         );
       }
-      if (effectTrack != null) {
-        for (final entry in tailEffects.entries) {
+      for (final entry in tailEffects.entries) {
+        final tail = addedClips
+            .where((clip) => clip.id == entry.key)
+            .firstOrNull;
+        if (tail != null) {
           await repository.saveClipEffect(
             clipId: entry.key,
-            effectTrackId: effectTrack.id,
+            effectTrackId: tail.trackId,
             preset: entry.value,
           );
         }
@@ -849,13 +852,10 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     try {
       await repository.splitClip(firstHalf, secondHalf);
       final effect = _effectsByClip[clip.id];
-      final effectTrack = _tracks
-          .where((item) => item.type == TrackType.effects)
-          .firstOrNull;
-      if (effect != null && effectTrack != null) {
+      if (effect != null) {
         await repository.saveClipEffect(
           clipId: secondHalf.id,
-          effectTrackId: effectTrack.id,
+          effectTrackId: secondHalf.trackId,
           preset: effect,
         );
       }
@@ -1137,34 +1137,120 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     }
   }
 
-  Future<void> _addEffectFromTrack(int timelineUs) async {
-    final selected = _selectedClip;
-    final selectedTrack = selected == null
-        ? null
-        : _tracks.where((track) => track.id == selected.trackId).firstOrNull;
-    final selectedIsVisual =
-        selected != null &&
-        (selected.type == timeline.ClipType.video ||
-            selected.type == timeline.ClipType.image);
-    final target =
-        _playback?.clipAt(timelineUs) ??
-        (selectedIsVisual && selectedTrack != null ? selected : null);
-    if (target == null) {
-      _showActionMessage('Select a video or photo clip to add an effect.');
+  Future<void> _addEffectFromTrack(Track track, int timelineUs) async {
+    final repository = widget.projectService.timelineRepository;
+    final sequence = _sequence;
+    if (repository == null ||
+        sequence == null ||
+        track.type != TrackType.effects ||
+        track.isLocked) {
+      _showActionMessage('Unlock the effects track before adding an effect.');
       return;
     }
-    final targetTrack = _tracks
-        .where((track) => track.id == target.trackId)
-        .firstOrNull;
-    if (targetTrack == null || targetTrack.isLocked) {
-      _showActionMessage('Unlock the video track before adding an effect.');
+    final trackClips = _clips
+        .where((clip) => clip.trackId == track.id)
+        .toList();
+    final before = _captureTimelineSnapshot();
+    final previewClip = _playback?.clipAt(timelineUs);
+    if (previewClip != null) await _seek(timelineUs);
+    if (!mounted) return;
+    final previewClipId = previewClip?.id;
+    List<CineRokEffectInstance>? chosenEffects;
+    try {
+      chosenEffects = await showModalBottomSheet<List<CineRokEffectInstance>>(
+        context: context,
+        isScrollControlled: true,
+        showDragHandle: true,
+        backgroundColor: AppColors.surface,
+        builder: (_) => EffectStackEditorSheet(
+          initialEffects: const [],
+          playbackController: _playback!,
+          onPreviewChanged: (previewEffects) {
+            if (!mounted || previewClipId == null) return;
+            setState(() {
+              final combined = [
+                ...CineRokEffectStack.decode(_effectsByClip[previewClipId]),
+                ...previewEffects,
+              ];
+              _previewEffectsByClip[previewClipId] = CineRokEffectStack.encode(
+                combined,
+              );
+            });
+          },
+        ),
+      );
+    } finally {
+      if (mounted && previewClipId != null) {
+        setState(() => _previewEffectsByClip.remove(previewClipId));
+      }
+    }
+    if (!mounted || chosenEffects == null || chosenEffects.isEmpty) return;
+    final now = DateTime.now().microsecondsSinceEpoch;
+    final nextClipStartUs = trackClips
+        .where((clip) => clip.timelineStartUs > timelineUs)
+        .fold<int?>(
+          null,
+          (nearest, clip) => nearest == null || clip.timelineStartUs < nearest
+              ? clip.timelineStartUs
+              : nearest,
+        );
+    final availableUs = nextClipStartUs == null
+        ? 3000000
+        : nextClipStartUs - timelineUs;
+    if (availableUs < 100000) {
+      _showActionMessage('Make more room on the effects track first.');
       return;
     }
-    setState(() {
-      _selectedClip = target;
-      _selectedTrack = targetTrack;
-    });
-    await _chooseClipEffect(target);
+    final effectDurationUs = math.min(availableUs, 3000000).toInt();
+    final effectClip = timeline.Clip(
+      id: '${sequence.id}_effect_$now',
+      trackId: track.id,
+      mediaAssetId: null,
+      type: timeline.ClipType.effect,
+      name: chosenEffects.length == 1
+          ? chosenEffects.first.definition?.name ?? 'Effect'
+          : 'Effects (${chosenEffects.length})',
+      timelineStartUs: timelineUs,
+      sourceInUs: 0,
+      sourceOutUs: effectDurationUs,
+    );
+    if (!_timelineEngine.canMoveClip(
+      clip: effectClip,
+      destinationTrack: track,
+      newStartUs: timelineUs,
+      trackClips: trackClips,
+    )) {
+      _showActionMessage('Choose an open position on the effects track.');
+      return;
+    }
+    final storedValue = CineRokEffectStack.encode(chosenEffects);
+    final updatedClips = [..._clips, effectClip];
+    final timelineDurationUs = updatedClips.fold<int>(
+      0,
+      (end, clip) => clip.timelineEndUs > end ? clip.timelineEndUs : end,
+    );
+    final updatedSequence = sequence.copyWith(durationUs: timelineDurationUs);
+    try {
+      await repository.insertEffectClip(
+        clip: effectClip,
+        preset: storedValue,
+        sequenceId: sequence.id,
+        durationUs: timelineDurationUs,
+      );
+      if (!mounted) return;
+      setState(() {
+        _clips = updatedClips;
+        _sequence = updatedSequence;
+        _selectedClip = effectClip;
+        _selectedTrack = track;
+        _effectsByClip = {..._effectsByClip, effectClip.id: storedValue};
+      });
+      _recordUndo(before);
+      _playback?.updateClips(updatedClips);
+      _playback?.updateSequence(updatedSequence);
+    } catch (_) {
+      _showActionMessage('Could not add the effect clip. Please try again.');
+    }
   }
 
   Future<TextClipDraft?> _showTextClipEditor({
@@ -1850,18 +1936,61 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     );
   }
 
-  Map<String, String> get _effectiveClipEffects {
-    final fxTrack = _tracks
-        .where((track) => track.type == TrackType.effects)
-        .firstOrNull;
-    if (fxTrack != null && (!fxTrack.isVisible || fxTrack.isMuted)) {
-      return const {};
+  String _effectPresetForClip(String? clipId) {
+    if (clipId == null) return 'none';
+    final stacks = <CineRokEffectInstance>[
+      ...CineRokEffectStack.decode(
+        _previewEffectsByClip[clipId] ?? _effectsByClip[clipId],
+      ),
+    ];
+    final activeEffectClips =
+        _clips.where((effectClip) {
+          if (effectClip.type != timeline.ClipType.effect ||
+              !effectClip.containsTimelinePosition(
+                _playback?.playheadUs ?? 0,
+              )) {
+            return false;
+          }
+          final track = _tracks
+              .where((item) => item.id == effectClip.trackId)
+              .firstOrNull;
+          return track?.type == TrackType.effects &&
+              track!.isVisible &&
+              !track.isMuted;
+        }).toList()..sort((a, b) {
+          final aOrder =
+              _tracks
+                  .where((track) => track.id == a.trackId)
+                  .firstOrNull
+                  ?.order ??
+              0;
+          final bOrder =
+              _tracks
+                  .where((track) => track.id == b.trackId)
+                  .firstOrNull
+                  ?.order ??
+              0;
+          final trackOrder = aOrder.compareTo(bOrder);
+          return trackOrder != 0
+              ? trackOrder
+              : a.timelineStartUs.compareTo(b.timelineStartUs);
+        });
+    for (final effectClip in activeEffectClips) {
+      final clipEffects = CineRokEffectStack.decode(
+        _previewEffectsByClip[effectClip.id] ?? _effectsByClip[effectClip.id],
+      );
+      stacks.addAll(clipEffects);
     }
-    return {..._effectsByClip, ..._previewEffectsByClip};
+    if (stacks.isEmpty) return 'none';
+    return CineRokEffectStack.encode([
+      for (var index = 0; index < stacks.length; index++)
+        stacks[index].copyWith(position: index),
+    ]);
   }
 
-  String _effectPresetForClip(String? clipId) =>
-      clipId == null ? 'none' : _effectiveClipEffects[clipId] ?? 'none';
+  String _textEffectPresetForClip(String? clipId) => clipId == null
+      ? 'none'
+      : _previewEffectsByClip[clipId] ?? _effectsByClip[clipId] ?? 'none';
 
   String _trackTypeLabel(TrackType type) => switch (type) {
     TrackType.video => 'video',
@@ -1874,61 +2003,45 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     timeline.Clip clip,
     List<CineRokEffectInstance> effects,
   ) async {
+    if (clip.type != timeline.ClipType.effect &&
+        clip.type != timeline.ClipType.video &&
+        clip.type != timeline.ClipType.image &&
+        clip.type != timeline.ClipType.text) {
+      _showActionMessage('Effects are not available for this clip type.');
+      return;
+    }
+    if (clip.type == timeline.ClipType.effect && effects.isEmpty) {
+      await _deleteClip(clip);
+      return;
+    }
     final repository = widget.projectService.timelineRepository;
     final sequence = _sequence;
     if (repository == null || sequence == null) return;
     final before = _captureTimelineSnapshot();
-    var effectTrack = _tracks
-        .where((track) => track.type == TrackType.effects)
+    final clipTrack = _tracks
+        .where((track) => track.id == clip.trackId)
         .firstOrNull;
-    Track? createdEffectTrack;
+    if (clipTrack == null) return;
     final storedValue = effects.isEmpty
         ? 'none'
         : CineRokEffectStack.encode(effects);
+    final updatedClip = clip.type == timeline.ClipType.effect
+        ? clip.copyWith(
+            name: effects.length == 1
+                ? effects.first.definition?.name ?? 'Effect'
+                : 'Effects (${effects.length})',
+          )
+        : clip;
     try {
-      if (effects.isNotEmpty && effectTrack == null) {
-        createdEffectTrack = await repository.addTrack(
-          sequence,
-          TrackType.effects,
-        );
-        effectTrack = createdEffectTrack;
+      if (updatedClip.id != clip.id || updatedClip.name != clip.name) {
+        await repository.saveClipAndMoves(updatedClip, const []);
       }
-      if (!mounted) {
-        if (createdEffectTrack != null) {
-          await repository.deleteTrack(createdEffectTrack);
-        }
-        return;
-      }
-      if (createdEffectTrack != null) {
-        final refreshed = await repository.load(widget.project.id);
-        if (!mounted) {
-          await repository.deleteTrack(createdEffectTrack);
-          return;
-        }
-        setState(
-          () =>
-              _tracks = refreshed?.tracks ?? [..._tracks, createdEffectTrack!],
-        );
-      }
-      if (effectTrack != null) {
-        await repository.saveClipEffect(
-          clipId: clip.id,
-          effectTrackId: effectTrack.id,
-          preset: storedValue,
-        );
-      }
+      await repository.saveClipEffect(
+        clipId: clip.id,
+        effectTrackId: clipTrack.id,
+        preset: storedValue,
+      );
     } catch (_) {
-      if (createdEffectTrack != null) {
-        try {
-          await repository.deleteTrack(createdEffectTrack);
-          final refreshed = await repository.load(widget.project.id);
-          if (mounted && refreshed != null) {
-            setState(() => _tracks = refreshed.tracks);
-          }
-        } catch (_) {
-          // Keep the original save error as the message shown to the user.
-        }
-      }
       if (mounted) {
         _showActionMessage(
           'Could not save the effect stack. Please try again.',
@@ -1945,6 +2058,13 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
         next[clip.id] = storedValue;
       }
       _effectsByClip = next;
+      if (updatedClip != clip) {
+        _clips = [
+          for (final item in _clips)
+            if (item.id == updatedClip.id) updatedClip else item,
+        ];
+        _selectedClip = updatedClip;
+      }
     });
     _recordUndo(before);
   }
@@ -2062,13 +2182,11 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     final remainingClips = _clips
         .where((item) => item.trackId != track.id)
         .toList();
-    final remainingEffects = track.type == TrackType.effects
-        ? <String, String>{}
-        : <String, String>{
-            for (final entry in _effectsByClip.entries)
-              if (remainingClips.any((clip) => clip.id == entry.key))
-                entry.key: entry.value,
-          };
+    final remainingEffects = <String, String>{
+      for (final entry in _effectsByClip.entries)
+        if (remainingClips.any((clip) => clip.id == entry.key))
+          entry.key: entry.value,
+    };
     final remainingDuration = remainingClips.fold<int>(
       0,
       (end, clip) => clip.timelineEndUs > end ? clip.timelineEndUs : end,
@@ -2108,7 +2226,8 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
             controller: _playback!,
             aspectRatio: _aspectRatio,
             clips: _clips,
-            effectsByClip: _effectiveClipEffects,
+            effectPresetForClip: _effectPresetForClip,
+            textEffectPresetForClip: _textEffectPresetForClip,
             media: _mediaAssets,
             thumbnailService: _thumbnailService,
             onMinimize: () => Navigator.of(context).pop(),
@@ -2128,7 +2247,8 @@ class _FullscreenPreviewPage extends StatelessWidget {
     required this.clips,
     required this.media,
     required this.thumbnailService,
-    required this.effectsByClip,
+    required this.effectPresetForClip,
+    required this.textEffectPresetForClip,
     required this.onMinimize,
   });
 
@@ -2137,7 +2257,8 @@ class _FullscreenPreviewPage extends StatelessWidget {
   final List<timeline.Clip> clips;
   final List<MediaAsset> media;
   final ThumbnailService thumbnailService;
-  final Map<String, String> effectsByClip;
+  final String Function(String?) effectPresetForClip;
+  final String Function(String?) textEffectPresetForClip;
   final VoidCallback onMinimize;
 
   @override
@@ -2155,9 +2276,10 @@ class _FullscreenPreviewPage extends StatelessWidget {
               projectClips: clips,
               media: media,
               thumbnailService: thumbnailService,
-              effectPreset:
-                  effectsByClip[controller.clipAt(controller.playheadUs)?.id] ??
-                  'none',
+              effectPreset: effectPresetForClip(
+                controller.clipAt(controller.playheadUs)?.id,
+              ),
+              effectPresetForClip: textEffectPresetForClip,
             ),
           ),
           Positioned(
@@ -2395,7 +2517,6 @@ class _TimelineArea extends StatefulWidget {
     required this.sequence,
     required this.tracks,
     required this.clips,
-    required this.effectsByClip,
     required this.selectedClip,
     required this.selectedTrack,
     required this.pixelsPerSecond,
@@ -2423,7 +2544,6 @@ class _TimelineArea extends StatefulWidget {
   final Sequence sequence;
   final List<Track> tracks;
   final List<timeline.Clip> clips;
-  final Map<String, String> effectsByClip;
   final timeline.Clip? selectedClip;
   final Track? selectedTrack;
   final double pixelsPerSecond;
@@ -2443,7 +2563,7 @@ class _TimelineArea extends StatefulWidget {
   final Future<void> Function(TrackType) onAddTrack;
   final Future<void> Function(Track, int) onAddMedia;
   final Future<void> Function(Track, int, int) onAddText;
-  final Future<void> Function(int) onAddEffect;
+  final Future<void> Function(Track, int) onAddEffect;
   final Future<void> Function(_ClipAction) onClipAction;
   final bool canPaste;
 
@@ -2829,7 +2949,10 @@ class _TimelineAreaState extends State<_TimelineArea> {
                     _ClipAction.delete,
                   ]),
                   if (widget.selectedClip!.type == timeline.ClipType.text)
-                    _actionSection(sheetContext, 'Text', [_ClipAction.editText])
+                    _actionSection(sheetContext, 'Text', [
+                      _ClipAction.editText,
+                      _ClipAction.effect,
+                    ])
                   else
                     _actionSection(sheetContext, 'Adjust', [
                       if (widget.selectedClip!.type != timeline.ClipType.image)
@@ -3184,31 +3307,6 @@ class _TimelineAreaState extends State<_TimelineArea> {
                                                     track,
                                                     contentWidth.toDouble(),
                                                   ),
-                                                if (track.type ==
-                                                        TrackType.effects &&
-                                                    widget.tracks
-                                                            .where(
-                                                              (item) =>
-                                                                  item.type ==
-                                                                  TrackType
-                                                                      .effects,
-                                                            )
-                                                            .firstOrNull
-                                                            ?.id ==
-                                                        track.id)
-                                                  for (final entry
-                                                      in widget
-                                                          .effectsByClip
-                                                          .entries)
-                                                    if (_clipForEffect(
-                                                          entry.key,
-                                                        )
-                                                        case final effectClip?)
-                                                      _buildEffectBlock(
-                                                        effectClip,
-                                                        entry.value,
-                                                        contentWidth.toDouble(),
-                                                      ),
                                                 ValueListenableBuilder<
                                                   _ClipDragState?
                                                 >(
@@ -3337,12 +3435,9 @@ class _TimelineAreaState extends State<_TimelineArea> {
     }
     final isTextTrack = track.type == TrackType.text;
     final isEffectsTrack = track.type == TrackType.effects;
-    final trackClips = isEffectsTrack
-        ? widget.effectsByClip.keys
-              .map(_clipForEffect)
-              .whereType<timeline.Clip>()
-              .toList()
-        : widget.clips.where((clip) => clip.trackId == track.id).toList();
+    final trackClips = widget.clips
+        .where((clip) => clip.trackId == track.id)
+        .toList();
     trackClips.sort((a, b) => a.timelineStartUs.compareTo(b.timelineStartUs));
     final gaps = <(int, int)>[];
     var cursorUs = 0;
@@ -3373,12 +3468,12 @@ class _TimelineAreaState extends State<_TimelineArea> {
                       widget.engine.timeToPixels(endUs - startUs, _scale) < 88
                       ? IconButton.filledTonal(
                           tooltip: isEffectsTrack
-                              ? 'Add effect to a video or photo clip'
+                              ? 'Add an effect clip'
                               : isTextTrack
                               ? 'Add text to ${track.name}'
                               : 'Add media to ${track.name}',
                           onPressed: () => isEffectsTrack
-                              ? widget.onAddEffect(startUs)
+                              ? widget.onAddEffect(track, startUs)
                               : isTextTrack
                               ? widget.onAddText(
                                   track,
@@ -3409,7 +3504,7 @@ class _TimelineAreaState extends State<_TimelineArea> {
                                   .toDouble(),
                           child: OutlinedButton.icon(
                             onPressed: () => isEffectsTrack
-                                ? widget.onAddEffect(startUs)
+                                ? widget.onAddEffect(track, startUs)
                                 : isTextTrack
                                 ? widget.onAddText(
                                     track,
@@ -3551,7 +3646,9 @@ class _TimelineAreaState extends State<_TimelineArea> {
               padding: const EdgeInsets.symmetric(horizontal: 12),
               alignment: Alignment.centerLeft,
               child: Text(
-                clip.speed == 1
+                clip.type == timeline.ClipType.effect
+                    ? 'FX · ${clip.name}'
+                    : clip.speed == 1
                     ? clip.name
                     : '${clip.speed.toStringAsFixed(2)}× · ${clip.name}',
                 maxLines: 1,
@@ -3666,56 +3763,6 @@ class _TimelineAreaState extends State<_TimelineArea> {
             color: const Color(0xB817191D),
             borderRadius: BorderRadius.circular(4),
             border: Border.all(color: AppColors.primary.withValues(alpha: 0.7)),
-          ),
-        ),
-      ),
-    );
-  }
-
-  timeline.Clip? _clipForEffect(String clipId) =>
-      widget.clips.where((clip) => clip.id == clipId).firstOrNull;
-
-  Widget _buildEffectBlock(
-    timeline.Clip clip,
-    String preset,
-    double contentWidth,
-  ) {
-    final left = widget.engine
-        .timeToPixels(clip.timelineStartUs, _scale)
-        .toDouble();
-    final width = widget.engine
-        .timeToPixels(clip.timelineDurationUs, _scale)
-        .clamp(18, contentWidth)
-        .toDouble();
-    final label = CineRokEffectStack.legacyLabel(preset);
-    return Positioned(
-      left: left,
-      top: 5,
-      width: width,
-      height: 38,
-      child: GestureDetector(
-        onTap: () => widget.onSelectClip(clip),
-        child: Container(
-          alignment: Alignment.centerLeft,
-          padding: const EdgeInsets.symmetric(horizontal: 5),
-          decoration: BoxDecoration(
-            color: const Color(0xFF653A83),
-            borderRadius: BorderRadius.circular(4),
-            border: Border.all(
-              color: widget.selectedClip?.id == clip.id
-                  ? Colors.white
-                  : Colors.transparent,
-            ),
-          ),
-          child: Text(
-            'FX $label',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: AppColors.primaryText,
-              fontSize: 9,
-              fontWeight: FontWeight.w700,
-            ),
           ),
         ),
       ),

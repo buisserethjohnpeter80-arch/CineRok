@@ -207,9 +207,10 @@ class ProjectService {
         final oldMediaId = raw['media_asset_id'] as String?;
         final mediaId = oldMediaId == null ? null : mediaIdMap[oldMediaId];
         final isTextClip = raw['type'] == ClipType.text.name;
+        final isEffectClip = raw['type'] == ClipType.effect.name;
         if (trackId == null ||
             (oldMediaId != null && mediaId == null) ||
-            (!isTextClip && mediaId == null)) {
+            (!isTextClip && !isEffectClip && mediaId == null)) {
           throw FormatException('A clip refers to missing project data.');
         }
         final newClipId = '${id}_clip_$index';

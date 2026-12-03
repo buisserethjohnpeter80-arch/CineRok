@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
@@ -22,6 +23,7 @@ class VideoPreview extends StatelessWidget {
     required this.projectClips,
     required this.media,
     required this.thumbnailService,
+    required this.effectPresetForClip,
     this.effectPreset = 'none',
     super.key,
   });
@@ -31,6 +33,7 @@ class VideoPreview extends StatelessWidget {
   final List<Clip> projectClips;
   final List<MediaAsset> media;
   final ThumbnailService thumbnailService;
+  final String Function(String?) effectPresetForClip;
   final String effectPreset;
 
   @override
@@ -149,6 +152,12 @@ class VideoPreview extends StatelessWidget {
                       style: textClip.textStyle ?? const TextClipStyle(),
                       fontScale: size.width / 360,
                       canvasSize: size,
+                      effects: CineRokEffectStack.decode(
+                        effectPresetForClip(textClip.id),
+                      ),
+                      clipTimeSeconds:
+                          (controller.playheadUs - textClip.timelineStartUs) /
+                          1000000,
                     ),
                 ],
               ),
@@ -194,12 +203,16 @@ class _TextClipOverlay extends StatelessWidget {
     required this.style,
     required this.fontScale,
     required this.canvasSize,
+    required this.effects,
+    required this.clipTimeSeconds,
   });
 
   final String text;
   final TextClipStyle style;
   final double fontScale;
   final Size canvasSize;
+  final List<CineRokEffectInstance> effects;
+  final double clipTimeSeconds;
 
   @override
   Widget build(BuildContext context) {
@@ -225,47 +238,192 @@ class _TextClipOverlay extends StatelessWidget {
       TextAlignment.center => TextAlign.center,
       TextAlignment.right => TextAlign.right,
     };
-    return Positioned.fill(
-      child: Align(
-        alignment: alignment,
-        child: Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: canvasSize.width * 0.06,
-            vertical: canvasSize.height * 0.08,
-          ),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: canvasSize.width * 0.88),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                color: Color(style.backgroundColorValue),
-                borderRadius: BorderRadius.circular(6),
-              ),
-              child: Text(
-                text,
-                textAlign: textAlign,
-                softWrap: true,
-                style: TextStyle(
-                  color: Color(style.colorValue),
-                  fontSize: style.fontSize * fontScale,
-                  fontFamily: switch (style.fontFamily) {
-                    TextFontFamily.sansSerif => 'sans-serif',
-                    TextFontFamily.serif => 'serif',
-                    TextFontFamily.monospace => 'monospace',
-                  },
-                  fontWeight: style.isBold ? FontWeight.w700 : FontWeight.w400,
-                  fontStyle: style.isItalic
-                      ? FontStyle.italic
-                      : FontStyle.normal,
-                  shadows: const [Shadow(color: Colors.black54, blurRadius: 2)],
-                ),
+    Widget textLayer(TextClipStyle textStyle) => Align(
+      alignment: alignment,
+      child: Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: canvasSize.width * 0.06,
+          vertical: canvasSize.height * 0.08,
+        ),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: canvasSize.width * 0.88),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: Color(textStyle.backgroundColorValue),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Text(
+              text,
+              textAlign: textAlign,
+              softWrap: true,
+              style: TextStyle(
+                color: Color(textStyle.colorValue),
+                fontSize: textStyle.fontSize * fontScale,
+                fontFamily: switch (textStyle.fontFamily) {
+                  TextFontFamily.sansSerif => 'sans-serif',
+                  TextFontFamily.serif => 'serif',
+                  TextFontFamily.monospace => 'monospace',
+                },
+                fontWeight: textStyle.isBold
+                    ? FontWeight.w700
+                    : FontWeight.w400,
+                fontStyle: textStyle.isItalic
+                    ? FontStyle.italic
+                    : FontStyle.normal,
+                shadows: const [Shadow(color: Colors.black54, blurRadius: 2)],
               ),
             ),
           ),
         ),
       ),
     );
+
+    Widget result = textLayer(style);
+    for (final effect in effects.reversed) {
+      if (!effect.enabled || effect.mix <= 0) continue;
+      final parameters = effect.parameters;
+      double value(String key, double fallback) => parameters[key] ?? fallback;
+      switch (effect.effectId) {
+        case 'FX001':
+          final motion = _textRgbMotion(
+            mode: value('mode', 0).round().clamp(0, 7),
+            time: clipTimeSeconds,
+            intensity: value('intensity', 65) / 100,
+            speed: value('speed', 0.5),
+            direction: value('direction', 0),
+            seed: value('seed', 1).round(),
+          );
+          final redDistance =
+              canvasSize.width *
+              value('redOffset', 1.5).clamp(0, 5).toDouble() *
+              0.01 *
+              motion.$3;
+          final blueDistance =
+              canvasSize.width *
+              value('blueOffset', 1.5).clamp(0, 5).toDouble() *
+              0.01 *
+              motion.$3;
+          final noBackground = style.copyWith(backgroundColorValue: 0);
+          result = Stack(
+            fit: StackFit.expand,
+            clipBehavior: ui.Clip.none,
+            children: [
+              Transform.translate(
+                offset: Offset(
+                  motion.$1 * redDistance,
+                  motion.$2 * redDistance,
+                ),
+                child: Opacity(
+                  opacity: effect.mix * 0.72,
+                  child: textLayer(
+                    noBackground.copyWith(colorValue: 0xFFFF3030),
+                  ),
+                ),
+              ),
+              Transform.translate(
+                offset: Offset(
+                  -motion.$1 * blueDistance,
+                  -motion.$2 * blueDistance,
+                ),
+                child: Opacity(
+                  opacity: effect.mix * 0.72,
+                  child: textLayer(
+                    noBackground.copyWith(colorValue: 0xFF3080FF),
+                  ),
+                ),
+              ),
+              result,
+            ],
+          );
+        case 'FX002':
+          final sigma =
+              value('radius', 8).clamp(0, 30).toDouble() *
+              canvasSize.shortestSide /
+              1080 *
+              effect.mix;
+          if (sigma > 0.01) {
+            result = ImageFiltered(
+              imageFilter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+              child: result,
+            );
+          }
+        case 'FX003':
+          final intensity =
+              value('intensity', 35).clamp(0, 100).toDouble() / 100;
+          final frequency = value('frequency', 8).clamp(1, 30).toDouble();
+          final seed = value('seed', 1).round();
+          final step = (clipTimeSeconds * frequency).floor();
+          final shift =
+              (_textHash(seed ^ step ^ 9187) - 0.5) *
+              canvasSize.width *
+              0.08 *
+              intensity *
+              effect.mix;
+          result = Stack(
+            fit: StackFit.expand,
+            clipBehavior: ui.Clip.hardEdge,
+            children: [
+              Transform.translate(
+                offset: Offset(shift.toDouble(), 0),
+                child: Opacity(
+                  opacity: intensity * effect.mix * 0.35,
+                  child: textLayer(style.copyWith(colorValue: 0xFF50D9FF)),
+                ),
+              ),
+              result,
+            ],
+          );
+      }
+    }
+    return Positioned.fill(child: result);
   }
+}
+
+double _textHash(int value) {
+  var x = value & 0xFFFFFFFF;
+  x = ((x ^ (x >> 16)) * 0x7feb352d) & 0xFFFFFFFF;
+  x = ((x ^ (x >> 15)) * 0x846ca68b) & 0xFFFFFFFF;
+  x = (x ^ (x >> 16)) & 0xFFFFFFFF;
+  return (x >> 8) / 16777216;
+}
+
+(double, double, double) _textRgbMotion({
+  required int mode,
+  required double time,
+  required double intensity,
+  required double speed,
+  required double direction,
+  required int seed,
+}) {
+  final phase = time * speed.clamp(0, 1) * 12 * math.pi * 2;
+  var angle = direction * math.pi / 180;
+  var amplitude = intensity.clamp(0, 1).toDouble();
+  var radial = 0.0;
+  if (mode == 1) angle = math.pi / 2;
+  if (mode == 2 || mode == 6) {
+    radial = mode == 2 ? amplitude : amplitude * 0.15;
+    amplitude = 0;
+  } else if (mode == 3) {
+    amplitude *= 0.5 - 0.5 * math.cos(phase);
+  } else if (mode == 4) {
+    return (
+      intensity * (0.7 * math.sin(phase) + 0.3 * math.sin(phase * 2.13)),
+      intensity * 0.6 * math.sin(phase * 1.37),
+      1,
+    );
+  } else if (mode == 5) {
+    final step = (time * speed * 12).floor();
+    if (_textHash(seed ^ step) > 0.65) {
+      amplitude *= 0.4 + _textHash(seed ^ step ^ 9187) * 0.6;
+      angle += _textHash(seed ^ step ^ 127) * math.pi;
+    } else {
+      amplitude *= 0.05;
+    }
+  } else if (mode == 7) {
+    angle += phase;
+  }
+  return (amplitude * math.cos(angle), amplitude * math.sin(angle), 1 + radial);
 }
 
 class _EffectImagePreview extends StatelessWidget {

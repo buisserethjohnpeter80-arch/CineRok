@@ -105,17 +105,15 @@ class TimelineRepository {
       for (final clip in clips) {
         await tx.insert('clips', clip.toMap());
       }
-      final effectTrack = tracks
-          .where((track) => track.type == TrackType.effects)
-          .firstOrNull;
-      if (effectTrack != null) {
-        for (final entry in effectsByClip.entries) {
-          await tx.insert('clip_effects', {
-            'clip_id': entry.key,
-            'track_id': effectTrack.id,
-            'preset': entry.value,
-          });
-        }
+      final trackByClipId = {for (final clip in clips) clip.id: clip.trackId};
+      for (final entry in effectsByClip.entries) {
+        final trackId = trackByClipId[entry.key];
+        if (trackId == null) continue;
+        await tx.insert('clip_effects', {
+          'clip_id': entry.key,
+          'track_id': trackId,
+          'preset': entry.value,
+        });
       }
     });
   }
@@ -255,6 +253,12 @@ class TimelineRepository {
           where: 'id = ?',
           whereArgs: [clip.id],
         );
+        await tx.update(
+          'clip_effects',
+          {'track_id': clip.trackId},
+          where: 'clip_id = ?',
+          whereArgs: [clip.id],
+        );
       }
     });
   }
@@ -308,6 +312,29 @@ class TimelineRepository {
     final db = _database.database;
     await db.transaction((tx) async {
       await tx.insert('clips', clip.toMap());
+      await tx.update(
+        'sequences',
+        {'duration_us': durationUs},
+        where: 'id = ?',
+        whereArgs: [sequenceId],
+      );
+    });
+  }
+
+  Future<void> insertEffectClip({
+    required Clip clip,
+    required String preset,
+    required String sequenceId,
+    required int durationUs,
+  }) async {
+    final db = _database.database;
+    await db.transaction((tx) async {
+      await tx.insert('clips', clip.toMap());
+      await tx.insert('clip_effects', {
+        'clip_id': clip.id,
+        'track_id': clip.trackId,
+        'preset': preset,
+      });
       await tx.update(
         'sequences',
         {'duration_us': durationUs},

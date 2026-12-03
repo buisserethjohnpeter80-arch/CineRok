@@ -40,7 +40,7 @@ void main() {
         videoBitrate: 9_000_000,
       );
 
-  test('disables clip effects when the FX track is hidden or muted', () {
+  test('keeps clip-attached effects when the FX track is hidden or muted', () {
     for (final track in [
       const Track(
         id: 'fx-1',
@@ -61,12 +61,12 @@ void main() {
     ]) {
       final payload = exportWithFxTrack(track);
       final clipPayload = (payload['clips'] as List).single as Map;
-      expect(clipPayload['effect'], 'none');
-      expect(clipPayload['effects'], isEmpty);
+      expect(clipPayload['effect'], effectStack);
+      expect(clipPayload['effects'], hasLength(1));
     }
   });
 
-  test('keeps effects enabled on an active FX track', () {
+  test('exports clip-attached effects independently of an FX track', () {
     final payload = exportWithFxTrack(
       const Track(
         id: 'fx-1',

@@ -196,6 +196,7 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
       do {
         let outputURL = try self.renderTimeline(
           clips: clips,
+          timelineEffects: args["timelineEffects"] as? [[String: Any]] ?? [],
           trackTypes: trackTypes,
           width: width,
           height: height,
@@ -214,6 +215,7 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
 
   private func renderTimeline(
     clips: [[String: Any]],
+    timelineEffects: [[String: Any]],
     trackTypes: [String: String],
     width: Int,
     height: Int,
@@ -370,6 +372,18 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
       throw NSError(domain: "CineRokExport", code: 4, userInfo: [NSLocalizedDescriptionKey: "This project has no clips to export."])
     }
     let canvas = CGSize(width: width, height: height)
+    let textOverlays: [(clip: [String: Any], image: CIImage)] = clips.compactMap { clip in
+      guard
+        clip["type"] as? String == "text",
+        let text = clip["textContent"] as? String, !text.isEmpty,
+        let overlay = self.makeTextOverlay(
+          text,
+          style: clip["textStyle"] as? [String: Any] ?? [:],
+          canvas: canvas
+        )
+      else { return nil }
+      return (clip, overlay)
+    }
     let breakpoints = Set(renderClips.flatMap { [($0["_startUs"] as? Int64 ?? 0), ($0["_endUs"] as? Int64 ?? 0)] })
       .union([0, totalDurationUs])
       .sorted()
@@ -464,42 +478,42 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
       default:
         break
       }
+
+      for textOverlay in textOverlays {
+        let clip = textOverlay.clip
+        let startUs = (clip["timelineStartUs"] as? NSNumber)?.int64Value ?? 0
+        let sourceInUs = (clip["sourceInUs"] as? NSNumber)?.int64Value ?? 0
+        let sourceOutUs = (clip["sourceOutUs"] as? NSNumber)?.int64Value ?? 0
+        let speed = max(0.25, min(4, (clip["speed"] as? NSNumber)?.doubleValue ?? 1))
+        let endUs = startUs + Int64((Double(sourceOutUs - sourceInUs) / speed).rounded())
+        guard timeUs >= startUs && timeUs < endUs else { continue }
+        let localSeconds = Double(timeUs - startUs) / 1_000_000
+        let effects = clip["effects"] as? [[String: Any]] ?? []
+        let effectedText = self.applyEffectStack(
+          textOverlay.image,
+          effects: effects,
+          timeSeconds: localSeconds
+        )
+        image = effectedText.composited(over: image).cropped(to: image.extent)
+      }
+
+      for effectClip in timelineEffects {
+        let startUs = (effectClip["timelineStartUs"] as? NSNumber)?.int64Value ?? 0
+        let endUs = (effectClip["timelineEndUs"] as? NSNumber)?.int64Value ?? 0
+        guard timeUs >= startUs && timeUs < endUs else { continue }
+        let effects = effectClip["effects"] as? [[String: Any]] ?? []
+        image = self.applyEffectStack(
+          image,
+          effects: effects,
+          timeSeconds: Double(timeUs - startUs) / 1_000_000
+        )
+      }
       request.finish(with: image, context: nil)
     }
     videoComposition.renderSize = canvas
     videoComposition.frameDuration = CMTime(value: 1, timescale: Int32(frameRate))
     videoComposition.instructions = instructions
     videoComposition.renderScale = 1
-    let parentLayer = CALayer()
-    parentLayer.frame = CGRect(origin: .zero, size: canvas)
-    parentLayer.backgroundColor = UIColor.black.cgColor
-    let videoLayer = CALayer()
-    videoLayer.frame = parentLayer.bounds
-    parentLayer.addSublayer(videoLayer)
-    for clip in clips where clip["type"] as? String == "text" {
-      guard
-        let text = clip["textContent"] as? String, !text.isEmpty,
-        let startUs = (clip["timelineStartUs"] as? NSNumber)?.int64Value,
-        let sourceOutUs = (clip["sourceOutUs"] as? NSNumber)?.int64Value
-      else { continue }
-      let sourceInUs = (clip["sourceInUs"] as? NSNumber)?.int64Value ?? 0
-      let speed = max(0.25, min(4, (clip["speed"] as? NSNumber)?.doubleValue ?? 1))
-      let durationUs = Int64((Double(sourceOutUs - sourceInUs) / speed).rounded())
-      addTextLayer(
-        text,
-        style: clip["textStyle"] as? [String: Any] ?? [:],
-        startSeconds: Double(startUs) / 1_000_000,
-        durationSeconds: Double(durationUs) / 1_000_000,
-        totalSeconds: Double(totalDurationUs) / 1_000_000,
-        canvas: canvas,
-        parent: parentLayer
-      )
-    }
-    videoComposition.animationTool = AVVideoCompositionCoreAnimationTool(
-      postProcessingAsVideoLayer: videoLayer,
-      in: parentLayer
-    )
-
     let preset: String
     switch max(width, height) {
     case 3840...: preset = AVAssetExportPreset3840x2160
@@ -724,6 +738,80 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
     filter.setValue(CIVector(x: CGFloat(values[15]), y: CGFloat(values[16]), z: CGFloat(values[17]), w: CGFloat(values[18])), forKey: "inputAVector")
     filter.setValue(CIVector(x: CGFloat(values[4]), y: CGFloat(values[9]), z: CGFloat(values[14]), w: CGFloat(values[19])), forKey: "inputBiasVector")
     return filter.outputImage ?? image
+  }
+
+  private func makeTextOverlay(
+    _ text: String,
+    style: [String: Any],
+    canvas: CGSize
+  ) -> CIImage? {
+    let format = UIGraphicsImageRendererFormat()
+    format.opaque = false
+    format.scale = 1
+    let renderer = UIGraphicsImageRenderer(size: canvas, format: format)
+    let image = renderer.image { context in
+      let fontSize = CGFloat(max(12, min(88, (style["fontSize"] as? NSNumber)?.doubleValue ?? 32)))
+        * canvas.width / 360
+      let family = style["fontFamily"] as? String ?? "sansSerif"
+      let fontName = family == "serif" ? "Georgia" : (family == "monospace" ? "Menlo" : "HelveticaNeue")
+      let isBold = style["isBold"] as? Bool ?? true
+      let isItalic = style["isItalic"] as? Bool ?? false
+      var traits: UIFontDescriptor.SymbolicTraits = []
+      if isBold { traits.insert(.traitBold) }
+      if isItalic { traits.insert(.traitItalic) }
+      let baseFont = UIFont(name: fontName, size: fontSize) ?? UIFont.systemFont(ofSize: fontSize)
+      let font = baseFont.fontDescriptor.withSymbolicTraits(traits)
+        .map { UIFont(descriptor: $0, size: fontSize) } ?? baseFont
+      let colorValue = (style["colorValue"] as? NSNumber)?.uint32Value ?? 0xFFFFFFFF
+      let backgroundValue = (style["backgroundColorValue"] as? NSNumber)?.uint32Value ?? 0xB0000000
+      func color(_ value: UInt32) -> UIColor {
+        UIColor(
+          red: CGFloat((value >> 16) & 0xFF) / 255,
+          green: CGFloat((value >> 8) & 0xFF) / 255,
+          blue: CGFloat(value & 0xFF) / 255,
+          alpha: CGFloat((value >> 24) & 0xFF) / 255
+        )
+      }
+      let paragraph = NSMutableParagraphStyle()
+      paragraph.alignment = (style["alignment"] as? String) == "left"
+        ? .left
+        : ((style["alignment"] as? String) == "right" ? .right : .center)
+      paragraph.lineBreakMode = .byWordWrapping
+      let attributes: [NSAttributedString.Key: Any] = [
+        .font: font,
+        .foregroundColor: color(colorValue),
+        .paragraphStyle: paragraph,
+        .shadow: NSShadow(),
+      ]
+      let attributed = NSAttributedString(string: text, attributes: attributes)
+      let horizontalMargin = canvas.width * 0.06
+      let contentWidth = canvas.width * 0.88
+      let measured = attributed.boundingRect(
+        with: CGSize(width: contentWidth, height: canvas.height * 0.8),
+        options: [.usesLineFragmentOrigin, .usesFontLeading],
+        context: nil
+      ).integral
+      let paddingX = fontSize * 0.32
+      let paddingY = fontSize * 0.18
+      let contentHeight = max(fontSize, measured.height)
+      let vertical = style["verticalPosition"] as? String ?? "bottom"
+      let top: CGFloat = vertical == "top"
+        ? canvas.height * 0.08
+        : (vertical == "center" ? (canvas.height - contentHeight) / 2 : canvas.height * 0.92 - contentHeight)
+      let textRect = CGRect(
+        x: horizontalMargin,
+        y: top,
+        width: contentWidth,
+        height: contentHeight
+      )
+      let backgroundRect = textRect.insetBy(dx: -paddingX, dy: -paddingY)
+      context.cgContext.setFillColor(color(backgroundValue).cgColor)
+      context.cgContext.addPath(UIBezierPath(roundedRect: backgroundRect, cornerRadius: fontSize * 0.18).cgPath)
+      context.cgContext.fillPath()
+      attributed.draw(in: textRect)
+    }
+    guard let cgImage = image.cgImage else { return nil }
+    return CIImage(cgImage: cgImage)
   }
 
   private func addTextLayer(

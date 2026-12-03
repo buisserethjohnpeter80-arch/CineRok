@@ -39,11 +39,13 @@ import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.effect.AlphaScale
 import androidx.media3.effect.CanvasOverlay
 import androidx.media3.effect.Crop
+import androidx.media3.effect.GlEffect
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.Presentation
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.ScaleAndRotateTransformation
 import androidx.media3.effect.RgbFilter
+import androidx.media3.effect.TimestampWrapper
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
@@ -297,6 +299,8 @@ class MainActivity : FlutterActivity() {
     @OptIn(UnstableApi::class)
     private fun exportTimeline(call: MethodCall, result: MethodChannel.Result) {
         val clips = call.argument<List<Map<String, Any?>>>("clips").orEmpty()
+        val timelineEffects = call.argument<List<Map<String, Any?>>>("timelineEffects")
+            .orEmpty()
         val trackTypes = call.argument<Map<String, String>>("trackTypes").orEmpty()
         val outputWidth = call.argument<Int>("outputWidth") ?: 1920
         val outputHeight = call.argument<Int>("outputHeight") ?: 1080
@@ -401,6 +405,52 @@ class MainActivity : FlutterActivity() {
                             )
                         },
                     )
+                    if (isVisualTrack) {
+                        val clipEndUs = startUs + durationUs
+                        val overlappingEffects = timelineEffects
+                            .filter { effectClip ->
+                                val fxStartUs = (effectClip["timelineStartUs"] as? Number)
+                                    ?.toLong() ?: return@filter false
+                                val fxEndUs = (effectClip["timelineEndUs"] as? Number)
+                                    ?.toLong() ?: return@filter false
+                                fxStartUs < clipEndUs && fxEndUs > startUs
+                            }
+                            .sortedWith(
+                                compareBy<Map<String, Any?>> { it["trackOrder"] as? Int ?: 0 }
+                                    .thenBy { (it["timelineStartUs"] as? Number)?.toLong() ?: 0L },
+                            )
+                        for (effectClip in overlappingEffects) {
+                            val effectStartUs = (effectClip["timelineStartUs"] as Number)
+                                .toLong()
+                            val effectEndUs = (effectClip["timelineEndUs"] as Number)
+                                .toLong()
+                            val localStartUs = (maxOf(startUs, effectStartUs) - startUs)
+                                .coerceIn(0L, durationUs)
+                            val localEndUs = (minOf(clipEndUs, effectEndUs) - startUs)
+                                .coerceIn(0L, durationUs)
+                            if (localEndUs <= localStartUs) continue
+                            val stack = effectClip["effects"] as? List<*> ?: emptyList<Any>()
+                            for (effect in CineRokEffectFactory.create(
+                                stack,
+                                outputWidth,
+                                outputHeight,
+                            ) { mode, time, intensity, speed, direction, seed ->
+                                evaluateRGBMotionNative(
+                                    mode,
+                                    time,
+                                    intensity,
+                                    speed,
+                                    direction,
+                                    seed,
+                                )
+                            }) {
+                                val glEffect = effect as? GlEffect ?: continue
+                                effects.add(
+                                    TimestampWrapper(glEffect, localStartUs, localEndUs),
+                                )
+                            }
+                        }
+                    }
                     when (preset) {
                         "noir" -> effects.add(RgbFilter.createGrayscaleFilter())
                         "negative" -> effects.add(RgbFilter.createInvertedFilter())
@@ -434,6 +484,8 @@ class MainActivity : FlutterActivity() {
                             "text" to content,
                             "startUs" to localStartUs,
                             "endUs" to localEndUs,
+                            "effects" to (textClip["effects"] as? List<*>)
+                                .orEmpty().filterIsInstance<Map<*, *>>(),
                             "style" to (textClip["textStyle"] as? Map<*, *>).orEmpty(),
                         )
                     }
@@ -677,14 +729,88 @@ private class TimelineTextOverlay(
             if (presentationTimeUs < startUs || presentationTimeUs >= endUs) continue
             val text = clip["text"] as? String ?: continue
             val style = clip["style"] as? Map<*, *> ?: emptyMap<Any, Any>()
-            drawText(canvas, text, style)
+            val stack = clip["effects"] as? List<*> ?: emptyList<Any>()
+            drawTextWithEffects(canvas, text, style, stack, presentationTimeUs - startUs)
         }
     }
 
-    private fun drawText(canvas: Canvas, text: String, style: Map<*, *>) {
+    private fun drawTextWithEffects(
+        canvas: Canvas,
+        text: String,
+        style: Map<*, *>,
+        stack: List<*>,
+        localTimeUs: Long,
+    ) {
+        val effects = stack.filterIsInstance<Map<*, *>>()
+            .filter { it["enabled"] != false }
+            .sortedBy { (it["position"] as? Number)?.toInt() ?: 0 }
+        val parameters = effects.associate { effect ->
+            effect["effectId"] as? String to (effect["parameters"] as? Map<*, *>).orEmpty()
+        }
+        val blur = effects.filter { it["effectId"] == "FX002" }.fold(0f) { total, effect ->
+            val params = effect["parameters"] as? Map<*, *> ?: emptyMap<Any, Any>()
+            val radius = ((params["radius"] as? Number)?.toFloat() ?: 8f).coerceIn(0f, 30f)
+            val mix = ((effect["mix"] as? Number)?.toFloat() ?: 1f).coerceIn(0f, 1f)
+            total + radius * mix
+        }
+        val glitch = effects.firstOrNull { it["effectId"] == "FX003" }
+        val glitchParams = glitch?.get("parameters") as? Map<*, *> ?: emptyMap<Any, Any>()
+        val glitchIntensity = ((glitchParams["intensity"] as? Number)?.toFloat() ?: 35f)
+            .coerceIn(0f, 100f) / 100f
+        val glitchMix = ((glitch?.get("mix") as? Number)?.toFloat() ?: 1f).coerceIn(0f, 1f)
+        val glitchFrequency = ((glitchParams["frequency"] as? Number)?.toFloat() ?: 8f)
+            .coerceIn(1f, 30f)
+        val glitchSeed = (glitchParams["seed"] as? Number)?.toInt() ?: 1
+        val glitchStep = (localTimeUs / 1_000_000.0 * glitchFrequency).toInt()
+        val glitchShift = if (glitch == null) 0f else {
+            (textRandom(glitchSeed xor glitchStep xor 9187) - 0.5f) *
+                canvas.width * 0.08f * glitchIntensity * glitchMix
+        }
+        val rgb = effects.firstOrNull { it["effectId"] == "FX001" }
+        if (rgb != null) {
+            val rgbParams = parameters["FX001"].orEmpty()
+            val mode = ((rgbParams["mode"] as? Number)?.toInt() ?: 0).coerceIn(0, 7)
+            val intensity = ((rgbParams["intensity"] as? Number)?.toFloat() ?: 65f)
+                .coerceIn(0f, 100f) / 100f
+            val speed = ((rgbParams["speed"] as? Number)?.toFloat() ?: 0.5f).coerceIn(0f, 1f)
+            val direction = (rgbParams["direction"] as? Number)?.toFloat() ?: 0f
+            val seed = (rgbParams["seed"] as? Number)?.toInt() ?: 1
+            val motion = textRgbMotion(mode, localTimeUs / 1_000_000.0, intensity, speed, direction, seed)
+            val mix = ((rgb["mix"] as? Number)?.toFloat() ?: 1f).coerceIn(0f, 1f)
+            val redDistance = canvas.width *
+                (((rgbParams["redOffset"] as? Number)?.toFloat() ?: 1.5f).coerceIn(0f, 5f)) * 0.01f *
+                (1f + motion.third)
+            val blueDistance = canvas.width *
+                (((rgbParams["blueOffset"] as? Number)?.toFloat() ?: 1.5f).coerceIn(0f, 5f)) * 0.01f *
+                (1f + motion.third)
+            val ghostAlpha = (mix * 0xBFL).toInt().coerceIn(0, 255) shl 24
+            val cleanStyle = style.toMutableMap().apply { this["backgroundColorValue"] = 0 }
+            canvas.save()
+            canvas.translate(motion.first * redDistance, motion.second * redDistance)
+            drawText(canvas, text, cleanStyle, colorOverride = ghostAlpha or 0x00FF3030)
+            canvas.restore()
+            canvas.save()
+            canvas.translate(-motion.first * blueDistance, -motion.second * blueDistance)
+            drawText(canvas, text, cleanStyle, colorOverride = ghostAlpha or 0x003080FF)
+            canvas.restore()
+            if (mix <= 0f) return
+        }
+        canvas.save()
+        canvas.translate(glitchShift, 0f)
+        drawText(canvas, text, style, blurRadius = blur)
+        canvas.restore()
+    }
+
+    private fun drawText(
+        canvas: Canvas,
+        text: String,
+        style: Map<*, *>,
+        colorOverride: Int? = null,
+        blurRadius: Float = 0f,
+    ) {
         val fontSize = ((style["fontSize"] as? Number)?.toFloat() ?: 32f)
             .coerceIn(12f, 88f) * canvas.width / 360f
-        val color = ((style["colorValue"] as? Number)?.toLong() ?: 0xFFFFFFFFL).toInt()
+        val color = colorOverride ?: ((style["colorValue"] as? Number)?.toLong() ?: 0xFFFFFFFFL).toInt()
         val backgroundColor = ((style["backgroundColorValue"] as? Number)?.toLong()
             ?: 0xB0000000L).toInt()
         val bold = style["isBold"] as? Boolean ?: true
@@ -705,6 +831,12 @@ private class TimelineTextOverlay(
             textSize = fontSize
             typeface = Typeface.create(fontFamily, typefaceStyle)
             setShadowLayer(fontSize * 0.08f, 0f, fontSize * 0.04f, Color.BLACK)
+            if (blurRadius > 0.01f) {
+                maskFilter = android.graphics.BlurMaskFilter(
+                    (blurRadius * minOf(canvas.width, canvas.height) / 1080f).coerceAtLeast(0.1f),
+                    android.graphics.BlurMaskFilter.Blur.NORMAL,
+                )
+            }
         }
         val horizontalMargin = (canvas.width * 0.06f).toInt()
         val contentWidth = (canvas.width * 0.88f).toInt().coerceAtLeast(1)
@@ -746,5 +878,55 @@ private class TimelineTextOverlay(
         }
         layout.draw(canvas)
         canvas.restore()
+    }
+
+    private fun textRgbMotion(
+        mode: Int,
+        time: Double,
+        intensity: Float,
+        speed: Float,
+        direction: Float,
+        seed: Int,
+    ): Triple<Float, Float, Float> {
+        val pi = Math.PI
+        val frequency = speed.coerceIn(0f, 1f) * 12.0
+        val phase = time.coerceAtLeast(0.0) * frequency * 2.0 * pi
+        var angle = direction * pi / 180.0
+        var amplitude = intensity.coerceIn(0f, 1f)
+        var radial = 0f
+        when (mode) {
+            1 -> angle = pi / 2
+            2 -> { radial = intensity; amplitude = 0f }
+            3 -> amplitude *= (0.5 - 0.5 * kotlin.math.cos(phase)).toFloat()
+            4 -> return Triple(
+                intensity * (0.7 * kotlin.math.sin(phase) + 0.3 * kotlin.math.sin(phase * 2.13)).toFloat(),
+                intensity * 0.6 * kotlin.math.sin(phase * 1.37).toFloat(),
+                0f,
+            )
+            5 -> {
+                val step = kotlin.math.floor(time * frequency).toInt()
+                if (textRandom(seed xor step) > 0.65f) {
+                    amplitude *= 0.4f + textRandom(seed xor step xor 9187) * 0.6f
+                    angle += textRandom(seed xor step xor 127) * pi
+                } else amplitude *= 0.05f
+            }
+            6 -> { radial = intensity * 0.15f; amplitude = 0f }
+            7 -> angle += phase
+        }
+        return Triple(
+            amplitude * kotlin.math.cos(angle).toFloat(),
+            amplitude * kotlin.math.sin(angle).toFloat(),
+            radial,
+        )
+    }
+
+    private fun textRandom(value: Int): Float {
+        var x = value.toUInt()
+        x = x xor (x shr 16)
+        x *= 0x7feb352dU
+        x = x xor (x shr 15)
+        x *= 0x846ca68bU
+        x = x xor (x shr 16)
+        return (x shr 8).toFloat() / 16777216f
     }
 }

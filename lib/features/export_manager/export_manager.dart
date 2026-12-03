@@ -63,11 +63,39 @@ class ExportManager {
               clip.type == ClipType.audio ||
               clip.type == ClipType.text);
     }).toList();
-    final effectTrack = tracks
-        .where((track) => track.type == TrackType.effects)
-        .firstOrNull;
-    final effectsEnabled =
-        effectTrack == null || (effectTrack.isVisible && !effectTrack.isMuted);
+    final timelineEffects = <Map<String, Object?>>[];
+    final trackById = {for (final track in tracks) track.id: track};
+    for (final clip in clips.where((item) => item.type == ClipType.effect)) {
+      final track = trackById[clip.trackId];
+      if (track == null ||
+          track.type != TrackType.effects ||
+          !track.isVisible ||
+          track.isMuted) {
+        continue;
+      }
+      final effects = [
+        for (final effect in CineRokEffectStack.decode(clipEffects[clip.id]))
+          if (effect.enabled) effect.toMap(),
+      ];
+      if (effects.isEmpty) continue;
+      timelineEffects.add({
+        'id': clip.id,
+        'trackId': clip.trackId,
+        'trackOrder': track.order,
+        'timelineStartUs': clip.timelineStartUs,
+        'timelineEndUs': clip.timelineEndUs,
+        'effects': effects,
+      });
+    }
+    timelineEffects.sort((first, second) {
+      final trackOrder = (first['trackOrder'] as int).compareTo(
+        second['trackOrder'] as int,
+      );
+      if (trackOrder != 0) return trackOrder;
+      return (first['timelineStartUs'] as int).compareTo(
+        second['timelineStartUs'] as int,
+      );
+    });
     if (!exportable.any(
       (clip) => clip.type == ClipType.video || clip.type == ClipType.image,
     )) {
@@ -94,13 +122,12 @@ class ExportManager {
           'opacity': clip.opacity,
           'rotationDegrees': clip.rotationDegrees,
           'isReversed': clip.isReversed,
-          'effect': effectsEnabled ? clipEffects[clip.id] ?? 'none' : 'none',
+          'effect': clipEffects[clip.id] ?? 'none',
           'effects': [
-            if (effectsEnabled)
-              for (final effect in CineRokEffectStack.decode(
-                clipEffects[clip.id],
-              ))
-                if (effect.enabled) effect.toMap(),
+            for (final effect in CineRokEffectStack.decode(
+              clipEffects[clip.id],
+            ))
+              if (effect.enabled) effect.toMap(),
           ],
           'textContent': clip.textContent,
           'textStyle': clip.textStyle?.toMap(),
@@ -108,6 +135,7 @@ class ExportManager {
     ];
     return {
       'clips': payload,
+      'timelineEffects': timelineEffects,
       'trackTypes': {for (final track in tracks) track.id: track.type.name},
       'outputWidth': outputWidth,
       'outputHeight': outputHeight,
