@@ -36,6 +36,7 @@ internal class CineRokRgbSplitEffect(
             useHdr,
             R.raw.cinerok_rgb_split_es2,
             fallbackFragmentShaderId = R.raw.cinerok_passthrough_es2,
+            fallbackEffectName = "RGB Split",
         ) { program, timeUs, width, height ->
             val motion = try {
                 motionAt(timeUs)
@@ -106,8 +107,14 @@ internal class CineRokDigitalGlitchEffect(
     private val seed: Int,
     private val mix: Float,
 ) : GlEffect {
-    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram =
-        CineRokShaderProgram(context, useHdr, R.raw.cinerok_digital_glitch_es2) { program, timeUs, width, height ->
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = try {
+        CineRokShaderProgram(
+            context,
+            useHdr,
+            R.raw.cinerok_digital_glitch_es2,
+            fallbackFragmentShaderId = R.raw.cinerok_passthrough_es2,
+            fallbackEffectName = "Digital Glitch",
+        ) { program, timeUs, width, height ->
             program.setFloatUniform("uTimeSeconds", timeUs.coerceAtLeast(0L) / 1_000_000f)
             program.setFloatUniform("uIntensity", intensity.coerceIn(0f, 1f))
             program.setFloatUniform("uFrequency", frequency.coerceIn(1f, 30f))
@@ -118,9 +125,32 @@ internal class CineRokDigitalGlitchEffect(
             program.setFloatUniform("uMix", mix.coerceIn(0f, 1f))
             program.setFloatUniform("uFrameHeight", height.toFloat())
         }
+    } catch (error: VideoFrameProcessingException) {
+        Log.e(TAG, "Digital Glitch shader initialization failed; using original video frames", error)
+        identityEffect.toGlShaderProgram(context, useHdr)
+    } catch (error: RuntimeException) {
+        Log.e(TAG, "Digital Glitch setup failed; using original video frames", error)
+        identityEffect.toGlShaderProgram(context, useHdr)
+    } catch (error: GlUtil.GlException) {
+        Log.e(TAG, "Digital Glitch GL setup failed; using original video frames", error)
+        identityEffect.toGlShaderProgram(context, useHdr)
+    }
 
     override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean =
         mix <= 0f || intensity <= 0f
+
+    private companion object {
+        const val TAG = "CineRokDigitalGlitch"
+        val identityEffect = object : RgbMatrix {
+            override fun getMatrix(presentationTimeUs: Long, useHdr: Boolean): FloatArray =
+                floatArrayOf(
+                    1f, 0f, 0f, 0f,
+                    0f, 1f, 0f, 0f,
+                    0f, 0f, 1f, 0f,
+                    0f, 0f, 0f, 1f,
+                )
+        }
+    }
 }
 
 @OptIn(UnstableApi::class)
@@ -129,6 +159,7 @@ private class CineRokShaderProgram(
     useHdr: Boolean,
     fragmentShaderId: Int,
     fallbackFragmentShaderId: Int? = null,
+    private val fallbackEffectName: String = "Custom effect",
     private val bindEffectUniforms: (GlProgram, Long, Int, Int) -> Unit,
 ) : BaseGlShaderProgram(useHdr, 1) {
     private val program = createProgram(context, fragmentShaderId)
@@ -175,11 +206,11 @@ private class CineRokShaderProgram(
                 Log.e("CineRokGlEffects", "Custom video effect failed while drawing a frame", error)
                 throw VideoFrameProcessingException(error, presentationTimeUs)
             }
-            Log.e("CineRokRgbSplit", "RGB Split draw failed; showing the unmodified frame", error)
+            Log.e("CineRokGlEffects", "$fallbackEffectName draw failed; showing the unmodified frame", error)
             try {
                 drawFrameWith(fallback, inputTexId, presentationTimeUs, applyEffectUniforms = false)
             } catch (fallbackError: GlUtil.GlException) {
-                Log.e("CineRokRgbSplit", "RGB Split fallback draw also failed", fallbackError)
+                Log.e("CineRokGlEffects", "$fallbackEffectName fallback draw also failed", fallbackError)
                 throw VideoFrameProcessingException(fallbackError, presentationTimeUs)
             }
         }

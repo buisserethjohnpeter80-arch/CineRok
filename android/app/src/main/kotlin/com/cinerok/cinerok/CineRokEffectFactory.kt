@@ -24,7 +24,7 @@ internal object CineRokEffectFactory {
             when (effectData["effectId"] as? String) {
                 "FX001" -> {
                     val mode = parameter("mode", 0f).toInt().coerceIn(0, 7)
-                    val intensity = (parameter("intensity", 100f) / 100f).coerceIn(0f, 1f)
+                    val intensity = (parameter("intensity", 65f) / 100f).coerceIn(0f, 1f)
                     val speed = parameter("speed", 0.5f).coerceIn(0f, 1f)
                     val direction = parameter("direction", 0f)
                     val seed = parameter("seed", 1f).toInt().coerceAtLeast(0)

@@ -272,14 +272,17 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
                         child: const Text('Remove'),
                       ),
                     const Spacer(),
-                    TextButton(
-                      onPressed: () => Navigator.pop(context),
-                      child: const Text('Cancel'),
+                    const Text(
+                      'Changes save automatically',
+                      style: TextStyle(
+                        color: AppColors.secondaryText,
+                        fontSize: 10,
+                      ),
                     ),
                     const SizedBox(width: 8),
                     FilledButton(
-                      onPressed: () => Navigator.pop(context, _effects),
-                      child: const Text('Apply'),
+                      onPressed: () => Navigator.pop(context),
+                      child: const Text('Done'),
                     ),
                   ],
                 ),

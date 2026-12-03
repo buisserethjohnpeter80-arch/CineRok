@@ -900,7 +900,7 @@ private class TimelineTextOverlay(
             3 -> amplitude *= (0.5 - 0.5 * kotlin.math.cos(phase)).toFloat()
             4 -> return Triple(
                 intensity * (0.7 * kotlin.math.sin(phase) + 0.3 * kotlin.math.sin(phase * 2.13)).toFloat(),
-                intensity * 0.6 * kotlin.math.sin(phase * 1.37).toFloat(),
+                intensity * (0.6 * kotlin.math.sin(phase * 1.37)).toFloat(),
                 0f,
             )
             5 -> {
