@@ -157,6 +157,18 @@ private class CineRokEffectPreviewPlatformView(
                 )
             },
         )
+        // Keep the platform view's output dimensions unchanged. Lower the
+        // frame before effects, then scale the processed frame back up so the
+        // preview canvas stays the same size at every quality setting.
+        if (previewResolutionDivisor > 1) {
+            effects.add(
+                Presentation.createForWidthAndHeight(
+                    frameWidth,
+                    frameHeight,
+                    Presentation.LAYOUT_SCALE_TO_FIT,
+                ),
+            )
+        }
         player.setVideoEffects(effects)
     }
 
