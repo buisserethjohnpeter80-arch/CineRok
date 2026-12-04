@@ -273,16 +273,11 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
                       ),
                     const Spacer(),
                     const Text(
-                      'Changes save automatically',
+                      'Preview and changes update automatically',
                       style: TextStyle(
                         color: AppColors.secondaryText,
                         fontSize: 10,
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    FilledButton(
-                      onPressed: () => Navigator.pop(context),
-                      child: const Text('Done'),
                     ),
                   ],
                 ),
@@ -300,12 +295,6 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
         : null;
     return ListView(
       children: [
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Enabled'),
-          value: effect.enabled,
-          onChanged: (value) => _update(effect.copyWith(enabled: value)),
-        ),
         for (final parameter in definition.parameters)
           if (!(parameter.key == 'speed' &&
                   rgbMode?.motionClass == EffectMotionClass.staticEffect) &&
