@@ -16,6 +16,7 @@ class EffectVideoPreview extends StatefulWidget {
     required this.clip,
     required this.sourcePath,
     required this.effects,
+    this.previewResolutionDivisor = 1,
     super.key,
   });
 
@@ -23,6 +24,7 @@ class EffectVideoPreview extends StatefulWidget {
   final Clip clip;
   final String sourcePath;
   final List<CineRokEffectInstance> effects;
+  final int previewResolutionDivisor;
 
   @override
   State<EffectVideoPreview> createState() => _EffectVideoPreviewState();
@@ -57,6 +59,9 @@ class _EffectVideoPreviewState extends State<EffectVideoPreview>
     if (nextEffects != _effectsJson) {
       _effectsJson = nextEffects;
       if (_isActive) _sendUpdateEffects();
+    }
+    if (oldWidget.previewResolutionDivisor != widget.previewResolutionDivisor) {
+      if (_isActive) _sendUpdatePreviewResolution();
     }
     final sourcePositionUs = _sourcePositionUs;
     if (_lastSourcePositionUs != sourcePositionUs ||
@@ -130,6 +135,7 @@ class _EffectVideoPreviewState extends State<EffectVideoPreview>
     'volume': widget.clip.volume,
     'isActive': _isActive,
     'effects': widget.effects.map((effect) => effect.toMap()).toList(),
+    'previewResolutionDivisor': widget.previewResolutionDivisor,
   };
 
   int get _sourcePositionUs =>
@@ -175,6 +181,18 @@ class _EffectVideoPreviewState extends State<EffectVideoPreview>
       channel
           .invokeMethod<void>('updateEffects', {
             'effects': widget.effects.map((effect) => effect.toMap()).toList(),
+          })
+          .catchError((Object _) {}),
+    );
+  }
+
+  void _sendUpdatePreviewResolution() {
+    final channel = _channel;
+    if (channel == null || !_isActive) return;
+    unawaited(
+      channel
+          .invokeMethod<void>('updatePreviewResolution', {
+            'divisor': widget.previewResolutionDivisor,
           })
           .catchError((Object _) {}),
     );

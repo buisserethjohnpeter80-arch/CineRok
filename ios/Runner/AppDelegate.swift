@@ -1220,6 +1220,7 @@ private final class CineRokEffectPreviewPlatformView: NSObject, FlutterPlatformV
   private var isActive = true
   private var playbackVolume: Float = 1
   private var playbackSpeed: Float = 1
+  private var previewResolutionDivisor: Int = 1
 
   init(
     frame: CGRect,
@@ -1243,6 +1244,9 @@ private final class CineRokEffectPreviewPlatformView: NSObject, FlutterPlatformV
     sourceInUs = (arguments["sourceInUs"] as? NSNumber)?.int64Value ?? 0
     desiredPlaying = arguments["isPlaying"] as? Bool ?? false
     isActive = arguments["isActive"] as? Bool ?? true
+    let initialPreviewDivisor =
+      (arguments["previewResolutionDivisor"] as? NSNumber)?.intValue ?? 1
+    previewResolutionDivisor = min(max(initialPreviewDivisor, 1), 16)
     playbackVolume = Float((arguments["volume"] as? NSNumber)?.doubleValue ?? 1)
       .clamped(to: 0...1)
     player.volume = playbackVolume
@@ -1255,6 +1259,11 @@ private final class CineRokEffectPreviewPlatformView: NSObject, FlutterPlatformV
         result(self.sync(call.arguments as? [String: Any] ?? [:]))
       case "updateEffects":
         self.effects = (call.arguments as? [String: Any])?["effects"] as? [[String: Any]] ?? []
+        self.applyVideoComposition()
+        result(nil)
+      case "updatePreviewResolution":
+        let divisor = (call.arguments as? [String: Any])?["divisor"] as? NSNumber
+        self.previewResolutionDivisor = min(max(divisor?.intValue ?? 1, 1), 16)
         self.applyVideoComposition()
         result(nil)
       case "setActive":
@@ -1329,7 +1338,7 @@ private final class CineRokEffectPreviewPlatformView: NSObject, FlutterPlatformV
   private func applyVideoComposition() {
     guard let item = player.currentItem,
           let asset = item.asset as? AVURLAsset else { return }
-    guard !effects.isEmpty else {
+    guard !effects.isEmpty || previewResolutionDivisor > 1 else {
       item.videoComposition = nil
       return
     }
@@ -1337,7 +1346,7 @@ private final class CineRokEffectPreviewPlatformView: NSObject, FlutterPlatformV
     let effects = self.effects
     let sourceInUs = self.sourceInUs
     let speed = Double(playbackSpeed)
-    item.videoComposition = AVVideoComposition(asset: asset) { request in
+    let composition = AVMutableVideoComposition(asset: asset) { request in
       let sourceTimeUs = Int64(CMTimeGetSeconds(request.compositionTime) * 1_000_000)
       let clipTimeSeconds = Double(max(0, sourceTimeUs - sourceInUs))
         / 1_000_000 / max(speed, 0.25)
@@ -1348,6 +1357,8 @@ private final class CineRokEffectPreviewPlatformView: NSObject, FlutterPlatformV
       )
       request.finish(with: image, context: nil)
     }
+    composition.renderScale = 1.0 / Float(previewResolutionDivisor)
+    item.videoComposition = composition
   }
 
   deinit {

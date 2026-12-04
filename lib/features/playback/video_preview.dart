@@ -24,6 +24,7 @@ class VideoPreview extends StatelessWidget {
     required this.media,
     required this.thumbnailService,
     required this.effectPresetForClip,
+    this.previewResolutionDivisor = 1,
     this.effectPreset = 'none',
     super.key,
   });
@@ -35,6 +36,7 @@ class VideoPreview extends StatelessWidget {
   final ThumbnailService thumbnailService;
   final String Function(String?) effectPresetForClip;
   final String effectPreset;
+  final int previewResolutionDivisor;
 
   @override
   Widget build(BuildContext context) {
@@ -81,12 +83,13 @@ class VideoPreview extends StatelessWidget {
                             (clip?.type == ClipType.video ||
                                 clip?.type == ClipType.image))) &&
                     asset != null &&
-                    effectStack.isNotEmpty)
+                    (effectStack.isNotEmpty || previewResolutionDivisor > 1))
                   EffectVideoPreview(
                     controller: controller,
                     clip: clip!,
                     sourcePath: asset.path,
                     effects: effectStack,
+                    previewResolutionDivisor: previewResolutionDivisor,
                   )
                 else if (clip?.type == ClipType.image && asset != null)
                   _EffectImagePreview(

@@ -8,6 +8,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.effect.Presentation
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import io.flutter.plugin.common.BinaryMessenger
@@ -55,6 +56,7 @@ private class CineRokEffectPreviewPlatformView(
     private var effectsJson: List<*> = emptyList<Any>()
     private var frameWidth = 1920
     private var frameHeight = 1080
+    private var previewResolutionDivisor = 1
     private var isActive = true
     private var lastSyncArgs: Map<*, *> = emptyMap<Any, Any>()
     private val videoSizeListener = object : Player.Listener {
@@ -88,6 +90,13 @@ private class CineRokEffectPreviewPlatformView(
                 applyEffects()
                 result.success(null)
             }
+            "updatePreviewResolution" -> {
+                val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
+                previewResolutionDivisor = (args["divisor"] as? Number)
+                    ?.toInt()?.coerceIn(1, 16) ?: 1
+                applyEffects()
+                result.success(null)
+            }
             "setActive" -> {
                 val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
                 isActive = args["active"] as? Boolean ?: true
@@ -103,6 +112,8 @@ private class CineRokEffectPreviewPlatformView(
         clipType = args["type"] as? String
         isActive = args["isActive"] as? Boolean ?: true
         effectsJson = args["effects"] as? List<*> ?: emptyList<Any>()
+        previewResolutionDivisor = (args["previewResolutionDivisor"] as? Number)
+            ?.toInt()?.coerceIn(1, 16) ?: 1
         val path = clipPath ?: return
         applyEffects()
         val uri = if (path.startsWith("content://")) Uri.parse(path) else Uri.fromFile(File(path))
@@ -115,11 +126,26 @@ private class CineRokEffectPreviewPlatformView(
     }
 
     private fun applyEffects() {
-        player.setVideoEffects(
+        val effects = mutableListOf<androidx.media3.common.Effect>()
+        var outputWidth = frameWidth
+        var outputHeight = frameHeight
+        if (previewResolutionDivisor > 1) {
+            val scale = 1f / previewResolutionDivisor
+            outputWidth = (frameWidth * scale).toInt().coerceAtLeast(2)
+            outputHeight = (frameHeight * scale).toInt().coerceAtLeast(2)
+            effects.add(
+                Presentation.createForWidthAndHeight(
+                    outputWidth,
+                    outputHeight,
+                    Presentation.LAYOUT_SCALE_TO_FIT,
+                ),
+            )
+        }
+        effects.addAll(
             CineRokEffectFactory.create(
                 effectsJson,
-                frameWidth,
-                frameHeight,
+                outputWidth,
+                outputHeight,
             ) { mode, time, intensity, speed, direction, seed ->
                 activity.evaluateRGBMotionNative(
                     mode,
@@ -131,6 +157,7 @@ private class CineRokEffectPreviewPlatformView(
                 )
             },
         )
+        player.setVideoEffects(effects)
     }
 
     private fun sync(args: Map<*, *>): Long? {

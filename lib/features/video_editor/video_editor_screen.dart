@@ -84,6 +84,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
   final ExportManager _exportManager = const ExportManager();
   final GlobalKey _previewCaptureKey = GlobalKey();
   double _pixelsPerSecond = 180;
+  int _previewResolutionDivisor = 1;
   bool _snappingEnabled = true;
   timeline.Clip? _selectedClip;
   timeline.Clip? _clipClipboard;
@@ -442,6 +443,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
                             _playback!.clipAt(_playback!.playheadUs)?.id,
                           ),
                           effectPresetForClip: _textEffectPresetForClip,
+                          previewResolutionDivisor: _previewResolutionDivisor,
                         ),
                       ),
                     ),
@@ -454,6 +456,9 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
                     onNext: _playback!.nextClip,
                     onFullscreen: _openFullscreen,
                     onCaptureFrame: _capturePreviewFrame,
+                    previewResolutionDivisor: _previewResolutionDivisor,
+                    onPreviewResolutionChanged: (divisor) =>
+                        setState(() => _previewResolutionDivisor = divisor),
                   ),
                   Expanded(
                     flex: 6,
@@ -2342,6 +2347,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
             clips: _clips,
             effectPresetForClip: _effectPresetForClip,
             textEffectPresetForClip: _textEffectPresetForClip,
+            previewResolutionDivisor: _previewResolutionDivisor,
             media: _mediaAssets,
             thumbnailService: _thumbnailService,
             onMinimize: () => Navigator.of(context).pop(),
@@ -2363,6 +2369,7 @@ class _FullscreenPreviewPage extends StatelessWidget {
     required this.thumbnailService,
     required this.effectPresetForClip,
     required this.textEffectPresetForClip,
+    required this.previewResolutionDivisor,
     required this.onMinimize,
   });
 
@@ -2373,6 +2380,7 @@ class _FullscreenPreviewPage extends StatelessWidget {
   final ThumbnailService thumbnailService;
   final String Function(String?) effectPresetForClip;
   final String Function(String?) textEffectPresetForClip;
+  final int previewResolutionDivisor;
   final VoidCallback onMinimize;
 
   @override
@@ -2394,6 +2402,7 @@ class _FullscreenPreviewPage extends StatelessWidget {
                 controller.clipAt(controller.playheadUs)?.id,
               ),
               effectPresetForClip: textEffectPresetForClip,
+              previewResolutionDivisor: previewResolutionDivisor,
             ),
           ),
           Positioned(
@@ -2520,6 +2529,46 @@ class _AspectRatioMenu extends StatelessWidget {
   }
 }
 
+class _PreviewResolutionMenu extends StatelessWidget {
+  const _PreviewResolutionMenu({
+    required this.divisor,
+    required this.onChanged,
+  });
+
+  final int divisor;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) => PopupMenuButton<int>(
+    tooltip: 'Preview quality',
+    onSelected: onChanged,
+    itemBuilder: (context) => [
+      for (final value in const [1, 2, 4, 8, 16])
+        PopupMenuItem(
+          value: value,
+          child: Text(value == 1 ? 'Full' : '1/$value'),
+        ),
+    ],
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 5),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            divisor == 1 ? 'Full' : '1/$divisor',
+            style: const TextStyle(
+              color: AppColors.secondaryText,
+              fontSize: 10,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const Icon(Icons.arrow_drop_down, size: 16),
+        ],
+      ),
+    ),
+  );
+}
+
 class _PlaybackControls extends StatefulWidget {
   const _PlaybackControls({
     required this.playback,
@@ -2529,6 +2578,8 @@ class _PlaybackControls extends StatefulWidget {
     required this.onNext,
     required this.onFullscreen,
     required this.onCaptureFrame,
+    required this.previewResolutionDivisor,
+    required this.onPreviewResolutionChanged,
   });
 
   final CineRokPlaybackController playback;
@@ -2538,6 +2589,8 @@ class _PlaybackControls extends StatefulWidget {
   final Future<void> Function() onNext;
   final VoidCallback onFullscreen;
   final Future<void> Function() onCaptureFrame;
+  final int previewResolutionDivisor;
+  final ValueChanged<int> onPreviewResolutionChanged;
 
   @override
   State<_PlaybackControls> createState() => _PlaybackControlsState();
@@ -2604,6 +2657,10 @@ class _PlaybackControlsState extends State<_PlaybackControls> {
                 fontSize: 10,
               ),
             ),
+          ),
+          _PreviewResolutionMenu(
+            divisor: widget.previewResolutionDivisor,
+            onChanged: widget.onPreviewResolutionChanged,
           ),
           IconButton(
             tooltip: 'Fullscreen preview',
