@@ -56,16 +56,20 @@ private class CineRokEffectPreviewPlatformView(
     private var effectsJson: List<*> = emptyList<Any>()
     private var frameWidth = 1920
     private var frameHeight = 1080
+    private var sourceFrameSizeReady = false
     private var previewResolutionDivisor = 1
     private var isActive = true
     private var lastSyncArgs: Map<*, *> = emptyMap<Any, Any>()
     private val videoSizeListener = object : Player.Listener {
         override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
-            if (videoSize.width <= 0 || videoSize.height <= 0 ||
-                (frameWidth == videoSize.width && frameHeight == videoSize.height)
-            ) return
+            // VideoSize can report the output size of the current Presentation
+            // effect. Capture the source size once, before lowering preview
+            // resolution, so switching between 1/2..1/16 never compounds a
+            // previously reduced frame size.
+            if (sourceFrameSizeReady || videoSize.width <= 0 || videoSize.height <= 0) return
             frameWidth = videoSize.width
             frameHeight = videoSize.height
+            sourceFrameSizeReady = true
             applyEffects()
         }
     }
@@ -129,8 +133,13 @@ private class CineRokEffectPreviewPlatformView(
         val effects = mutableListOf<androidx.media3.common.Effect>()
         var outputWidth = frameWidth
         var outputHeight = frameHeight
-        if (previewResolutionDivisor > 1) {
-            val scale = 1f / previewResolutionDivisor
+        // Wait for the unscaled source dimensions before building the preview
+        // quality passes. Otherwise the first low-quality frame could be
+        // mistaken for the source size and every later setting would collapse
+        // to that same tiny output.
+        val appliedDivisor = if (sourceFrameSizeReady) previewResolutionDivisor else 1
+        if (appliedDivisor > 1) {
+            val scale = 1f / appliedDivisor
             outputWidth = (frameWidth * scale).toInt().coerceAtLeast(2)
             outputHeight = (frameHeight * scale).toInt().coerceAtLeast(2)
             effects.add(
@@ -160,7 +169,7 @@ private class CineRokEffectPreviewPlatformView(
         // Keep the platform view's output dimensions unchanged. Lower the
         // frame before effects, then scale the processed frame back up so the
         // preview canvas stays the same size at every quality setting.
-        if (previewResolutionDivisor > 1) {
+        if (appliedDivisor > 1) {
             effects.add(
                 Presentation.createForWidthAndHeight(
                     frameWidth,
