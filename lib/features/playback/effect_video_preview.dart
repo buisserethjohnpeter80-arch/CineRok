@@ -16,6 +16,7 @@ class EffectVideoPreview extends StatefulWidget {
     required this.clip,
     required this.sourcePath,
     required this.effects,
+    required this.projectAspectRatio,
     this.previewResolutionDivisor = 1,
     super.key,
   });
@@ -24,6 +25,7 @@ class EffectVideoPreview extends StatefulWidget {
   final Clip clip;
   final String sourcePath;
   final List<CineRokEffectInstance> effects;
+  final String projectAspectRatio;
   final int previewResolutionDivisor;
 
   @override
@@ -77,6 +79,12 @@ class _EffectVideoPreviewState extends State<EffectVideoPreview>
     }
     if (oldWidget.previewResolutionDivisor != widget.previewResolutionDivisor) {
       if (_isActive) _sendUpdatePreviewResolution();
+    }
+    if (oldWidget.projectAspectRatio != widget.projectAspectRatio &&
+        _isActive) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _refreshNativeLayout();
+      });
     }
     final sourcePositionUs = _sourcePositionUs;
     final seekRevision = widget.controller.seekRevision;
@@ -271,6 +279,14 @@ class _EffectVideoPreviewState extends State<EffectVideoPreview>
             'divisor': widget.previewResolutionDivisor,
           })
           .catchError((Object _) {}),
+    );
+  }
+
+  void _refreshNativeLayout() {
+    final channel = _channel;
+    if (channel == null || !_isActive) return;
+    unawaited(
+      channel.invokeMethod<void>('refreshLayout').catchError((Object _) {}),
     );
   }
 

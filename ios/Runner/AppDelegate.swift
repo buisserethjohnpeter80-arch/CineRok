@@ -1297,6 +1297,13 @@ private final class CineRokEffectPreviewPlatformView: NSObject, FlutterPlatformV
         self.previewResolutionDivisor = min(max(divisor?.intValue ?? 1, 1), 16)
         self.scheduleVideoCompositionUpdate()
         result(nil)
+      case "refreshLayout":
+        DispatchQueue.main.async {
+          self.previewView.setNeedsLayout()
+          self.previewView.layoutIfNeeded()
+          self.previewView.playerLayer.frame = self.previewView.bounds
+        }
+        result(nil)
       case "setActive":
         self.isActive = (call.arguments as? [String: Any])?["active"] as? Bool ?? true
         self.applyPlaybackState()

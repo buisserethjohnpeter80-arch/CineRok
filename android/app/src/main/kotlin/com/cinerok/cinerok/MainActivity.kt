@@ -392,21 +392,21 @@ class MainActivity : FlutterActivity() {
                     effects.addAll(
                         CineRokEffectFactory.create(
                             effectStack = effectStack,
-                            outputWidth = outputWidth,
-                            outputHeight = outputHeight,
                             evaluateMotion = { mode: Int,
                                                time: Double,
                                                intensity: Float,
                                                speed: Float,
                                                direction: Float,
-                                               seed: Int ->
-                                evaluateRGBMotionNative(
+                                               seed: Int,
+                                               output: FloatArray ->
+                                evaluateRGBMotionNativeInto(
                                     mode,
                                     time,
                                     intensity,
                                     speed,
                                     direction,
                                     seed,
+                                    output,
                                 )
                             },
                         ),
@@ -438,21 +438,21 @@ class MainActivity : FlutterActivity() {
                             val stack = effectClip["effects"] as? List<*> ?: emptyList<Any>()
                             for (effect in CineRokEffectFactory.create(
                                 effectStack = stack,
-                                outputWidth = outputWidth,
-                                outputHeight = outputHeight,
                                 evaluateMotion = { mode: Int,
                                                    time: Double,
                                                    intensity: Float,
                                                    speed: Float,
                                                    direction: Float,
-                                                   seed: Int ->
-                                    evaluateRGBMotionNative(
+                                                   seed: Int,
+                                                   output: FloatArray ->
+                                    evaluateRGBMotionNativeInto(
                                         mode,
                                         time,
                                         intensity,
                                         speed,
                                         direction,
                                         seed,
+                                        output,
                                     )
                                 },
                             )) {
@@ -703,25 +703,25 @@ class MainActivity : FlutterActivity() {
             result.error("invalid_arguments", "Missing RGB Split motion parameters", null)
             return
         }
-        val motion = evaluateRGBMotionNative(
+        val motion = FloatArray(3)
+        evaluateRGBMotionNativeInto(
             mode.coerceIn(0, 7), timeSeconds, intensity.toFloat(),
-            speed.toFloat(), direction.toFloat(), seed,
+            speed.toFloat(), direction.toFloat(), seed, motion,
         )
-        if (motion.size != 3) {
-            result.error("effect_failed", "The RGB motion calculation failed", null)
-            return
-        }
-        result.success(mapOf("x" to motion[0], "y" to motion[1], "radial" to motion[2]))
+        result.success(
+            mapOf("x" to motion[0].toDouble(), "y" to motion[1].toDouble(), "radial" to motion[2].toDouble()),
+        )
     }
 
-    internal external fun evaluateRGBMotionNative(
+    external fun evaluateRGBMotionNativeInto(
         mode: Int,
         timeSeconds: Double,
         intensity: Float,
         speed: Float,
         directionDegrees: Float,
         seed: Int,
-    ): DoubleArray
+        output: FloatArray,
+    )
 
     companion object {
         init {

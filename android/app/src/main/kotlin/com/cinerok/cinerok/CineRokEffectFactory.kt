@@ -1,15 +1,12 @@
 package com.cinerok.cinerok
 
 import androidx.media3.common.Effect
-import androidx.media3.effect.GaussianBlur
 import java.util.concurrent.atomic.AtomicReference
 
 internal object CineRokEffectFactory {
     fun create(
         effectStack: List<*>,
-        outputWidth: Int,
-        outputHeight: Int,
-        evaluateMotion: (Int, Double, Float, Float, Float, Int) -> DoubleArray,
+        evaluateMotion: (Int, Double, Float, Float, Float, Int, FloatArray) -> Unit,
         runtimeParameters: MutableMap<String, AtomicReference<Map<*, *>>>? = null,
     ): List<Effect> {
         val output = mutableListOf<Effect>()
@@ -23,17 +20,12 @@ internal object CineRokEffectFactory {
                 AtomicReference(effectData)
             } ?: AtomicReference(effectData)
             effectState.set(effectData)
-            val parameters = effectData["parameters"] as? Map<*, *> ?: emptyMap<Any, Any>()
-            fun parameter(name: String, default: Float): Float =
-                (parameters[name] as? Number)?.toFloat() ?: default
-            val mix = ((effectData["mix"] as? Number)?.toFloat() ?: 1f)
-                .coerceIn(0f, 1f)
             when (effectData["effectId"] as? String) {
                 "FX001" -> {
                     output.add(
                         CineRokRgbSplitEffect(
                             effectData = effectState,
-                            motionAt = { mode, frameTimeUs, intensity, speed, direction, seed ->
+                            motionAt = { mode, frameTimeUs, intensity, speed, direction, seed, motionOutput ->
                                 evaluateMotion(
                                     mode,
                                     frameTimeUs.coerceAtLeast(0L) / 1_000_000.0,
@@ -41,15 +33,17 @@ internal object CineRokEffectFactory {
                                     speed,
                                     direction,
                                     seed,
+                                    motionOutput,
                                 )
                             },
                         ),
                     )
                 }
                 "FX002" -> {
-                    val outputScale = minOf(outputWidth, outputHeight) / 1080f
-                    val sigma = parameter("radius", 8f).coerceIn(0f, 30f) * outputScale * mix
-                    if (sigma > 0.01f) output.add(GaussianBlur(sigma))
+                    // Keep a stable two-pass shader graph while radius and mix
+                    // change. Both passes read the same mutable state per frame.
+                    output.add(CineRokGaussianBlurEffect(effectState, horizontal = true))
+                    output.add(CineRokGaussianBlurEffect(effectState, horizontal = false))
                 }
                 "FX003" -> output.add(
                     CineRokDigitalGlitchEffect(
@@ -76,11 +70,7 @@ internal object CineRokEffectFactory {
             .filter { it["enabled"] as? Boolean != false }
             .joinToString("|") { effectData ->
                 val effectId = effectData["effectId"] as? String ?: ""
-                val base = "${runtimeKey(effectData)}:$effectId:${effectData["position"]}"
-                if (effectId != "FX002") base else {
-                    val parameters = effectData["parameters"] as? Map<*, *> ?: emptyMap<Any, Any>()
-                    "$base:${parameters["radius"]}:${effectData["mix"]}"
-                }
+                "${runtimeKey(effectData)}:$effectId:${effectData["position"]}"
             }
 
     private fun runtimeKey(effectData: Map<*, *>): String =

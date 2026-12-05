@@ -16,13 +16,15 @@ import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.max
+import kotlin.math.sqrt
 
 @OptIn(UnstableApi::class)
 internal class CineRokRgbSplitEffect(
     private val effectData: AtomicReference<Map<*, *>>,
-    private val motionAt: (Int, Long, Float, Float, Float, Int) -> DoubleArray,
+    private val motionAt: (Int, Long, Float, Float, Float, Int, FloatArray) -> Unit,
 ) : GlEffect {
     private val motionFailureLogged = AtomicBoolean(false)
+    private val motionOutput = FloatArray(3)
 
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = try {
         CineRokShaderProgram(
@@ -42,7 +44,9 @@ internal class CineRokRgbSplitEffect(
             val direction = parameter("direction", 0f)
             val seed = parameter("seed", 1f).toInt().coerceAtLeast(0)
             val motion = try {
-                motionAt(mode, timeUs, intensity, speed, direction, seed)
+                motionOutput.fill(0f)
+                motionAt(mode, timeUs, intensity, speed, direction, seed, motionOutput)
+                motionOutput.takeIf { values -> values.all { it.isFinite() } }
             } catch (error: Exception) {
                 logMotionFailure(error)
                 null
@@ -50,21 +54,18 @@ internal class CineRokRgbSplitEffect(
                 logMotionFailure(error)
                 null
             }
-            val safeMotion = motion?.takeIf { values ->
-                values.size >= 3 && values.take(3).all { it.isFinite() }
-            }
-            if (motion != null && safeMotion == null) {
+            if (motion == null && motionOutput.any { !it.isFinite() }) {
                 logMotionFailure(IllegalStateException("C++ returned invalid RGB motion values"))
             }
-            program.setFloatUniform("uMotionX", safeMotion?.get(0)?.toFloat() ?: 0f)
-            program.setFloatUniform("uMotionY", safeMotion?.get(1)?.toFloat() ?: 0f)
-            program.setFloatUniform("uRadial", safeMotion?.get(2)?.toFloat() ?: 0f)
+            program.setFloatUniform("uMotionX", motion?.get(0) ?: 0f)
+            program.setFloatUniform("uMotionY", motion?.get(1) ?: 0f)
+            program.setFloatUniform("uRadial", motion?.get(2) ?: 0f)
             program.setFloatUniform("uRedOffset", parameter("redOffset", 1.5f).coerceIn(0f, 5f))
             program.setFloatUniform("uBlueOffset", parameter("blueOffset", 1.5f).coerceIn(0f, 5f))
             program.setFloatUniform("uAspect", width.toFloat() / max(height, 1))
             // A failed native motion calculation must leave the source frame visible.
             val mix = ((data["mix"] as? Number)?.toFloat() ?: 1f).coerceIn(0f, 1f)
-            program.setFloatUniform("uMix", if (safeMotion == null) 0f else mix)
+            program.setFloatUniform("uMix", if (motion == null) 0f else mix)
         }
     } catch (error: VideoFrameProcessingException) {
         Log.e(TAG, "RGB Split shader initialization failed; using original video frames", error)
@@ -88,6 +89,68 @@ internal class CineRokRgbSplitEffect(
     private companion object {
         const val TAG = "CineRokRgbSplit"
         val identityRgbEffect = object : RgbMatrix {
+            override fun getMatrix(presentationTimeUs: Long, useHdr: Boolean): FloatArray =
+                floatArrayOf(
+                    1f, 0f, 0f, 0f,
+                    0f, 1f, 0f, 0f,
+                    0f, 0f, 1f, 0f,
+                    0f, 0f, 0f, 1f,
+                )
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
+internal class CineRokGaussianBlurEffect(
+    private val effectData: AtomicReference<Map<*, *>>,
+    private val horizontal: Boolean,
+) : GlEffect {
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = try {
+        CineRokShaderProgram(
+            context,
+            useHdr,
+            R.raw.cinerok_gaussian_blur_es2,
+            fallbackFragmentShaderId = R.raw.cinerok_passthrough_es2,
+            fallbackEffectName = "Gaussian Blur",
+        ) { program, _, width, height ->
+            val data = effectData.get()
+            val parameters = data["parameters"] as? Map<*, *> ?: emptyMap<Any, Any>()
+            val radius = ((parameters["radius"] as? Number)?.toFloat() ?: 8f)
+                .coerceIn(0f, 30f)
+            val strength = ((data["mix"] as? Number)?.toFloat() ?: 1f)
+                .coerceIn(0f, 1f)
+
+            // A separable blur takes two passes. Applying sqrt(strength) in
+            // each pass keeps both passes responsive and reaches full blur at 1.
+            val passStrength = sqrt(strength)
+            val dimensionScale = minOf(width, height).toFloat() / 1080f
+            program.setFloatUniform("uRadius", radius * dimensionScale)
+            program.setFloatUniform("uMix", passStrength)
+            program.setFloatUniform(
+                "uStepX",
+                if (horizontal) 1f / max(width, 1) else 0f,
+            )
+            program.setFloatUniform(
+                "uStepY",
+                if (horizontal) 0f else 1f / max(height, 1),
+            )
+        }
+    } catch (error: VideoFrameProcessingException) {
+        Log.e(TAG, "Gaussian Blur shader initialization failed; using original video frames", error)
+        identityEffect.toGlShaderProgram(context, useHdr)
+    } catch (error: RuntimeException) {
+        Log.e(TAG, "Gaussian Blur setup failed; using original video frames", error)
+        identityEffect.toGlShaderProgram(context, useHdr)
+    } catch (error: GlUtil.GlException) {
+        Log.e(TAG, "Gaussian Blur GL setup failed; using original video frames", error)
+        identityEffect.toGlShaderProgram(context, useHdr)
+    }
+
+    override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean = false
+
+    private companion object {
+        const val TAG = "CineRokGaussianBlur"
+        val identityEffect = object : RgbMatrix {
             override fun getMatrix(presentationTimeUs: Long, useHdr: Boolean): FloatArray =
                 floatArrayOf(
                     1f, 0f, 0f, 0f,

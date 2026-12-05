@@ -81,6 +81,7 @@ class VideoPreview extends StatelessWidget {
                     clip: clip!,
                     sourcePath: asset.path,
                     effects: effectStack,
+                    projectAspectRatio: projectAspectRatio,
                     previewResolutionDivisor: previewResolutionDivisor,
                   )
                 else if (controller.isBuffering)

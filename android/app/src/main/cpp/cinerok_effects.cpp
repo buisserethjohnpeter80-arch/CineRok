@@ -59,16 +59,15 @@ Java_com_cinerok_cinerok_MainActivity_applyEffectNative(
   return output;
 }
 
-extern "C" JNIEXPORT jdoubleArray JNICALL
-Java_com_cinerok_cinerok_MainActivity_evaluateRGBMotionNative(
+extern "C" JNIEXPORT void JNICALL
+Java_com_cinerok_cinerok_MainActivity_evaluateRGBMotionNativeInto(
     JNIEnv* env, jobject, jint mode, jdouble time_seconds, jfloat intensity,
-    jfloat speed, jfloat direction_degrees, jint seed) {
+    jfloat speed, jfloat direction_degrees, jint seed, jfloatArray output) {
+  if (output == nullptr || env->GetArrayLength(output) < 3) return;
   const auto safe_mode = static_cast<RGBMode>(std::clamp(mode, 0, 7));
   const RGBMotion motion = evaluateRGBMotion(
       safe_mode, time_seconds, intensity, speed, direction_degrees,
       static_cast<uint32_t>(seed));
-  const jdouble values[] = {motion.x, motion.y, motion.radial};
-  jdoubleArray result = env->NewDoubleArray(3);
-  if (result != nullptr) env->SetDoubleArrayRegion(result, 0, 3, values);
-  return result;
+  const jfloat values[] = {motion.x, motion.y, motion.radial};
+  env->SetFloatArrayRegion(output, 0, 3, values);
 }

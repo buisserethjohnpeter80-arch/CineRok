@@ -138,6 +138,13 @@ private class CineRokEffectPreviewPlatformView(
                 scheduleApplyEffects()
                 result.success(null)
             }
+            "refreshLayout" -> {
+                playerView.post {
+                    playerView.requestLayout()
+                    playerView.invalidate()
+                }
+                result.success(null)
+            }
             "setActive" -> {
                 val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
                 isActive = args["active"] as? Boolean ?: true
@@ -190,21 +197,21 @@ private class CineRokEffectPreviewPlatformView(
         effects.addAll(
             CineRokEffectFactory.create(
                 effectStack = effectsJson,
-                outputWidth = outputWidth,
-                outputHeight = outputHeight,
                 evaluateMotion = { mode: Int,
                                    time: Double,
                                    intensity: Float,
                                    speed: Float,
                                    direction: Float,
-                                   seed: Int ->
-                    activity.evaluateRGBMotionNative(
+                                   seed: Int,
+                                   output: FloatArray ->
+                    activity.evaluateRGBMotionNativeInto(
                         mode,
                         time,
                         intensity,
                         speed,
                         direction,
                         seed,
+                        output,
                     )
                 },
                 runtimeParameters = effectParameterStates,

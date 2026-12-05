@@ -50,6 +50,7 @@ enum _ClipAction {
   rotation,
   reverse,
   effect,
+  editEffects,
   editText,
   toggleSnapping,
 }
@@ -678,6 +679,10 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
         _showActionMessage('Reverse playback is not available yet.');
       case _ClipAction.effect:
         if (clip != null) await _chooseClipEffect(clip);
+      case _ClipAction.editEffects:
+        if (clip != null && clip.type == timeline.ClipType.effect) {
+          await _chooseClipEffect(clip);
+        }
       case _ClipAction.editText:
         if (clip != null) await _editTextClip(clip);
       case _ClipAction.toggleSnapping:
@@ -1287,44 +1292,40 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     final trackClips = _clips
         .where((clip) => clip.trackId == track.id)
         .toList();
-    final nextClipStartUs = trackClips
-        .where((clip) => clip.timelineStartUs > timelineUs)
-        .fold<int?>(
-          null,
-          (nearest, clip) => nearest == null || clip.timelineStartUs < nearest
-              ? clip.timelineStartUs
-              : nearest,
-        );
-    final availableUs = nextClipStartUs == null
-        ? 3000000
-        : nextClipStartUs - timelineUs;
-    if (availableUs < 100000) {
-      _showActionMessage('Make more room on the effects track first.');
+    final previewClip = _playback?.clipAt(timelineUs);
+    if (previewClip == null) {
+      _showActionMessage('Place the playhead over a video or photo first.');
+      return;
+    }
+    final effectStartUs = previewClip.timelineStartUs;
+    final effectDurationUs = previewClip.timelineDurationUs;
+    if (effectDurationUs < 100000) {
+      _showActionMessage('This video clip is too short for an effect.');
       return;
     }
     final before = _captureTimelineSnapshot();
-    final previewClip = _playback?.clipAt(timelineUs);
-    if (previewClip != null) await _seek(timelineUs);
+    await _seek(timelineUs);
     if (!mounted) return;
-    final previewClipId = previewClip?.id;
-    final effectDurationUs = math.min(availableUs, 3000000).toInt();
+    final previewClipId = previewClip.id;
     final effectClip = timeline.Clip(
       id: '${sequence.id}_effect_${DateTime.now().microsecondsSinceEpoch}',
       trackId: track.id,
       mediaAssetId: null,
       type: timeline.ClipType.effect,
       name: 'Effect',
-      timelineStartUs: timelineUs,
+      timelineStartUs: effectStartUs,
       sourceInUs: 0,
       sourceOutUs: effectDurationUs,
     );
     if (!_timelineEngine.canMoveClip(
       clip: effectClip,
       destinationTrack: track,
-      newStartUs: timelineUs,
+      newStartUs: effectStartUs,
       trackClips: trackClips,
     )) {
-      _showActionMessage('Choose an open position on the effects track.');
+      _showActionMessage(
+        'This effect overlaps another FX clip. Edit that clip or add an FX track.',
+      );
       return;
     }
     final updatedClips = [..._clips, effectClip];
@@ -3157,7 +3158,11 @@ class _TimelineAreaState extends State<_TimelineArea> {
                     _ClipAction.split,
                     _ClipAction.delete,
                   ]),
-                  if (widget.selectedClip!.type == timeline.ClipType.text)
+                  if (widget.selectedClip!.type == timeline.ClipType.effect)
+                    _actionSection(sheetContext, 'Effects', [
+                      _ClipAction.editEffects,
+                    ])
+                  else if (widget.selectedClip!.type == timeline.ClipType.text)
                     _actionSection(sheetContext, 'Text', [
                       _ClipAction.editText,
                       _ClipAction.effect,
@@ -4004,6 +4009,7 @@ class _ClipActionChip extends StatelessWidget {
     _ClipAction.rotation => 'Rotate',
     _ClipAction.reverse => 'Reverse',
     _ClipAction.effect => 'Effects',
+    _ClipAction.editEffects => 'Edit effects',
     _ClipAction.editText => 'Edit text',
     _ClipAction.toggleSnapping => 'Snap',
   };
@@ -4022,6 +4028,7 @@ class _ClipActionChip extends StatelessWidget {
     _ClipAction.rotation => Icons.rotate_90_degrees_cw_outlined,
     _ClipAction.reverse => Icons.fast_rewind,
     _ClipAction.effect => Icons.auto_awesome,
+    _ClipAction.editEffects => Icons.tune,
     _ClipAction.editText => Icons.edit_note,
     _ClipAction.toggleSnapping => Icons.auto_fix_high,
   };
