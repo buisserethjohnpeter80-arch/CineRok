@@ -43,20 +43,11 @@ class CineRokPlaybackController extends ChangeNotifier {
   DateTime? _lastTick;
   bool _seeking = false;
   int _activeEffectPreviewCount = 0;
-  int? _effectPreviewSourcePositionUs;
   int? _queuedSeekPositionUs;
   bool _queuedSeekLoadOnly = false;
   Completer<void>? _queuedSeekCompleter;
 
   bool get _effectPreviewOwnsVisualPlayback => _activeEffectPreviewCount > 0;
-
-  void reportEffectPreviewPosition({
-    required String clipId,
-    required int sourcePositionUs,
-  }) {
-    if (!_effectPreviewOwnsVisualPlayback || _activeClipId != clipId) return;
-    _effectPreviewSourcePositionUs = sourcePositionUs;
-  }
 
   Future<void> attachEffectPreview() async {
     _activeEffectPreviewCount++;
@@ -219,17 +210,11 @@ class CineRokPlaybackController extends ChangeNotifier {
     _lastTick = now;
     final clip = clipAt(playheadUs);
     if (_effectPreviewOwnsVisualPlayback && clip?.type == ClipType.video) {
-      // Use the active native preview as the playback clock so the timeline
-      // follows the actual rendered decoder instead of drifting on a timer.
-      final sourcePositionUs = _effectPreviewSourcePositionUs;
-      if (sourcePositionUs != null && _activeClipId == clip!.id) {
-        final clipOffsetUs = ((sourcePositionUs - clip.sourceInUs) / clip.speed)
-            .clamp(0, clip.timelineDurationUs)
-            .toInt();
-        playheadUs = clip.timelineStartUs + clipOffsetUs;
-      } else {
-        playheadUs += (elapsed * clip!.speed).round();
-      }
+      // Keep the edit timeline as the playback clock. Waiting for an async
+      // position response from the native effect surface can freeze the
+      // playhead if that response is delayed or repeated. The preview is
+      // synchronized to this clock by EffectVideoPreview.sync().
+      playheadUs += (elapsed * clip!.speed).round();
     } else if (clip != null &&
         clip.type == ClipType.video &&
         _activeClipId == clip.id &&
@@ -286,7 +271,6 @@ class CineRokPlaybackController extends ChangeNotifier {
     try {
       final clamped = positionUs.clamp(0, sequence.durationUs).toInt();
       playheadUs = clamped;
-      _effectPreviewSourcePositionUs = null;
       _scheduleAudioSync(clamped, forceSeek: true);
       final clip = clipAt(clamped);
       if (clip == null || clip.type != ClipType.video) {

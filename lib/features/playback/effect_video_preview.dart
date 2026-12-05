@@ -162,15 +162,7 @@ class _EffectVideoPreviewState extends State<EffectVideoPreview>
             'speed': widget.clip.speed,
             'volume': widget.clip.volume,
           })
-          .then((positionUs) {
-            if (mounted && positionUs != null) {
-              widget.controller.reportEffectPreviewPosition(
-                clipId: widget.clip.id,
-                sourcePositionUs: positionUs,
-              );
-            }
-          })
-          .catchError((Object _) {}),
+          .catchError((Object _) => null),
     );
   }
 

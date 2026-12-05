@@ -69,7 +69,9 @@ class VideoPreview extends StatelessWidget {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                if (controller.isBuffering)
+                if (controller.isBuffering &&
+                    effectStack.isEmpty &&
+                    previewResolutionDivisor == 1)
                   const Center(
                     child: CircularProgressIndicator(
                       strokeWidth: 2,

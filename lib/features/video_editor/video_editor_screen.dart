@@ -104,6 +104,8 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
   _PendingEffectSave? _pendingEffectSave;
   Future<void> _effectAutosaveQueue = Future<void>.value();
   bool _effectAutosaveFailed = false;
+  _EffectEditorSession? _effectEditorSession;
+  bool _closingEffectEditor = false;
   ModalRoute<dynamic>? _route;
   bool _isCurrentRoute = true;
   Object? _loadError;
@@ -366,150 +368,178 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        toolbarHeight: 48,
-        leading: IconButton(
-          tooltip: 'Back',
-          onPressed: () async {
-            final navigator = Navigator.of(context);
-            await _playback?.pause();
-            await widget.projectService.timelineRepository?.savePlayhead(
-              widget.project.id,
-              _playback?.playheadUs ?? 0,
-            );
-            if (!mounted) return;
-            navigator.pop();
-          },
-          icon: const Icon(Icons.arrow_back, size: 21),
+    final effectEditorSession = _effectEditorSession;
+    return PopScope<void>(
+      canPop: effectEditorSession == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _effectEditorSession != null) {
+          unawaited(_closeEffectEditor());
+        }
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          toolbarHeight: 48,
+          leading: IconButton(
+            tooltip: 'Back',
+            onPressed: () async {
+              if (_effectEditorSession != null) {
+                await _closeEffectEditor();
+                return;
+              }
+              final navigator = Navigator.of(context);
+              await _playback?.pause();
+              await widget.projectService.timelineRepository?.savePlayhead(
+                widget.project.id,
+                _playback?.playheadUs ?? 0,
+              );
+              if (!mounted) return;
+              navigator.pop();
+            },
+            icon: const Icon(Icons.arrow_back, size: 21),
+          ),
+          title: Text(
+            widget.project.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+          ),
+          actions: [
+            _AspectRatioMenu(
+              value: _aspectRatio,
+              onChanged: _changeAspectRatio,
+            ),
+            IconButton(
+              tooltip: 'Undo',
+              onPressed: _undoStack.isEmpty ? null : _undo,
+              icon: const Icon(Icons.undo, size: 20),
+            ),
+            IconButton(
+              tooltip: 'Redo',
+              onPressed: _redoStack.isEmpty ? null : _redo,
+              icon: const Icon(Icons.redo, size: 20),
+            ),
+            IconButton(
+              tooltip: 'Export',
+              onPressed: _isExporting ? null : _exportProject,
+              icon: _isExporting
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.upload_outlined, size: 20),
+            ),
+          ],
         ),
-        title: Text(
-          widget.project.name,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-        ),
-        actions: [
-          _AspectRatioMenu(value: _aspectRatio, onChanged: _changeAspectRatio),
-          IconButton(
-            tooltip: 'Undo',
-            onPressed: _undoStack.isEmpty ? null : _undo,
-            icon: const Icon(Icons.undo, size: 20),
-          ),
-          IconButton(
-            tooltip: 'Redo',
-            onPressed: _redoStack.isEmpty ? null : _redo,
-            icon: const Icon(Icons.redo, size: 20),
-          ),
-          IconButton(
-            tooltip: 'Export',
-            onPressed: _isExporting ? null : _exportProject,
-            icon: _isExporting
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.upload_outlined, size: 20),
-          ),
-        ],
-      ),
-      body: SafeArea(
-        top: false,
-        child: _isLoading
-            ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
-            : _loadError != null
-            ? Center(
-                child: Text(
-                  'Could not open editor: $_loadError',
-                  style: const TextStyle(color: AppColors.secondaryText),
-                ),
-              )
-            : Column(
-                children: [
-                  Expanded(
-                    flex: 7,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      child: RepaintBoundary(
-                        key: _previewCaptureKey,
-                        child: VideoPreview(
-                          controller: _playback!,
-                          projectAspectRatio: _aspectRatio,
-                          projectClips: _clips,
-                          media: _mediaAssets,
-                          thumbnailService: _thumbnailService,
-                          effectPreset: _effectPresetForClip(
-                            _playback!.clipAt(_playback!.playheadUs)?.id,
+        body: SafeArea(
+          top: false,
+          child: _isLoading
+              ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
+              : _loadError != null
+              ? Center(
+                  child: Text(
+                    'Could not open editor: $_loadError',
+                    style: const TextStyle(color: AppColors.secondaryText),
+                  ),
+                )
+              : Column(
+                  children: [
+                    Expanded(
+                      flex: 7,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: RepaintBoundary(
+                          key: _previewCaptureKey,
+                          child: VideoPreview(
+                            controller: _playback!,
+                            projectAspectRatio: _aspectRatio,
+                            projectClips: _clips,
+                            media: _mediaAssets,
+                            thumbnailService: _thumbnailService,
+                            effectPreset: _effectPresetForClip(
+                              _playback!.clipAt(_playback!.playheadUs)?.id,
+                            ),
+                            effectPresetForClip: _textEffectPresetForClip,
+                            previewResolutionDivisor: _previewResolutionDivisor,
                           ),
-                          effectPresetForClip: _textEffectPresetForClip,
-                          previewResolutionDivisor: _previewResolutionDivisor,
                         ),
                       ),
                     ),
-                  ),
-                  _PlaybackControls(
-                    playback: _playback!,
-                    sequenceDurationUs: _sequence!.durationUs,
-                    onPlayPause: _togglePlayback,
-                    onPrevious: _playback!.previousClip,
-                    onNext: _playback!.nextClip,
-                    onFullscreen: _openFullscreen,
-                    onCaptureFrame: _capturePreviewFrame,
-                    previewResolutionDivisor: _previewResolutionDivisor,
-                    onPreviewResolutionChanged: (divisor) =>
-                        setState(() => _previewResolutionDivisor = divisor),
-                  ),
-                  Expanded(
-                    flex: 6,
-                    child: _TimelineArea(
-                      sequence: _sequence!,
-                      tracks: _tracks,
-                      clips: _clips,
-                      selectedClip: _selectedClip,
-                      selectedTrack: _selectedTrack,
-                      pixelsPerSecond: _pixelsPerSecond,
-                      snappingEnabled: _snappingEnabled,
-                      playheadUs: _playback!.playheadUs,
-                      engine: _timelineEngine,
-                      onSeek: _seek,
-                      onSelectClip: (clip) {
-                        setState(() {
-                          _selectedClip = _selectedClip?.id == clip.id
-                              ? null
-                              : clip;
-                          _selectedTrack = _tracks
-                              .where((track) => track.id == clip.trackId)
-                              .firstOrNull;
-                        });
-                      },
-                      onEditTextClip: _editTextClipFromTimeline,
-                      onSelectTrack: (track) => setState(() {
-                        _selectedTrack = track;
-                        _selectedClip = null;
-                      }),
-                      onTrackLongPress: _showTrackOptions,
-                      onClearSelection: () =>
-                          setState(() => _selectedClip = null),
-                      onMoveClip: _moveClip,
-                      onTrimClip: _trimClip,
-                      mediaAssets: _mediaAssets,
-                      onZoomChanged: (value) =>
-                          setState(() => _pixelsPerSecond = value),
-                      onAddTrack: _addTrack,
-                      onAddMedia: _addMediaToTrack,
-                      onAddText: _addTextToTrack,
-                      onAddEffect: _addEffectFromTrack,
-                      onClipAction: _handleClipAction,
-                      canPaste: _canPasteClipboard,
+                    _PlaybackControls(
+                      playback: _playback!,
+                      sequenceDurationUs: _sequence!.durationUs,
+                      onPlayPause: _togglePlayback,
+                      onPrevious: _playback!.previousClip,
+                      onNext: _playback!.nextClip,
+                      onFullscreen: _openFullscreen,
+                      onCaptureFrame: _capturePreviewFrame,
+                      previewResolutionDivisor: _previewResolutionDivisor,
+                      onPreviewResolutionChanged: (divisor) =>
+                          setState(() => _previewResolutionDivisor = divisor),
                     ),
-                  ),
-                  _EditingToolbar(
-                    selectedClip: _selectedClip,
-                    selectedTrack: _selectedTrack,
-                  ),
-                ],
-              ),
+                    Expanded(
+                      flex: 6,
+                      child: effectEditorSession != null
+                          ? EffectStackEditorSheet(
+                              initialEffects:
+                                  effectEditorSession.initialEffects,
+                              playbackController: _playback!,
+                              onPreviewChanged:
+                                  effectEditorSession.onPreviewChanged,
+                              onClose: _closeEffectEditor,
+                            )
+                          : _TimelineArea(
+                              sequence: _sequence!,
+                              tracks: _tracks,
+                              clips: _clips,
+                              selectedClip: _selectedClip,
+                              selectedTrack: _selectedTrack,
+                              pixelsPerSecond: _pixelsPerSecond,
+                              snappingEnabled: _snappingEnabled,
+                              playheadUs: _playback!.playheadUs,
+                              engine: _timelineEngine,
+                              onSeek: _seek,
+                              onSelectClip: (clip) {
+                                setState(() {
+                                  _selectedClip = _selectedClip?.id == clip.id
+                                      ? null
+                                      : clip;
+                                  _selectedTrack = _tracks
+                                      .where(
+                                        (track) => track.id == clip.trackId,
+                                      )
+                                      .firstOrNull;
+                                });
+                              },
+                              onEditTextClip: _editTextClipFromTimeline,
+                              onSelectTrack: (track) => setState(() {
+                                _selectedTrack = track;
+                                _selectedClip = null;
+                              }),
+                              onTrackLongPress: _showTrackOptions,
+                              onClearSelection: () =>
+                                  setState(() => _selectedClip = null),
+                              onMoveClip: _moveClip,
+                              onTrimClip: _trimClip,
+                              mediaAssets: _mediaAssets,
+                              onZoomChanged: (value) =>
+                                  setState(() => _pixelsPerSecond = value),
+                              onAddTrack: _addTrack,
+                              onAddMedia: _addMediaToTrack,
+                              onAddText: _addTextToTrack,
+                              onAddEffect: _addEffectFromTrack,
+                              onClipAction: _handleClipAction,
+                              canPaste: _canPasteClipboard,
+                            ),
+                    ),
+                    if (_effectEditorSession == null)
+                      _EditingToolbar(
+                        selectedClip: _selectedClip,
+                        selectedTrack: _selectedTrack,
+                      ),
+                  ],
+                ),
+        ),
       ),
     );
   }
@@ -1199,6 +1229,25 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     return false;
   }
 
+  void _openEffectEditor(_EffectEditorSession session) {
+    if (!mounted || _effectEditorSession != null) return;
+    setState(() => _effectEditorSession = session);
+  }
+
+  Future<void> _closeEffectEditor() async {
+    final session = _effectEditorSession;
+    if (session == null || _closingEffectEditor) return;
+    _closingEffectEditor = true;
+    try {
+      await session.onClose();
+    } finally {
+      _closingEffectEditor = false;
+      if (mounted && identical(_effectEditorSession, session)) {
+        setState(() => _effectEditorSession = null);
+      }
+    }
+  }
+
   Future<void> _chooseClipEffect(timeline.Clip clip) async {
     final before = _captureTimelineSnapshot();
     if (!clip.containsTimelinePosition(_playback?.playheadUs ?? 0)) {
@@ -1206,29 +1255,23 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       if (!mounted) return;
     }
     final initialEffects = CineRokEffectStack.decode(_effectsByClip[clip.id]);
-    try {
-      await showModalBottomSheet<void>(
-        context: context,
-        isScrollControlled: true,
-        showDragHandle: true,
-        backgroundColor: AppColors.surface,
-        builder: (_) => EffectStackEditorSheet(
-          initialEffects: initialEffects,
-          playbackController: _playback!,
-          onPreviewChanged: (effects) {
-            if (mounted) _previewAndQueueEffectSave(clip, effects);
-          },
-        ),
-      );
-      final saved = await _flushEffectAutosave();
-      if (!saved && before != null && mounted) {
-        await _restoreTimelineSnapshot(before);
-      } else if (_effectStateChanged(before)) {
-        _recordUndo(before);
-      }
-    } finally {
-      if (mounted) setState(() => _previewEffectsByClip.remove(clip.id));
-    }
+    _openEffectEditor(
+      _EffectEditorSession(
+        initialEffects: initialEffects,
+        onPreviewChanged: (effects) {
+          if (mounted) _previewAndQueueEffectSave(clip, effects);
+        },
+        onClose: () async {
+          final saved = await _flushEffectAutosave();
+          if (!saved && before != null && mounted) {
+            await _restoreTimelineSnapshot(before);
+          } else if (_effectStateChanged(before)) {
+            _recordUndo(before);
+          }
+          if (mounted) setState(() => _previewEffectsByClip.remove(clip.id));
+        },
+      ),
+    );
   }
 
   Future<void> _addEffectFromTrack(Track track, int timelineUs) async {
@@ -1380,66 +1423,61 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       }
     }
 
-    try {
-      await showModalBottomSheet<void>(
-        context: context,
-        isScrollControlled: true,
-        showDragHandle: true,
-        backgroundColor: AppColors.surface,
-        builder: (_) => EffectStackEditorSheet(
-          initialEffects: const [],
-          playbackController: _playback!,
-          onPreviewChanged: (previewEffects) {
-            if (!mounted) return;
-            latestEffects = previewEffects;
-            final preset = previewEffects.isEmpty
-                ? 'none'
-                : CineRokEffectStack.encode(previewEffects);
-            setState(() {
-              if (effectClipSaved) {
-                if (previewEffects.isEmpty) {
-                  _previewEffectsByClip.remove(effectClip.id);
-                } else {
-                  _previewEffectsByClip[effectClip.id] = preset;
-                }
-              } else if (previewClipId != null) {
-                final combined = [
-                  ...CineRokEffectStack.decode(_effectsByClip[previewClipId]),
-                  ...previewEffects,
-                ];
-                _previewEffectsByClip[previewClipId] =
-                    CineRokEffectStack.encode(combined);
+    _openEffectEditor(
+      _EffectEditorSession(
+        initialEffects: const [],
+        onPreviewChanged: (previewEffects) {
+          if (!mounted) return;
+          latestEffects = previewEffects;
+          final preset = previewEffects.isEmpty
+              ? 'none'
+              : CineRokEffectStack.encode(previewEffects);
+          setState(() {
+            if (effectClipSaved) {
+              if (previewEffects.isEmpty) {
+                _previewEffectsByClip.remove(effectClip.id);
+              } else {
+                _previewEffectsByClip[effectClip.id] = preset;
               }
-            });
-            if (previewEffects.isEmpty && !effectClipSaved) return;
-            saveTimer?.cancel();
-            saveTimer = Timer(
-              const Duration(milliseconds: 180),
-              () => unawaited(saveEffectsNow()),
-            );
-          },
-        ),
-      );
-    } finally {
-      isSheetOpen = false;
-      saveTimer?.cancel();
-      while (latestEffects.isNotEmpty &&
-          CineRokEffectStack.encode(latestEffects) != persistedPreset) {
-        final previousPreset = persistedPreset;
-        await saveEffectsNow();
-        await saveQueue;
-        if (persistedPreset == previousPreset) break;
-      }
-      if (mounted && previewClipId != null) {
-        setState(() => _previewEffectsByClip.remove(previewClipId));
-      }
-    }
-    if (!mounted) return;
-    if (effectClipSaved && latestEffects.isNotEmpty) {
-      _recordUndo(before);
-    } else if (effectClipSaved && before != null) {
-      await _restoreTimelineSnapshot(before);
-    }
+            } else if (previewClipId != null) {
+              final combined = [
+                ...CineRokEffectStack.decode(_effectsByClip[previewClipId]),
+                ...previewEffects,
+              ];
+              _previewEffectsByClip[previewClipId] = CineRokEffectStack.encode(
+                combined,
+              );
+            }
+          });
+          if (previewEffects.isEmpty && !effectClipSaved) return;
+          saveTimer?.cancel();
+          saveTimer = Timer(
+            const Duration(milliseconds: 180),
+            () => unawaited(saveEffectsNow()),
+          );
+        },
+        onClose: () async {
+          isSheetOpen = false;
+          saveTimer?.cancel();
+          while (latestEffects.isNotEmpty &&
+              CineRokEffectStack.encode(latestEffects) != persistedPreset) {
+            final previousPreset = persistedPreset;
+            await saveEffectsNow();
+            await saveQueue;
+            if (persistedPreset == previousPreset) break;
+          }
+          if (mounted && previewClipId != null) {
+            setState(() => _previewEffectsByClip.remove(previewClipId));
+          }
+          if (!mounted) return;
+          if (effectClipSaved && latestEffects.isNotEmpty) {
+            _recordUndo(before);
+          } else if (effectClipSaved && before != null) {
+            await _restoreTimelineSnapshot(before);
+          }
+        },
+      ),
+    );
   }
 
   Future<TextClipDraft?> _showTextClipEditor({
@@ -4169,6 +4207,18 @@ class _PendingEffectSave {
   final String clipId;
   final String trackId;
   final String preset;
+}
+
+class _EffectEditorSession {
+  const _EffectEditorSession({
+    required this.initialEffects,
+    required this.onPreviewChanged,
+    required this.onClose,
+  });
+
+  final List<CineRokEffectInstance> initialEffects;
+  final ValueChanged<List<CineRokEffectInstance>> onPreviewChanged;
+  final Future<void> Function() onClose;
 }
 
 class _ClipDragState {
