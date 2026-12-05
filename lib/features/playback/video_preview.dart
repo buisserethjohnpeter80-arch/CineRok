@@ -296,17 +296,19 @@ class _TextClipOverlay extends StatelessWidget {
             speed: value('speed', 0.5),
             direction: value('direction', 0),
             seed: value('seed', 1).round(),
+            algorithmVersion: effect.algorithmVersion,
+            parameters: parameters,
           );
           final redDistance =
               canvasSize.width *
               value('redOffset', 1.5).clamp(0, 5).toDouble() *
               0.01 *
-              motion.$3;
+              (1 + motion.$3);
           final blueDistance =
               canvasSize.width *
               value('blueOffset', 1.5).clamp(0, 5).toDouble() *
               0.01 *
-              motion.$3;
+              (1 + motion.$3);
           final noBackground = style.copyWith(backgroundColorValue: 0);
           result = Stack(
             fit: StackFit.expand,
@@ -398,33 +400,130 @@ double _textHash(int value) {
   required double speed,
   required double direction,
   required int seed,
+  required int algorithmVersion,
+  required Map<String, double> parameters,
 }) {
-  final phase = time * speed.clamp(0, 1) * 12 * math.pi * 2;
-  var angle = direction * math.pi / 180;
-  var amplitude = intensity.clamp(0, 1).toDouble();
+  final safeTime = time.isFinite ? math.max(0, time) : 0.0;
+  final safeIntensity = intensity.isFinite
+      ? intensity.clamp(0, 1).toDouble()
+      : 0.0;
+  final safeSpeed = speed.isFinite ? speed.clamp(0, 1).toDouble() : 0.0;
+  if (algorithmVersion < 2) {
+    final phase = safeTime * safeSpeed * 12 * math.pi * 2;
+    var angle = (direction.isFinite ? direction : 0) * math.pi / 180;
+    var amplitude = safeIntensity;
+    var radial = 0.0;
+    if (mode == 2 || mode == 6) {
+      radial = mode == 2 ? amplitude : amplitude * 0.15;
+      amplitude = 0;
+    } else if (mode == 1) {
+      final step = (safeTime * safeSpeed * 12).floor();
+      if (_textHash(seed ^ step) > 0.65) {
+        amplitude *= 0.4 + _textHash(seed ^ step ^ 9187) * 0.6;
+        angle += _textHash(seed ^ step ^ 127) * math.pi;
+      } else {
+        amplitude *= 0.05;
+      }
+    } else if (mode == 3) {
+      angle = math.pi / 2;
+    } else if (mode == 4) {
+      return (
+        safeIntensity * (0.7 * math.sin(phase) + 0.3 * math.sin(phase * 2.13)),
+        safeIntensity * 0.6 * math.sin(phase * 1.37),
+        0,
+      );
+    } else if (mode == 5) {
+      amplitude *= 0.5 - 0.5 * math.cos(phase);
+    } else if (mode == 7) {
+      angle += phase;
+    }
+    return (
+      amplitude * math.cos(angle),
+      amplitude * math.sin(angle),
+      1 + radial,
+    );
+  }
+
+  double parameter(
+    String name,
+    double fallback,
+    double minimum,
+    double maximum,
+  ) {
+    final raw = parameters[name] ?? fallback;
+    return (raw.isFinite ? raw : fallback).clamp(minimum, maximum).toDouble();
+  }
+
+  final phaseOffset = parameter('phase', 0, 0, 360) * math.pi / 180;
+  var angle = (direction.isFinite ? direction : 0) * math.pi / 180;
+  var amplitude = safeIntensity;
   var radial = 0.0;
-  if (mode == 1) angle = math.pi / 2;
-  if (mode == 2 || mode == 6) {
-    radial = mode == 2 ? amplitude : amplitude * 0.15;
+  if (mode == 0) {
+    angle += phaseOffset;
+  } else if (mode == 1) {
+    final frequency = parameter('burstFrequency', 8, 1, 30) * safeSpeed;
+    final period = frequency > 0.0001 ? 1 / frequency : 1.0;
+    final position = safeTime * frequency;
+    final step = safeSpeed > 0.0001 ? position.floor() : 0;
+    final probability = parameter('burstProbability', 30, 0, 100) / 100;
+    if (_textHash(seed ^ step) >= probability) return (0, 0, 0);
+    var attack = parameter('attack', 10, 0, 100) / 1000;
+    var hold = parameter('hold', 30, 0, 250) / 1000;
+    var recovery = parameter('recovery', 80, 1, 500) / 1000;
+    final total = attack + hold + recovery;
+    if (total > period && total > 0) {
+      final scale = period / total;
+      attack *= scale;
+      hold *= scale;
+      recovery *= scale;
+    }
+    final age = safeSpeed > 0.0001
+        ? (position % 1) / frequency
+        : attack + hold * 0.5;
+    var envelope = 0.0;
+    if (age < attack && attack > 0.000001) {
+      final t = age / attack;
+      envelope = t * t * (3 - 2 * t);
+    } else if (age < attack + hold) {
+      envelope = 1;
+    } else if (age < attack + hold + recovery) {
+      final t = (age - attack - hold) / recovery;
+      envelope = 1 - t * t * (3 - 2 * t);
+    }
+    final randomness = parameter('randomness', 50, 0, 100) / 100;
+    amplitude *=
+        envelope * (1 - _textHash(seed ^ step ^ 9187) * randomness * 0.35);
+    angle +=
+        phaseOffset +
+        (_textHash(seed ^ step ^ 127) * 2 - 1) * randomness * math.pi;
+  } else if (mode == 2) {
+    radial = safeIntensity;
     amplitude = 0;
   } else if (mode == 3) {
-    amplitude *= 0.5 - 0.5 * math.cos(phase);
+    angle = math.pi / 2 + phaseOffset;
   } else if (mode == 4) {
+    final phase = phaseOffset + safeTime * safeSpeed * 5 * 2 * math.pi;
+    final horizontal = parameter('shakeHorizontal', 70, 0, 100) / 100;
+    final vertical = parameter('shakeVertical', 60, 0, 100) / 100;
     return (
-      intensity * (0.7 * math.sin(phase) + 0.3 * math.sin(phase * 2.13)),
-      intensity * 0.6 * math.sin(phase * 1.37),
-      1,
+      safeIntensity *
+          horizontal *
+          (0.7 * math.sin(phase) + 0.3 * math.sin(phase * 2.13)),
+      safeIntensity * vertical * 0.6 * math.sin(phase * 1.37 + 0.37),
+      0,
     );
   } else if (mode == 5) {
-    final step = (time * speed * 12).floor();
-    if (_textHash(seed ^ step) > 0.65) {
-      amplitude *= 0.4 + _textHash(seed ^ step ^ 9187) * 0.6;
-      angle += _textHash(seed ^ step ^ 127) * math.pi;
-    } else {
-      amplitude *= 0.05;
-    }
+    final frequency = parameter('pulseFrequency', 1.2, 0.1, 8);
+    final minimum = parameter('pulseMinimum', 20, 0, 100) / 100;
+    final phase = phaseOffset + safeTime * frequency * safeSpeed * 2 * math.pi;
+    amplitude *= minimum + (1 - minimum) * (0.5 - 0.5 * math.cos(phase));
+  } else if (mode == 6) {
+    radial = safeIntensity * 0.15;
+    amplitude = 0;
   } else if (mode == 7) {
-    angle += phase;
+    final reverse = parameter('orbitDirection', 0, 0, 1) >= 0.5;
+    angle +=
+        phaseOffset + (reverse ? -1 : 1) * safeTime * safeSpeed * 2 * math.pi;
   }
   return (amplitude * math.cos(angle), amplitude * math.sin(angle), 1 + radial);
 }

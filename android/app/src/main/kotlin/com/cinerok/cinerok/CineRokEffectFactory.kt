@@ -6,10 +6,25 @@ import java.util.concurrent.atomic.AtomicReference
 internal object CineRokEffectFactory {
     fun create(
         effectStack: List<*>,
-        evaluateMotion: (Int, Double, Float, Float, Float, Int, FloatArray) -> Unit,
+        evaluateMotion: (Map<*, *>, Long, FloatArray) -> Unit,
         runtimeParameters: MutableMap<String, AtomicReference<Map<*, *>>>? = null,
+        effectTimeOffsetUs: () -> Long = { 0L },
+        effectTimeBaseUs: () -> Long = { 0L },
+        effectTimeScale: () -> Double = { 1.0 },
+        strictRgbRendering: Boolean = false,
     ): List<Effect> {
         val output = mutableListOf<Effect>()
+        fun effectLocalTimeUs(effectData: Map<*, *>, frameTimeUs: Long): Long {
+            val scale = effectTimeScale().takeIf { it.isFinite() }
+                ?.coerceAtLeast(0.0) ?: 1.0
+            val offsetUs = effectTimeOffsetUs().coerceAtLeast(0L)
+            val runtimeOffsetUs =
+                (effectData["runtimeTimeOffsetUs"] as? Number)?.toLong() ?: 0L
+            val clipTimeUs = ((frameTimeUs - offsetUs).coerceAtLeast(0L) * scale)
+                .toLong()
+            val effectLocalUs = (clipTimeUs - runtimeOffsetUs).coerceAtLeast(0L)
+            return effectLocalUs + effectTimeBaseUs().coerceAtLeast(0L)
+        }
         for (effectData in effectStack
             .filterIsInstance<Map<*, *>>()
             .sortedBy { (it["position"] as? Number)?.toInt() ?: 0 }
@@ -25,14 +40,11 @@ internal object CineRokEffectFactory {
                     output.add(
                         CineRokRgbSplitEffect(
                             effectData = effectState,
-                            motionAt = { mode, frameTimeUs, intensity, speed, direction, seed, motionOutput ->
+                            failOnRenderError = strictRgbRendering,
+                            motionAt = { currentData, frameTimeUs, motionOutput ->
                                 evaluateMotion(
-                                    mode,
-                                    frameTimeUs.coerceAtLeast(0L) / 1_000_000.0,
-                                    intensity,
-                                    speed,
-                                    direction,
-                                    seed,
+                                    currentData,
+                                    effectLocalTimeUs(currentData, frameTimeUs),
                                     motionOutput,
                                 )
                             },
@@ -48,6 +60,7 @@ internal object CineRokEffectFactory {
                 "FX003" -> output.add(
                     CineRokDigitalGlitchEffect(
                         effectData = effectState,
+                        timeAt = ::effectLocalTimeUs,
                     ),
                 )
             }

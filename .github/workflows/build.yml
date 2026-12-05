@@ -41,6 +41,8 @@ jobs:
           flutter-version: '3.47.7'
           cache: true
       - run: flutter pub get --enforce-lockfile
+      - name: Test shared RGB motion engine
+        run: c++ -std=c++17 -Wall -Wextra -Werror -Iandroid/app/src/main/cpp native_tests/rgb_motion_test.cpp -o /tmp/cinerok-rgb-motion-test && /tmp/cinerok-rgb-motion-test
       - run: flutter analyze lib test
       - run: flutter test
       - run: flutter build apk --release

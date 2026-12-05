@@ -58,6 +58,8 @@ private class CineRokEffectPreviewPlatformView(
     private var pendingEffectUpdate: Runnable? = null
     private var clipPath: String? = null
     private var clipType: String? = null
+    private val sourceInUs = AtomicReference(0L)
+    private val clipSpeed = AtomicReference(1.0)
     private var effectsJson: List<*> = emptyList<Any>()
     private var frameWidth = 1920
     private var frameHeight = 1080
@@ -158,6 +160,8 @@ private class CineRokEffectPreviewPlatformView(
     private fun configureClip(args: Map<*, *>) {
         clipPath = args["path"] as? String
         clipType = args["type"] as? String
+        sourceInUs.set((args["sourceInUs"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L)
+        clipSpeed.set(((args["speed"] as? Number)?.toDouble() ?: 1.0).coerceIn(0.25, 4.0))
         isActive = args["isActive"] as? Boolean ?: true
         effectsJson = args["effects"] as? List<*> ?: emptyList<Any>()
         previewResolutionDivisor = (args["previewResolutionDivisor"] as? Number)
@@ -197,24 +201,12 @@ private class CineRokEffectPreviewPlatformView(
         effects.addAll(
             CineRokEffectFactory.create(
                 effectStack = effectsJson,
-                evaluateMotion = { mode: Int,
-                                   time: Double,
-                                   intensity: Float,
-                                   speed: Float,
-                                   direction: Float,
-                                   seed: Int,
-                                   output: FloatArray ->
-                    activity.evaluateRGBMotionNativeInto(
-                        mode,
-                        time,
-                        intensity,
-                        speed,
-                        direction,
-                        seed,
-                        output,
-                    )
+                evaluateMotion = { effectData, timeUs, output ->
+                    activity.evaluateRgbMotionForEffect(effectData, timeUs, output)
                 },
                 runtimeParameters = effectParameterStates,
+                effectTimeOffsetUs = { sourceInUs.get() },
+                effectTimeScale = { 1.0 / clipSpeed.get() },
             ),
         )
         // Keep the platform view's output dimensions unchanged. Lower the
@@ -256,12 +248,15 @@ private class CineRokEffectPreviewPlatformView(
 
     private fun sync(args: Map<*, *>): Long? {
         val forceSeek = args["forceSeek"] as? Boolean ?: false
+        val nextSourceIn = (args["sourceInUs"] as? Number)?.toLong()?.coerceAtLeast(0L)
+        if (nextSourceIn != null) sourceInUs.set(nextSourceIn)
         lastSyncArgs = args.filterKeys { it != "forceSeek" }
         val targetUs = (args["sourcePositionUs"] as? Number)?.toLong()?.coerceAtLeast(0L)
             ?: return null
         val targetMs = targetUs / 1000L
         val isPlaying = args["isPlaying"] as? Boolean ?: false
         val speed = ((args["speed"] as? Number)?.toFloat() ?: 1f).coerceIn(0.25f, 4f)
+        clipSpeed.set(speed.toDouble())
         player.volume = ((args["volume"] as? Number)?.toFloat() ?: 1f)
             .coerceIn(0f, 1f)
         player.playbackParameters = androidx.media3.common.PlaybackParameters(speed)

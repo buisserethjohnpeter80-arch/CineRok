@@ -21,6 +21,21 @@ struct RGBMotion {
   float radial;
 };
 
+struct RGBMotionControls {
+  float randomness = 0.5f;
+  float burst_probability = 0.3f;
+  float burst_frequency = 8.0f;
+  float attack_seconds = 0.01f;
+  float hold_seconds = 0.03f;
+  float recovery_seconds = 0.08f;
+  float shake_horizontal = 0.7f;
+  float shake_vertical = 0.6f;
+  float pulse_minimum = 0.2f;
+  float pulse_frequency = 1.2f;
+  float phase_degrees = 0.0f;
+  float orbit_direction = 0.0f;
+};
+
 inline uint32_t hash32(uint32_t value) {
   value ^= value >> 16;
   value *= 0x7feb352dU;
@@ -32,6 +47,137 @@ inline uint32_t hash32(uint32_t value) {
 
 inline float random01(uint32_t value) {
   return static_cast<float>(hash32(value) >> 8) / 16777216.0f;
+}
+
+inline RGBMotion evaluateRGBMotionV2(
+    RGBMode mode,
+    double timeSeconds,
+    float intensity,
+    float speed,
+    float directionDegrees,
+    uint32_t seed,
+    const RGBMotionControls& inputControls) {
+  constexpr double kPi = 3.14159265358979323846;
+  constexpr double kUint32Range = 4294967296.0;
+  const auto safe = [](float value, float fallback) {
+    return std::isfinite(value) ? value : fallback;
+  };
+  if (!std::isfinite(timeSeconds)) timeSeconds = 0.0;
+  timeSeconds = std::max(0.0, timeSeconds);
+  intensity = std::clamp(safe(intensity, 0.0f), 0.0f, 1.0f);
+  speed = std::clamp(safe(speed, 0.0f), 0.0f, 1.0f);
+  directionDegrees = safe(directionDegrees, 0.0f);
+  RGBMotionControls controls = inputControls;
+  controls.randomness = std::clamp(safe(controls.randomness, 0.5f), 0.0f, 1.0f);
+  controls.burst_probability = std::clamp(safe(controls.burst_probability, 0.3f), 0.0f, 1.0f);
+  controls.burst_frequency = std::clamp(safe(controls.burst_frequency, 8.0f), 1.0f, 30.0f);
+  controls.attack_seconds = std::clamp(safe(controls.attack_seconds, 0.01f), 0.0f, 0.1f);
+  controls.hold_seconds = std::clamp(safe(controls.hold_seconds, 0.03f), 0.0f, 0.25f);
+  controls.recovery_seconds = std::clamp(safe(controls.recovery_seconds, 0.08f), 0.001f, 0.5f);
+  controls.shake_horizontal = std::clamp(safe(controls.shake_horizontal, 0.7f), 0.0f, 1.0f);
+  controls.shake_vertical = std::clamp(safe(controls.shake_vertical, 0.6f), 0.0f, 1.0f);
+  controls.pulse_minimum = std::clamp(safe(controls.pulse_minimum, 0.2f), 0.0f, 1.0f);
+  controls.pulse_frequency = std::clamp(safe(controls.pulse_frequency, 1.2f), 0.1f, 8.0f);
+  controls.phase_degrees = safe(controls.phase_degrees, 0.0f);
+  controls.orbit_direction = std::clamp(safe(controls.orbit_direction, 0.0f), 0.0f, 1.0f);
+  directionDegrees = std::fmod(directionDegrees, 360.0f);
+
+  const double phaseOffset = controls.phase_degrees * kPi / 180.0;
+  const double baseAngle = directionDegrees * kPi / 180.0;
+  float amplitude = intensity;
+  float radial = 0.0f;
+  double angle = baseAngle;
+
+  switch (mode) {
+    case RGBMode::Glitch: {
+      const double frequency = controls.burst_frequency * speed;
+      const double period = frequency > 0.0001 ? 1.0 / frequency : 1.0;
+      const double position = timeSeconds * frequency;
+      const double stepValue = speed > 0.0001 ? std::floor(position) : 0.0;
+      const uint32_t step = static_cast<uint32_t>(
+          std::fmod(stepValue, kUint32Range));
+      const float trigger = random01(seed ^ step);
+      if (trigger >= controls.burst_probability) return {0.0f, 0.0f, 0.0f};
+
+      double age = speed > 0.0001 ? std::fmod(position, 1.0) / frequency :
+          controls.attack_seconds + controls.hold_seconds * 0.5;
+      double attack = controls.attack_seconds;
+      double hold = controls.hold_seconds;
+      double recovery = controls.recovery_seconds;
+      const double total = attack + hold + recovery;
+      if (total > period && total > 0.0) {
+        const double scale = period / total;
+        attack *= scale;
+        hold *= scale;
+        recovery *= scale;
+      }
+      float envelope = 0.0f;
+      if (age < attack && attack > 0.000001) {
+        const float t = static_cast<float>(age / attack);
+        envelope = t * t * (3.0f - 2.0f * t);
+      } else if (age < attack + hold) {
+        envelope = 1.0f;
+      } else if (age < attack + hold + recovery) {
+        const float t = static_cast<float>((age - attack - hold) / recovery);
+        envelope = 1.0f - t * t * (3.0f - 2.0f * t);
+      }
+      const float randomMagnitude = random01(seed ^ step ^ 9187U);
+      // Keep the animated displacement bounded by the selected intensity.
+      // Randomness can reduce a burst, but must never amplify beyond 100%.
+      const float magnitude = envelope *
+          (1.0f - randomMagnitude * controls.randomness * 0.35f);
+      const float randomAngle = random01(seed ^ step ^ 127U);
+      angle += phaseOffset + (randomAngle * 2.0f - 1.0f) *
+          controls.randomness * static_cast<float>(kPi);
+      amplitude *= magnitude;
+      break;
+    }
+    case RGBMode::Radial:
+      radial = intensity;
+      amplitude = 0.0f;
+      break;
+    case RGBMode::Vertical:
+      angle = kPi / 2.0 + phaseOffset;
+      break;
+    case RGBMode::Shake: {
+      // Keep the highest harmonic below the Nyquist limit at 24 fps.
+      const double frequency = speed * 5.0;
+      const double phase = phaseOffset + timeSeconds * frequency * 2.0 * kPi;
+      return {
+          intensity * controls.shake_horizontal * static_cast<float>(
+              0.7 * std::sin(phase) + 0.3 * std::sin(phase * 2.13)),
+          intensity * controls.shake_vertical * static_cast<float>(
+              0.6 * std::sin(phase * 1.37 + 0.37)),
+          0.0f,
+      };
+    }
+    case RGBMode::Pulse: {
+      const double phase = phaseOffset + timeSeconds *
+          controls.pulse_frequency * speed * 2.0 * kPi;
+      const float pulse = static_cast<float>(0.5 - 0.5 * std::cos(phase));
+      amplitude *= controls.pulse_minimum + (1.0f - controls.pulse_minimum) * pulse;
+      break;
+    }
+    case RGBMode::Cinema:
+      radial = intensity * 0.15f;
+      amplitude = 0.0f;
+      break;
+    case RGBMode::Orbit: {
+      const double sign = controls.orbit_direction < 0.5f ? 1.0 : -1.0;
+      angle += phaseOffset + sign * timeSeconds * speed * 2.0 * kPi;
+      break;
+    }
+    case RGBMode::Classic:
+    default:
+      angle += phaseOffset;
+      break;
+  }
+
+  return {
+      amplitude * static_cast<float>(std::cos(angle)),
+      amplitude * static_cast<float>(std::sin(angle)),
+      radial,
+  };
 }
 
 inline RGBMotion evaluateRGBMotion(

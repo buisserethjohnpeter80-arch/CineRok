@@ -26,6 +26,7 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
   late List<CineRokEffectInstance> _effects;
   int? _selectedIndex;
   bool _isAdjusting = false;
+  bool _advancedRgb = false;
 
   @override
   void initState() {
@@ -289,6 +290,7 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
   }
 
   Widget _settings(CineRokEffectInstance effect, EffectDefinition definition) {
+    if (effect.effectId == 'FX001') return _rgbSettings(effect, definition);
     final rgbMode = effect.effectId == 'FX001'
         ? RGBModePreset.fromIndex(effect.parameters['mode'])
         : null;
@@ -337,6 +339,124 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
     );
   }
 
+  Widget _rgbSettings(
+    CineRokEffectInstance effect,
+    EffectDefinition definition,
+  ) {
+    final mode = RGBModePreset.fromIndex(effect.parameters['mode']);
+    final dynamicMode = mode.motionClass == EffectMotionClass.dynamicEffect;
+    final controls = _advancedRgb
+        ? switch (mode.name) {
+            'Glitch' => const [
+              'redOffset',
+              'blueOffset',
+              'randomness',
+              'burstProbability',
+              'burstFrequency',
+              'attack',
+              'hold',
+              'recovery',
+              'seed',
+              'edgeMode',
+            ],
+            'Radial' => const [
+              'redOffset',
+              'blueOffset',
+              'radialCenterX',
+              'radialCenterY',
+              'falloff',
+              'edgeMode',
+            ],
+            'Vertical' => const [
+              'redOffset',
+              'blueOffset',
+              'phase',
+              'edgeMode',
+            ],
+            'Shake' => const [
+              'redOffset',
+              'blueOffset',
+              'shakeHorizontal',
+              'shakeVertical',
+              'phase',
+              'edgeMode',
+            ],
+            'Pulse' => const [
+              'redOffset',
+              'blueOffset',
+              'pulseMinimum',
+              'pulseFrequency',
+              'phase',
+              'edgeMode',
+            ],
+            'Cinema' => const [
+              'redOffset',
+              'blueOffset',
+              'radialCenterX',
+              'radialCenterY',
+              'falloff',
+              'edgeMode',
+            ],
+            'Orbit' => const [
+              'redOffset',
+              'blueOffset',
+              'orbitDirection',
+              'phase',
+              'edgeMode',
+            ],
+            _ => const ['redOffset', 'blueOffset', 'edgeMode'],
+          }
+        : const <String>[];
+    final byKey = {for (final p in definition.parameters) p.key: p};
+
+    return ListView(
+      children: [
+        _parameterControl(effect, byKey['mode']!),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Row(
+            children: [
+              const Text('Controls'),
+              const Spacer(),
+              ChoiceChip(
+                label: const Text('Basic'),
+                selected: !_advancedRgb,
+                onSelected: (_) => setState(() => _advancedRgb = false),
+              ),
+              const SizedBox(width: 6),
+              ChoiceChip(
+                label: const Text('Advanced'),
+                selected: _advancedRgb,
+                onSelected: (_) => setState(() => _advancedRgb = true),
+              ),
+            ],
+          ),
+        ),
+        _parameterControl(effect, byKey['intensity']!),
+        if (!const {
+          'Radial',
+          'Vertical',
+          'Shake',
+          'Cinema',
+        }.contains(mode.name))
+          _parameterControl(effect, byKey['direction']!),
+        if (dynamicMode) _parameterControl(effect, byKey['speed']!),
+        if (_advancedRgb)
+          for (final key in controls) _parameterControl(effect, byKey[key]!),
+        _slider(
+          title: 'Mix',
+          value: effect.mix,
+          minimum: 0,
+          maximum: 1,
+          divisions: 100,
+          suffix: '%',
+          displayValue: '${(effect.mix * 100).round()}%',
+          onChanged: (value) => _update(effect.copyWith(mix: value)),
+        ),
+      ],
+    );
+  }
+
   Widget _parameterControl(
     CineRokEffectInstance effect,
     EffectParameterDefinition parameter,
@@ -368,6 +488,10 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
           ],
           onChanged: (next) {
             if (next == null) return;
+            if (effect.effectId == 'FX001' && parameter.key == 'mode') {
+              _updateRgbMode(effect, next);
+              return;
+            }
             _update(
               effect.copyWith(
                 parameters: {...effect.parameters, parameter.key: next},
@@ -397,6 +521,15 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
         ),
       ),
     );
+  }
+
+  void _updateRgbMode(CineRokEffectInstance effect, double nextMode) {
+    final mode = RGBModePreset.fromIndex(nextMode).name;
+    final parameters = {...effect.parameters, 'mode': nextMode};
+    if (mode == 'Vertical') parameters['direction'] = 90;
+    if (mode == 'Radial') parameters['falloff'] = 1.5;
+    if (mode == 'Cinema') parameters['falloff'] = 2.5;
+    _update(effect.copyWith(parameters: parameters));
   }
 
   Widget _slider({

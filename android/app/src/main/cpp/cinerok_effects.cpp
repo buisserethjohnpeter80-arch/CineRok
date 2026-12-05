@@ -71,3 +71,33 @@ Java_com_cinerok_cinerok_MainActivity_evaluateRGBMotionNativeInto(
   const jfloat values[] = {motion.x, motion.y, motion.radial};
   env->SetFloatArrayRegion(output, 0, 3, values);
 }
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_cinerok_cinerok_MainActivity_evaluateRGBMotionV2NativeInto(
+    JNIEnv* env, jobject, jint mode, jdouble time_seconds, jfloat intensity,
+    jfloat speed, jfloat direction_degrees, jint seed, jfloat randomness,
+    jfloat burst_probability, jfloat burst_frequency, jfloat attack_seconds,
+    jfloat hold_seconds, jfloat recovery_seconds, jfloat shake_horizontal,
+    jfloat shake_vertical, jfloat pulse_minimum, jfloat pulse_frequency,
+    jfloat phase_degrees, jfloat orbit_direction, jfloatArray output) {
+  if (output == nullptr || env->GetArrayLength(output) < 3) return;
+  const auto safe_mode = static_cast<RGBMode>(std::clamp(mode, 0, 7));
+  RGBMotionControls controls;
+  controls.randomness = randomness;
+  controls.burst_probability = burst_probability;
+  controls.burst_frequency = burst_frequency;
+  controls.attack_seconds = attack_seconds;
+  controls.hold_seconds = hold_seconds;
+  controls.recovery_seconds = recovery_seconds;
+  controls.shake_horizontal = shake_horizontal;
+  controls.shake_vertical = shake_vertical;
+  controls.pulse_minimum = pulse_minimum;
+  controls.pulse_frequency = pulse_frequency;
+  controls.phase_degrees = phase_degrees;
+  controls.orbit_direction = orbit_direction;
+  const RGBMotion motion = evaluateRGBMotionV2(
+      safe_mode, time_seconds, intensity, speed, direction_degrees,
+      static_cast<uint32_t>(seed), controls);
+  const jfloat values[] = {motion.x, motion.y, motion.radial};
+  env->SetFloatArrayRegion(output, 0, 3, values);
+}

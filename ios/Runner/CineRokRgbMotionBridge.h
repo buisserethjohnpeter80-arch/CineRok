@@ -1,0 +1,40 @@
+#ifndef CINEROK_RGB_MOTION_BRIDGE_H
+#define CINEROK_RGB_MOTION_BRIDGE_H
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct CineRokRgbMotion {
+  float x;
+  float y;
+  float radial;
+} CineRokRgbMotion;
+
+void cinerokEvaluateRgbMotion(
+    int mode,
+    double timeSeconds,
+    float intensity,
+    float speed,
+    float directionDegrees,
+    int seed,
+    int algorithmVersion,
+    float randomness,
+    float burstProbability,
+    float burstFrequency,
+    float attackSeconds,
+    float holdSeconds,
+    float recoverySeconds,
+    float shakeHorizontal,
+    float shakeVertical,
+    float pulseMinimum,
+    float pulseFrequency,
+    float phaseDegrees,
+    float orbitDirection,
+    CineRokRgbMotion* output);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

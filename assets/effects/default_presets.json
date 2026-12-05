@@ -5,7 +5,7 @@
       "id": "FX001",
       "name": "RGB Split",
       "category": "Distortion",
-      "algorithmVersion": 1,
+      "algorithmVersion": 2,
       "mix": 1.0,
       "modes": [
         { "name": "Classic", "motion": "static" },
@@ -24,7 +24,23 @@
         "blueOffset": { "default": 1.5, "min": 0.0, "max": 5.0, "unit": "%" },
         "direction": { "default": 0.0, "min": 0.0, "max": 360.0, "unit": "degrees" },
         "speed": { "default": 0.5, "min": 0.0, "max": 1.0 },
-        "seed": { "default": 1, "min": 0, "max": 9999 }
+        "seed": { "default": 1, "min": 0, "max": 9999 },
+        "radialCenterX": { "default": 50.0, "min": 0.0, "max": 100.0, "unit": "%" },
+        "radialCenterY": { "default": 50.0, "min": 0.0, "max": 100.0, "unit": "%" },
+        "falloff": { "default": 1.5, "min": 0.1, "max": 4.0 },
+        "randomness": { "default": 50.0, "min": 0.0, "max": 100.0, "unit": "%" },
+        "burstProbability": { "default": 30.0, "min": 0.0, "max": 100.0, "unit": "%" },
+        "burstFrequency": { "default": 8.0, "min": 1.0, "max": 30.0, "unit": "Hz" },
+        "attack": { "default": 10.0, "min": 0.0, "max": 100.0, "unit": "ms" },
+        "hold": { "default": 30.0, "min": 0.0, "max": 250.0, "unit": "ms" },
+        "recovery": { "default": 80.0, "min": 1.0, "max": 500.0, "unit": "ms" },
+        "shakeHorizontal": { "default": 70.0, "min": 0.0, "max": 100.0, "unit": "%" },
+        "shakeVertical": { "default": 60.0, "min": 0.0, "max": 100.0, "unit": "%" },
+        "pulseMinimum": { "default": 20.0, "min": 0.0, "max": 100.0, "unit": "%" },
+        "pulseFrequency": { "default": 1.2, "min": 0.1, "max": 8.0, "unit": "Hz" },
+        "phase": { "default": 0.0, "min": 0.0, "max": 360.0, "unit": "degrees" },
+        "orbitDirection": { "default": 0, "min": 0, "max": 1, "options": ["Clockwise", "Counterclockwise"] },
+        "edgeMode": { "default": 1, "min": 0, "max": 1, "options": ["Clamp", "Mirror"] }
       }
     },
     {

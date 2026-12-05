@@ -21,7 +21,8 @@ import kotlin.math.sqrt
 @OptIn(UnstableApi::class)
 internal class CineRokRgbSplitEffect(
     private val effectData: AtomicReference<Map<*, *>>,
-    private val motionAt: (Int, Long, Float, Float, Float, Int, FloatArray) -> Unit,
+    private val motionAt: (Map<*, *>, Long, FloatArray) -> Unit,
+    private val failOnRenderError: Boolean,
 ) : GlEffect {
     private val motionFailureLogged = AtomicBoolean(false)
     private val motionOutput = FloatArray(3)
@@ -31,21 +32,18 @@ internal class CineRokRgbSplitEffect(
             context,
             useHdr,
             R.raw.cinerok_rgb_split_es2,
-            fallbackFragmentShaderId = R.raw.cinerok_passthrough_es2,
+            fallbackFragmentShaderId = if (failOnRenderError) null else R.raw.cinerok_passthrough_es2,
             fallbackEffectName = "RGB Split",
         ) { program, timeUs, width, height ->
             val data = effectData.get()
             val parameters = data["parameters"] as? Map<*, *> ?: emptyMap<Any, Any>()
-            fun parameter(name: String, default: Float): Float =
-                (parameters[name] as? Number)?.toFloat() ?: default
-            val mode = parameter("mode", 0f).toInt().coerceIn(0, 7)
-            val intensity = (parameter("intensity", 65f) / 100f).coerceIn(0f, 1f)
-            val speed = parameter("speed", 0.5f).coerceIn(0f, 1f)
-            val direction = parameter("direction", 0f)
-            val seed = parameter("seed", 1f).toInt().coerceAtLeast(0)
+            fun parameter(name: String, default: Float, minimum: Float, maximum: Float): Float {
+                val value = (parameters[name] as? Number)?.toFloat() ?: default
+                return (if (value.isFinite()) value else default).coerceIn(minimum, maximum)
+            }
             val motion = try {
                 motionOutput.fill(0f)
-                motionAt(mode, timeUs, intensity, speed, direction, seed, motionOutput)
+                motionAt(data, timeUs, motionOutput)
                 motionOutput.takeIf { values -> values.all { it.isFinite() } }
             } catch (error: Exception) {
                 logMotionFailure(error)
@@ -57,23 +55,45 @@ internal class CineRokRgbSplitEffect(
             if (motion == null && motionOutput.any { !it.isFinite() }) {
                 logMotionFailure(IllegalStateException("C++ returned invalid RGB motion values"))
             }
+            if (motion == null && failOnRenderError) {
+                throw VideoFrameProcessingException(
+                    IllegalStateException("RGB Split could not calculate frame motion"),
+                )
+            }
             program.setFloatUniform("uMotionX", motion?.get(0) ?: 0f)
             program.setFloatUniform("uMotionY", motion?.get(1) ?: 0f)
             program.setFloatUniform("uRadial", motion?.get(2) ?: 0f)
-            program.setFloatUniform("uRedOffset", parameter("redOffset", 1.5f).coerceIn(0f, 5f))
-            program.setFloatUniform("uBlueOffset", parameter("blueOffset", 1.5f).coerceIn(0f, 5f))
-            program.setFloatUniform("uAspect", width.toFloat() / max(height, 1))
+            program.setFloatUniform("uRedOffset", parameter("redOffset", 1.5f, 0f, 5f))
+            program.setFloatUniform("uBlueOffset", parameter("blueOffset", 1.5f, 0f, 5f))
+            val aspect = width.toFloat() / max(height, 1)
+            val algorithmVersion = (data["algorithmVersion"] as? Number)?.toInt() ?: 1
+            val centerX = parameter("radialCenterX", 50f, 0f, 100f) / 100f
+            val centerY = parameter("radialCenterY", 50f, 0f, 100f) / 100f
+            val farthestX = max(centerX, 1f - centerX)
+            val farthestY = max(centerY, 1f - centerY) / max(aspect, 0.00001f)
+            val radialReference = kotlin.math.sqrt(farthestX * farthestX + farthestY * farthestY)
+            program.setFloatUniform("uAspect", aspect)
+            program.setFloatUniform("uAlgorithmVersion", algorithmVersion.toFloat())
+            program.setFloatUniform("uRadialCenterX", centerX)
+            program.setFloatUniform("uRadialCenterY", centerY)
+            program.setFloatUniform("uRadialReference", radialReference.coerceAtLeast(0.00001f))
+            program.setFloatUniform("uFalloff", parameter("falloff", 1.5f, 0.1f, 4f))
+            val edgeMode = if (algorithmVersion < 2) 0f else parameter("edgeMode", 1f, 0f, 1f)
+            program.setFloatUniform("uEdgeMode", edgeMode)
             // A failed native motion calculation must leave the source frame visible.
             val mix = ((data["mix"] as? Number)?.toFloat() ?: 1f).coerceIn(0f, 1f)
             program.setFloatUniform("uMix", if (motion == null) 0f else mix)
         }
     } catch (error: VideoFrameProcessingException) {
+        if (failOnRenderError) throw error
         Log.e(TAG, "RGB Split shader initialization failed; using original video frames", error)
         identityRgbEffect.toGlShaderProgram(context, useHdr)
     } catch (error: RuntimeException) {
+        if (failOnRenderError) throw error
         Log.e(TAG, "RGB Split setup failed; using original video frames", error)
         identityRgbEffect.toGlShaderProgram(context, useHdr)
     } catch (error: GlUtil.GlException) {
+        if (failOnRenderError) throw error
         Log.e(TAG, "RGB Split GL setup failed; using original video frames", error)
         identityRgbEffect.toGlShaderProgram(context, useHdr)
     }
@@ -165,6 +185,7 @@ internal class CineRokGaussianBlurEffect(
 @OptIn(UnstableApi::class)
 internal class CineRokDigitalGlitchEffect(
     private val effectData: AtomicReference<Map<*, *>>,
+    private val timeAt: (Map<*, *>, Long) -> Long,
 ) : GlEffect {
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = try {
         CineRokShaderProgram(
@@ -178,7 +199,10 @@ internal class CineRokDigitalGlitchEffect(
             val parameters = data["parameters"] as? Map<*, *> ?: emptyMap<Any, Any>()
             fun parameter(name: String, default: Float): Float =
                 (parameters[name] as? Number)?.toFloat() ?: default
-            program.setFloatUniform("uTimeSeconds", timeUs.coerceAtLeast(0L) / 1_000_000f)
+            program.setFloatUniform(
+                "uTimeSeconds",
+                timeAt(data, timeUs).coerceAtLeast(0L) / 1_000_000f,
+            )
             program.setFloatUniform("uIntensity", (parameter("intensity", 35f) / 100f).coerceIn(0f, 1f))
             program.setFloatUniform("uFrequency", parameter("frequency", 8f).coerceIn(1f, 30f))
             program.setFloatUniform("uSliceSize", parameter("sliceSize", 8f).coerceIn(1f, 25f))

@@ -34,24 +34,61 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
     qos: .userInitiated
   )
   private static let rgbSplitKernel = CIKernel(source: """
+    vec2 cinerokMirrorUV(vec2 uv) {
+      return vec2(1.0) - abs(mod(uv, vec2(2.0)) - vec2(1.0));
+    }
     kernel vec4 cinerokRgbSplit(sampler source, float motionX, float motionY,
         float radial, float redOffset, float blueOffset, float mixAmount,
-        float originX, float originY, float imageWidth, float imageHeight) {
+        float originX, float originY, float imageWidth, float imageHeight,
+        float algorithmVersion, float centerX, float centerY, float falloff,
+        float edgeMode, float radialReference) {
       vec2 p = destCoord();
       vec2 direction = vec2(motionX, motionY);
       float aspect = imageWidth / max(imageHeight, 1.0);
       if (radial > 0.0) {
-        vec2 center = vec2(originX + imageWidth * 0.5,
-                           originY + imageHeight * 0.5);
-        vec2 delta = p - center;
-        delta.y = delta.y / max(aspect, 0.0001);
-        float distanceFromCenter = length(delta);
-        direction = distanceFromCenter > 0.0001
-            ? normalize(delta) * radial
-            : vec2(0.0);
+        if (algorithmVersion >= 2.0) {
+          vec2 center = vec2(originX + imageWidth * clamp(centerX, 0.0, 1.0),
+                             originY + imageHeight * clamp(centerY, 0.0, 1.0));
+          vec2 scale = vec2(1.0, 1.0 / max(aspect, 0.00001));
+          vec2 delta = ((p - center) / vec2(max(imageWidth, 1.0), max(imageHeight, 1.0))) * scale;
+          float distanceFromCenter = length(delta);
+          float normalizedDistance = clamp(
+              distanceFromCenter / max(radialReference, 0.00001), 0.0, 1.0);
+          vec2 radialDirection = delta / max(distanceFromCenter, 0.00001);
+          float radialEnvelope = pow(normalizedDistance, max(falloff, 0.1));
+          direction = radialDirection * radialEnvelope * radial;
+        } else {
+          vec2 center = vec2(originX + imageWidth * 0.5,
+                             originY + imageHeight * 0.5);
+          vec2 delta = p - center;
+          delta.y = delta.y / max(aspect, 0.0001);
+          float distanceFromCenter = length(delta);
+          direction = distanceFromCenter > 0.0001
+              ? normalize(delta) * radial
+              : vec2(0.0);
+        }
       }
-      vec2 redPoint = p + direction * vec2(redOffset, redOffset * aspect);
-      vec2 bluePoint = p - direction * vec2(blueOffset, blueOffset * aspect);
+      vec2 legacyScale = algorithmVersion < 2.0 ? vec2(1.0, aspect) : vec2(1.0);
+      vec2 redPoint = p + direction * legacyScale * redOffset;
+      vec2 bluePoint = p - direction * legacyScale * blueOffset;
+      vec2 minSamplePoint = vec2(originX, originY) + vec2(0.5);
+      vec2 maxSamplePoint = vec2(originX, originY)
+          + vec2(max(imageWidth, 1.0), max(imageHeight, 1.0)) - vec2(0.5);
+      if (algorithmVersion >= 2.0 && edgeMode >= 0.5) {
+        vec2 redLocal = (redPoint - vec2(originX, originY))
+            / vec2(max(imageWidth, 1.0), max(imageHeight, 1.0));
+        vec2 blueLocal = (bluePoint - vec2(originX, originY))
+            / vec2(max(imageWidth, 1.0), max(imageHeight, 1.0));
+        redPoint = vec2(originX, originY) + cinerokMirrorUV(redLocal)
+            * vec2(imageWidth, imageHeight);
+        bluePoint = vec2(originX, originY) + cinerokMirrorUV(blueLocal)
+            * vec2(imageWidth, imageHeight);
+          redPoint = clamp(redPoint, minSamplePoint, maxSamplePoint);
+          bluePoint = clamp(bluePoint, minSamplePoint, maxSamplePoint);
+      } else {
+        redPoint = clamp(redPoint, minSamplePoint, maxSamplePoint);
+        bluePoint = clamp(bluePoint, minSamplePoint, maxSamplePoint);
+      }
       vec4 original = sample(source, samplerTransform(source, p));
       float red = sample(source, samplerTransform(source, redPoint)).r;
       float blue = sample(source, samplerTransform(source, bluePoint)).b;
@@ -457,23 +494,24 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
     }
 
     let videoComposition = AVMutableVideoComposition(asset: composition) { request in
-      var image = request.sourceImage
-      let timeUs = Int64(CMTimeGetSeconds(request.compositionTime) * 1_000_000)
-      let activeClip = renderClips
-        .filter {
-          ($0["_startUs"] as? Int64 ?? 0) <= timeUs &&
-          ($0["_endUs"] as? Int64 ?? 0) > timeUs
-        }
-        .sorted { ($0["_trackOrder"] as? Int ?? 0) > ($1["_trackOrder"] as? Int ?? 0) }
-        .first
-      let clipStartUs = activeClip?["_startUs"] as? Int64 ?? timeUs
-      let clipTimeSeconds = Double(max(0, timeUs - clipStartUs)) / 1_000_000
-      let effectStack = activeClip?["effects"] as? [[String: Any]] ?? []
-      image = self.applyEffectStack(
-        image,
-        effects: effectStack,
-        timeSeconds: clipTimeSeconds
-      )
+      do {
+        var image = request.sourceImage
+        let timeUs = Int64(CMTimeGetSeconds(request.compositionTime) * 1_000_000)
+        let activeClip = renderClips
+          .filter {
+            ($0["_startUs"] as? Int64 ?? 0) <= timeUs &&
+            ($0["_endUs"] as? Int64 ?? 0) > timeUs
+          }
+          .sorted { ($0["_trackOrder"] as? Int ?? 0) > ($1["_trackOrder"] as? Int ?? 0) }
+          .first
+        let clipStartUs = activeClip?["_startUs"] as? Int64 ?? timeUs
+        let clipTimeSeconds = Double(max(0, timeUs - clipStartUs)) / 1_000_000
+        let effectStack = activeClip?["effects"] as? [[String: Any]] ?? []
+        image = try self.applyEffectStack(
+          image,
+          effects: effectStack,
+          timeSeconds: clipTimeSeconds
+        )
       let activeEffect = activeClip?["effect"] as? String ?? "none"
       switch activeEffect {
       case "noir":
@@ -515,7 +553,7 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
         guard timeUs >= startUs && timeUs < endUs else { continue }
         let localSeconds = Double(timeUs - startUs) / 1_000_000
         let effects = clip["effects"] as? [[String: Any]] ?? []
-        let effectedText = self.applyEffectStack(
+        let effectedText = try self.applyEffectStack(
           textOverlay.image,
           effects: effects,
           timeSeconds: localSeconds
@@ -528,13 +566,16 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
         let endUs = (effectClip["timelineEndUs"] as? NSNumber)?.int64Value ?? 0
         guard timeUs >= startUs && timeUs < endUs else { continue }
         let effects = effectClip["effects"] as? [[String: Any]] ?? []
-        image = self.applyEffectStack(
+        image = try self.applyEffectStack(
           image,
           effects: effects,
           timeSeconds: Double(timeUs - startUs) / 1_000_000
         )
       }
-      request.finish(with: image, context: nil)
+        request.finish(with: image, context: nil)
+      } catch {
+        request.finish(with: error)
+      }
     }
     videoComposition.renderSize = canvas
     videoComposition.frameDuration = CMTime(value: 1, timescale: Int32(frameRate))
@@ -578,7 +619,7 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
     _ source: CIImage,
     effects: [[String: Any]],
     timeSeconds: Double
-  ) -> CIImage {
+  ) throws -> CIImage {
     var image = source
     let extent = source.extent
     let width = Double(extent.width)
@@ -591,6 +632,8 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
     }) {
       if (effect["enabled"] as? Bool) == false { continue }
       let parameters = effect["parameters"] as? [String: Any] ?? [:]
+      let runtimeOffsetUs = (effect["runtimeTimeOffsetUs"] as? NSNumber)?.doubleValue ?? 0
+      let effectTimeSeconds = max(0, timeSeconds - runtimeOffsetUs / 1_000_000)
       func value(_ key: String, _ fallback: Double) -> Double {
         (parameters[key] as? NSNumber)?.doubleValue ?? fallback
       }
@@ -599,24 +642,45 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
 
       switch effect["effectId"] as? String {
       case "FX001":
-        guard let kernel = Self.rgbSplitKernel else { continue }
+        guard let kernel = Self.rgbSplitKernel else {
+          throw NSError(
+            domain: "CineRokFX001",
+            code: 1,
+            userInfo: [NSLocalizedDescriptionKey: "RGB Split could not initialize its video renderer."]
+          )
+        }
         let mode = Int(max(0, min(7, value("mode", 0))))
         let intensity = Float(max(0, min(1, value("intensity", 65) / 100)))
         let speed = Float(max(0, min(1, value("speed", 0.5))))
         let direction = Float(value("direction", 0))
         let seed = UInt32(max(0, min(9999, value("seed", 1))))
+        let algorithmVersion = (effect["algorithmVersion"] as? NSNumber)?.intValue ?? 1
         let motion = evaluateRGBMotion(
           mode: mode,
-          time: timeSeconds,
+          time: effectTimeSeconds,
           intensity: intensity,
           speed: speed,
           direction: direction,
-          seed: seed
+          seed: seed,
+          algorithmVersion: algorithmVersion,
+          parameters: parameters
         )
         let redShift = width * max(0, min(5, value("redOffset", 1.5))) * 0.01
         let blueShift = width * max(0, min(5, value("blueOffset", 1.5))) * 0.01
         let roi = max(redShift, blueShift) * max(1, abs(Double(motion.x)) + abs(Double(motion.y)))
-        if let output = kernel.apply(
+        let centerX = max(0, min(100, value("radialCenterX", 50))) / 100
+        let centerY = max(0, min(100, value("radialCenterY", 50))) / 100
+        let farthestX = max(centerX, 1 - centerX)
+        let aspect = width / max(height, 1)
+        let farthestY = max(centerY, 1 - centerY) / max(aspect, 0.00001)
+        let radialReference = sqrt(farthestX * farthestX + farthestY * farthestY)
+        let edgeMode = algorithmVersion >= 2
+            ? max(0, min(1, value("edgeMode", 1)))
+            : 0
+        guard intensity > 0.0001,
+              abs(motion.x) + abs(motion.y) + abs(motion.radial) > 0.0001,
+              redShift > 0.0001 || blueShift > 0.0001 else { continue }
+        guard let output = kernel.apply(
           extent: extent,
           roiCallback: { _, rect in rect.insetBy(dx: -roi, dy: -roi) },
           arguments: [
@@ -625,10 +689,18 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
             NSNumber(value: redShift), NSNumber(value: blueShift), NSNumber(value: mixAmount),
             NSNumber(value: Double(extent.origin.x)), NSNumber(value: Double(extent.origin.y)),
             NSNumber(value: width), NSNumber(value: height),
+            NSNumber(value: algorithmVersion), NSNumber(value: centerX), NSNumber(value: centerY),
+            NSNumber(value: max(0.1, min(4, value("falloff", 1.5)))),
+            NSNumber(value: edgeMode), NSNumber(value: radialReference),
           ]
-        ) {
-          image = output.cropped(to: extent)
+        ) else {
+          throw NSError(
+            domain: "CineRokFX001",
+            code: 2,
+            userInfo: [NSLocalizedDescriptionKey: "RGB Split could not render a video frame."]
+          )
         }
+        image = output.cropped(to: extent)
 
       case "FX002":
         let radius = max(0, min(30, value("radius", 8))) * outputScale * mixAmount
@@ -653,7 +725,7 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
           roiCallback: { _, rect in rect.insetBy(dx: -maxShift, dy: 0) },
           arguments: [
             image,
-            NSNumber(value: timeSeconds), NSNumber(value: intensity), NSNumber(value: frequency),
+            NSNumber(value: effectTimeSeconds), NSNumber(value: intensity), NSNumber(value: frequency),
             NSNumber(value: sliceSize), NSNumber(value: rgbOffset), NSNumber(value: noise),
             NSNumber(value: scanlines / 100), NSNumber(value: burst / 100),
             NSNumber(value: seed), NSNumber(value: mixAmount),
@@ -677,61 +749,34 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
     intensity: Float,
     speed: Float,
     direction: Float,
-    seed: UInt32
+    seed: UInt32,
+    algorithmVersion: Int,
+    parameters: [String: Any]
   ) -> (x: Float, y: Float, radial: Float) {
-    let pi = Double.pi
-    let safeTime = max(0, time.isFinite ? time : 0)
-    let amount = max(0, min(1, intensity.isFinite ? intensity : 0))
-    let rate = max(0, min(1, speed.isFinite ? speed : 0))
-    let frequency = Double(rate) * 12
-    let phase = safeTime * frequency * 2 * pi
-    var angle = Double(direction.isFinite ? direction : 0) * pi / 180
-    var amplitude = amount
-    var radial: Float = 0
-
-    switch mode {
-    case 1:
-      let stepValue = (safeTime * frequency).rounded(.down)
-      let wrapped = stepValue.truncatingRemainder(dividingBy: 4_294_967_296)
-      let step = UInt32(truncatingIfNeeded: Int64(wrapped))
-      if rgbRandom(seed ^ step) > 0.65 {
-        amplitude *= 0.4 + rgbRandom(seed ^ step ^ 9187) * 0.6
-        angle += Double(rgbRandom(seed ^ step ^ 127)) * pi
-      } else {
-        amplitude *= 0.05
-      }
-    case 2:
-      radial = amount
-      amplitude = 0
-    case 3:
-      angle = pi / 2
-    case 4:
-      return (
-        amount * Float(0.7 * sin(phase) + 0.3 * sin(phase * 2.13)),
-        amount * Float(0.6 * sin(phase * 1.37)),
-        0
-      )
-    case 5:
-      amplitude *= Float(0.5 - 0.5 * cos(phase))
-    case 6:
-      radial = amount * 0.15
-      amplitude = 0
-    case 7:
-      angle += phase
-    default:
-      break
+    func value(_ key: String, _ fallback: Float) -> Float {
+      guard let number = parameters[key] as? NSNumber else { return fallback }
+      let result = number.floatValue
+      return result.isFinite ? result : fallback
     }
-    return (amplitude * Float(cos(angle)), amplitude * Float(sin(angle)), radial)
-  }
-
-  private func rgbRandom(_ value: UInt32) -> Float {
-    var value = value
-    value ^= value >> 16
-    value = value &* 0x7feb352d
-    value ^= value >> 15
-    value = value &* 0x846ca68b
-    value ^= value >> 16
-    return Float(value >> 8) / 16_777_216
+    var output = CineRokRgbMotion(x: 0, y: 0, radial: 0)
+    cinerokEvaluateRgbMotion(
+      Int32(mode), time, intensity, speed, direction, Int32(seed),
+      Int32(algorithmVersion),
+      value("randomness", 50) / 100,
+      value("burstProbability", 30) / 100,
+      value("burstFrequency", 8),
+      value("attack", 10) / 1000,
+      value("hold", 30) / 1000,
+      value("recovery", 80) / 1000,
+      value("shakeHorizontal", 70) / 100,
+      value("shakeVertical", 60) / 100,
+      value("pulseMinimum", 20) / 100,
+      value("pulseFrequency", 1.2),
+      value("phase", 0),
+      value("orbitDirection", 0),
+      &output
+    )
+    return (output.x, output.y, output.radial)
   }
 
   private func fittedTransform(
@@ -1199,11 +1244,20 @@ private final class CineRokEffectImagePreviewPlatformView: NSObject, FlutterPlat
         image = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
       }
       guard !token.isCancelled else { return }
-      let output = renderer.applyEffectStack(
-        image,
-        effects: effectSnapshot,
-        timeSeconds: timeSeconds
-      )
+      let output: CIImage
+      do {
+        output = try renderer.applyEffectStack(
+          image,
+          effects: effectSnapshot,
+          timeSeconds: timeSeconds
+        )
+      } catch {
+        DispatchQueue.main.async { [weak self] in
+          guard let self, self.renderGeneration == generation, !token.isCancelled else { return }
+          self.channel.invokeMethod("previewError", arguments: error.localizedDescription)
+        }
+        return
+      }
       guard let cgImage = context.createCGImage(output, from: output.extent) else { return }
       DispatchQueue.main.async { [weak self] in
         guard let self, self.renderGeneration == generation, !token.isCancelled else { return }
@@ -1439,12 +1493,16 @@ private final class CineRokEffectPreviewPlatformView: NSObject, FlutterPlatformV
       let sourceTimeUs = Int64(CMTimeGetSeconds(request.compositionTime) * 1_000_000)
       let clipTimeSeconds = Double(max(0, sourceTimeUs - sourceInUs))
         / 1_000_000 / max(speed, 0.25)
-      let image = renderer.applyEffectStack(
-        request.sourceImage,
-        effects: effects,
-        timeSeconds: clipTimeSeconds
-      )
-      request.finish(with: image, context: nil)
+      do {
+        let image = try renderer.applyEffectStack(
+          request.sourceImage,
+          effects: effects,
+          timeSeconds: clipTimeSeconds
+        )
+        request.finish(with: image, context: nil)
+      } catch {
+        request.finish(with: error)
+      }
     }
     composition.renderScale = 1.0 / Float(previewResolutionDivisor)
     item.videoComposition = composition

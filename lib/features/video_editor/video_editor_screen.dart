@@ -2201,11 +2201,19 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
               ? trackOrder
               : a.timelineStartUs.compareTo(b.timelineStartUs);
         });
+    final previewClip = _clips.where((clip) => clip.id == clipId).firstOrNull;
     for (final effectClip in activeEffectClips) {
       final clipEffects = CineRokEffectStack.decode(
         _previewEffectsByClip[effectClip.id] ?? _effectsByClip[effectClip.id],
       );
-      stacks.addAll(clipEffects);
+      final effectOffsetUs = previewClip == null
+          ? 0
+          : effectClip.timelineStartUs - previewClip.timelineStartUs;
+      stacks.addAll(
+        clipEffects.map(
+          (effect) => effect.copyWith(runtimeTimeOffsetUs: effectOffsetUs),
+        ),
+      );
     }
     if (stacks.isEmpty) return 'none';
     return CineRokEffectStack.encode([

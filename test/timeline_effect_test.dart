@@ -55,6 +55,45 @@ void main() {
       expect(restored.last.position, 1);
     });
 
+    test('creates FX001 using the v2 schema with contextual controls', () {
+      final effect = CineRokEffectInstance.create(
+        CineRokEffectRegistry.rgbSplit,
+        0,
+      );
+
+      expect(effect.algorithmVersion, 2);
+      expect(effect.parameters['falloff'], 1.5);
+      expect(effect.parameters['edgeMode'], 1);
+      expect(effect.parameters['pulseMinimum'], 20);
+      expect(effect.parameters['burstFrequency'], 8);
+    });
+
+    test('preserves legacy FX001 v1 parameters and version on load', () {
+      final effect = CineRokEffectInstance.fromMap({
+        'instanceId': 'legacy-rgb',
+        'effectId': 'FX001',
+        'algorithmVersion': 1,
+        'parameters': {'mode': 2, 'intensity': 44, 'redOffset': 2},
+      });
+
+      expect(effect.algorithmVersion, 1);
+      expect(effect.parameters['mode'], 2);
+      expect(effect.parameters['intensity'], 44);
+      expect(effect.parameters['falloff'], 1.5);
+      expect(effect.parameters['edgeMode'], 1);
+    });
+
+    test('round-trips a transient FX-track animation offset', () {
+      final effect = CineRokEffectInstance.create(
+        CineRokEffectRegistry.rgbSplit,
+        0,
+      ).copyWith(runtimeTimeOffsetUs: 1250000);
+
+      final restored = CineRokEffectInstance.fromMap(effect.toMap());
+
+      expect(restored.runtimeTimeOffsetUs, 1250000);
+    });
+
     test('clamps saved values to the registered parameter range', () {
       final effect = CineRokEffectInstance.fromMap({
         'instanceId': 'test',

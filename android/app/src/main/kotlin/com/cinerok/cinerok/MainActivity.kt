@@ -60,6 +60,9 @@ class MainActivity : FlutterActivity() {
     private val mediaChannel = "cinerok/media"
     private val thumbnailExecutor = Executors.newSingleThreadExecutor()
     private val exportIoExecutor = Executors.newSingleThreadExecutor()
+    private val textRgbMotionOutput = object : ThreadLocal<FloatArray>() {
+        override fun initialValue() = FloatArray(3)
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -392,23 +395,10 @@ class MainActivity : FlutterActivity() {
                     effects.addAll(
                         CineRokEffectFactory.create(
                             effectStack = effectStack,
-                            evaluateMotion = { mode: Int,
-                                               time: Double,
-                                               intensity: Float,
-                                               speed: Float,
-                                               direction: Float,
-                                               seed: Int,
-                                               output: FloatArray ->
-                                evaluateRGBMotionNativeInto(
-                                    mode,
-                                    time,
-                                    intensity,
-                                    speed,
-                                    direction,
-                                    seed,
-                                    output,
-                                )
+                            evaluateMotion = { effectData, timeUs, output ->
+                                evaluateRgbMotionForEffect(effectData, timeUs, output)
                             },
+                            strictRgbRendering = true,
                         ),
                     )
                     if (isVisualTrack) {
@@ -434,27 +424,19 @@ class MainActivity : FlutterActivity() {
                                 .coerceIn(0L, durationUs)
                             val localEndUs = (minOf(clipEndUs, effectEndUs) - startUs)
                                 .coerceIn(0L, durationUs)
+                            val effectLocalStartUs =
+                                (maxOf(startUs, effectStartUs) - effectStartUs)
+                                    .coerceAtLeast(0L)
                             if (localEndUs <= localStartUs) continue
                             val stack = effectClip["effects"] as? List<*> ?: emptyList<Any>()
                             for (effect in CineRokEffectFactory.create(
                                 effectStack = stack,
-                                evaluateMotion = { mode: Int,
-                                                   time: Double,
-                                                   intensity: Float,
-                                                   speed: Float,
-                                                   direction: Float,
-                                                   seed: Int,
-                                                   output: FloatArray ->
-                                    evaluateRGBMotionNativeInto(
-                                        mode,
-                                        time,
-                                        intensity,
-                                        speed,
-                                        direction,
-                                        seed,
-                                        output,
-                                    )
+                                evaluateMotion = { effectData, timeUs, output ->
+                                    evaluateRgbMotionForEffect(effectData, timeUs, output)
                                 },
+                                effectTimeOffsetUs = { localStartUs },
+                                effectTimeBaseUs = { effectLocalStartUs },
+                                strictRgbRendering = true,
                             )) {
                                 val glEffect = effect as? GlEffect ?: continue
                                 effects.add(
@@ -502,7 +484,17 @@ class MainActivity : FlutterActivity() {
                         )
                     }
                     if (textDrawings.isNotEmpty()) {
-                        effects.add(OverlayEffect(listOf(TimelineTextOverlay(textDrawings))))
+                        effects.add(
+                            OverlayEffect(
+                                listOf(
+                                    TimelineTextOverlay(
+                                        textClips = textDrawings,
+                                        evaluateMotion = this::evaluateRgbMotionForEffect,
+                                        motionOutput = textRgbMotionOutput,
+                                    ),
+                                ),
+                            ),
+                        )
                     }
                     val volume = ((clip["volume"] as? Number)?.toFloat() ?: 1f)
                         .coerceIn(0f, 1f)
@@ -713,6 +705,53 @@ class MainActivity : FlutterActivity() {
         )
     }
 
+    internal fun evaluateRgbMotionForEffect(
+        effectData: Map<*, *>,
+        frameTimeUs: Long,
+        output: FloatArray,
+    ) {
+        val parameters = effectData["parameters"] as? Map<*, *> ?: emptyMap<Any, Any>()
+        fun parameter(name: String, fallback: Float, minimum: Float, maximum: Float): Float {
+            val raw = (parameters[name] as? Number)?.toFloat() ?: fallback
+            return (if (raw.isFinite()) raw else fallback).coerceIn(minimum, maximum)
+        }
+        val mode = parameter("mode", 0f, 0f, 7f).toInt()
+        val intensity = parameter("intensity", 65f, 0f, 100f) / 100f
+        val speed = parameter("speed", 0.5f, 0f, 1f)
+        val direction = parameter("direction", 0f, 0f, 360f)
+        val seed = parameter("seed", 1f, 0f, 9999f).toInt()
+        val timeSeconds = frameTimeUs.coerceAtLeast(0L) / 1_000_000.0
+        val algorithmVersion = (effectData["algorithmVersion"] as? Number)?.toInt() ?: 1
+        output.fill(0f)
+        if (algorithmVersion < 2) {
+            evaluateRGBMotionNativeInto(
+                mode, timeSeconds, intensity, speed, direction, seed, output,
+            )
+            return
+        }
+        evaluateRGBMotionV2NativeInto(
+            mode = mode,
+            timeSeconds = timeSeconds,
+            intensity = intensity,
+            speed = speed,
+            directionDegrees = direction,
+            seed = seed,
+            randomness = parameter("randomness", 50f, 0f, 100f) / 100f,
+            burstProbability = parameter("burstProbability", 30f, 0f, 100f) / 100f,
+            burstFrequency = parameter("burstFrequency", 8f, 1f, 30f),
+            attackSeconds = parameter("attack", 10f, 0f, 100f) / 1000f,
+            holdSeconds = parameter("hold", 30f, 0f, 250f) / 1000f,
+            recoverySeconds = parameter("recovery", 80f, 1f, 500f) / 1000f,
+            shakeHorizontal = parameter("shakeHorizontal", 70f, 0f, 100f) / 100f,
+            shakeVertical = parameter("shakeVertical", 60f, 0f, 100f) / 100f,
+            pulseMinimum = parameter("pulseMinimum", 20f, 0f, 100f) / 100f,
+            pulseFrequency = parameter("pulseFrequency", 1.2f, 0.1f, 8f),
+            phaseDegrees = parameter("phase", 0f, 0f, 360f),
+            orbitDirection = parameter("orbitDirection", 0f, 0f, 1f),
+            output = output,
+        )
+    }
+
     external fun evaluateRGBMotionNativeInto(
         mode: Int,
         timeSeconds: Double,
@@ -720,6 +759,28 @@ class MainActivity : FlutterActivity() {
         speed: Float,
         directionDegrees: Float,
         seed: Int,
+        output: FloatArray,
+    )
+
+    private external fun evaluateRGBMotionV2NativeInto(
+        mode: Int,
+        timeSeconds: Double,
+        intensity: Float,
+        speed: Float,
+        directionDegrees: Float,
+        seed: Int,
+        randomness: Float,
+        burstProbability: Float,
+        burstFrequency: Float,
+        attackSeconds: Float,
+        holdSeconds: Float,
+        recoverySeconds: Float,
+        shakeHorizontal: Float,
+        shakeVertical: Float,
+        pulseMinimum: Float,
+        pulseFrequency: Float,
+        phaseDegrees: Float,
+        orbitDirection: Float,
         output: FloatArray,
     )
 
@@ -733,6 +794,8 @@ class MainActivity : FlutterActivity() {
 @OptIn(UnstableApi::class)
 private class TimelineTextOverlay(
     private val textClips: List<Map<String, Any?>>,
+    private val evaluateMotion: (Map<*, *>, Long, FloatArray) -> Unit,
+    private val motionOutput: ThreadLocal<FloatArray>,
 ) : CanvasOverlay(true) {
     override fun onDraw(canvas: Canvas, presentationTimeUs: Long) {
         for (clip in textClips) {
@@ -781,31 +844,28 @@ private class TimelineTextOverlay(
         val rgb = effects.firstOrNull { it["effectId"] == "FX001" }
         if (rgb != null) {
             val rgbParams = parameters["FX001"].orEmpty()
-            val mode = ((rgbParams["mode"] as? Number)?.toInt() ?: 0).coerceIn(0, 7)
-            val intensity = ((rgbParams["intensity"] as? Number)?.toFloat() ?: 65f)
-                .coerceIn(0f, 100f) / 100f
-            val speed = ((rgbParams["speed"] as? Number)?.toFloat() ?: 0.5f).coerceIn(0f, 1f)
-            val direction = (rgbParams["direction"] as? Number)?.toFloat() ?: 0f
-            val seed = (rgbParams["seed"] as? Number)?.toInt() ?: 1
-            val motion = textRgbMotion(mode, localTimeUs / 1_000_000.0, intensity, speed, direction, seed)
+            val motion = motionOutput.get()
+            evaluateMotion(rgb, localTimeUs, motion)
             val mix = ((rgb["mix"] as? Number)?.toFloat() ?: 1f).coerceIn(0f, 1f)
-            val redDistance = canvas.width *
-                (((rgbParams["redOffset"] as? Number)?.toFloat() ?: 1.5f).coerceIn(0f, 5f)) * 0.01f *
-                (1f + motion.third)
-            val blueDistance = canvas.width *
-                (((rgbParams["blueOffset"] as? Number)?.toFloat() ?: 1.5f).coerceIn(0f, 5f)) * 0.01f *
-                (1f + motion.third)
-            val ghostAlpha = (mix * 0xBFL).toInt().coerceIn(0, 255) shl 24
-            val cleanStyle = style.toMutableMap().apply { this["backgroundColorValue"] = 0 }
-            canvas.save()
-            canvas.translate(motion.first * redDistance, motion.second * redDistance)
-            drawText(canvas, text, cleanStyle, colorOverride = ghostAlpha or 0x00FF3030)
-            canvas.restore()
-            canvas.save()
-            canvas.translate(-motion.first * blueDistance, -motion.second * blueDistance)
-            drawText(canvas, text, cleanStyle, colorOverride = ghostAlpha or 0x003080FF)
-            canvas.restore()
-            if (mix <= 0f) return
+            val redOffset = ((rgbParams["redOffset"] as? Number)?.toFloat() ?: 1.5f)
+                .coerceIn(0f, 5f)
+            val blueOffset = ((rgbParams["blueOffset"] as? Number)?.toFloat() ?: 1.5f)
+                .coerceIn(0f, 5f)
+            val hasMotion = kotlin.math.abs(motion[0]) + kotlin.math.abs(motion[1]) > 0.0001f
+            if (mix > 0f && hasMotion && (redOffset > 0f || blueOffset > 0f)) {
+                val redDistance = canvas.width * redOffset * 0.01f * (1f + motion[2])
+                val blueDistance = canvas.width * blueOffset * 0.01f * (1f + motion[2])
+                val ghostAlpha = (mix * 0xBFL).toInt().coerceIn(0, 255) shl 24
+                val cleanStyle = style.toMutableMap().apply { this["backgroundColorValue"] = 0 }
+                canvas.save()
+                canvas.translate(motion[0] * redDistance, motion[1] * redDistance)
+                drawText(canvas, text, cleanStyle, colorOverride = ghostAlpha or 0x00FF3030)
+                canvas.restore()
+                canvas.save()
+                canvas.translate(-motion[0] * blueDistance, -motion[1] * blueDistance)
+                drawText(canvas, text, cleanStyle, colorOverride = ghostAlpha or 0x003080FF)
+                canvas.restore()
+            }
         }
         canvas.save()
         canvas.translate(glitchShift, 0f)
@@ -890,46 +950,6 @@ private class TimelineTextOverlay(
         }
         layout.draw(canvas)
         canvas.restore()
-    }
-
-    private fun textRgbMotion(
-        mode: Int,
-        time: Double,
-        intensity: Float,
-        speed: Float,
-        direction: Float,
-        seed: Int,
-    ): Triple<Float, Float, Float> {
-        val pi = Math.PI
-        val frequency = speed.coerceIn(0f, 1f) * 12.0
-        val phase = time.coerceAtLeast(0.0) * frequency * 2.0 * pi
-        var angle = direction * pi / 180.0
-        var amplitude = intensity.coerceIn(0f, 1f)
-        var radial = 0f
-        when (mode) {
-            1 -> angle = pi / 2
-            2 -> { radial = intensity; amplitude = 0f }
-            3 -> amplitude *= (0.5 - 0.5 * kotlin.math.cos(phase)).toFloat()
-            4 -> return Triple(
-                intensity * (0.7 * kotlin.math.sin(phase) + 0.3 * kotlin.math.sin(phase * 2.13)).toFloat(),
-                intensity * (0.6 * kotlin.math.sin(phase * 1.37)).toFloat(),
-                0f,
-            )
-            5 -> {
-                val step = kotlin.math.floor(time * frequency).toInt()
-                if (textRandom(seed xor step) > 0.65f) {
-                    amplitude *= 0.4f + textRandom(seed xor step xor 9187) * 0.6f
-                    angle += textRandom(seed xor step xor 127) * pi
-                } else amplitude *= 0.05f
-            }
-            6 -> { radial = intensity * 0.15f; amplitude = 0f }
-            7 -> angle += phase
-        }
-        return Triple(
-            amplitude * kotlin.math.cos(angle).toFloat(),
-            amplitude * kotlin.math.sin(angle).toFloat(),
-            radial,
-        )
     }
 
     private fun textRandom(value: Int): Float {

@@ -77,7 +77,7 @@ class CineRokEffectRegistry {
     id: 'FX001',
     name: 'RGB Split',
     category: 'Distortion',
-    algorithmVersion: 1,
+    algorithmVersion: 2,
     parameters: [
       EffectParameterDefinition(
         key: 'mode',
@@ -143,6 +143,135 @@ class CineRokEffectRegistry {
         maximum: 9999,
         defaultValue: 1,
         kind: EffectParameterKind.integer,
+      ),
+      EffectParameterDefinition(
+        key: 'radialCenterX',
+        label: 'Center X',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 50,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'radialCenterY',
+        label: 'Center Y',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 50,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'falloff',
+        label: 'Falloff',
+        minimum: 0.1,
+        maximum: 4,
+        defaultValue: 1.5,
+      ),
+      EffectParameterDefinition(
+        key: 'randomness',
+        label: 'Randomness',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 50,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'burstProbability',
+        label: 'Burst Probability',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 30,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'burstFrequency',
+        label: 'Burst Frequency',
+        minimum: 1,
+        maximum: 30,
+        defaultValue: 8,
+        unit: ' Hz',
+      ),
+      EffectParameterDefinition(
+        key: 'attack',
+        label: 'Attack',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 10,
+        unit: ' ms',
+      ),
+      EffectParameterDefinition(
+        key: 'hold',
+        label: 'Hold',
+        minimum: 0,
+        maximum: 250,
+        defaultValue: 30,
+        unit: ' ms',
+      ),
+      EffectParameterDefinition(
+        key: 'recovery',
+        label: 'Recovery',
+        minimum: 1,
+        maximum: 500,
+        defaultValue: 80,
+        unit: ' ms',
+      ),
+      EffectParameterDefinition(
+        key: 'shakeHorizontal',
+        label: 'Horizontal Motion',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 70,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'shakeVertical',
+        label: 'Vertical Motion',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 60,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'pulseMinimum',
+        label: 'Minimum Pulse',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 20,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'pulseFrequency',
+        label: 'Pulse Frequency',
+        minimum: 0.1,
+        maximum: 8,
+        defaultValue: 1.2,
+        unit: ' Hz',
+      ),
+      EffectParameterDefinition(
+        key: 'phase',
+        label: 'Phase',
+        minimum: 0,
+        maximum: 360,
+        defaultValue: 0,
+        unit: '°',
+      ),
+      EffectParameterDefinition(
+        key: 'orbitDirection',
+        label: 'Orbit Direction',
+        minimum: 0,
+        maximum: 1,
+        defaultValue: 0,
+        kind: EffectParameterKind.choice,
+        choices: ['Clockwise', 'Counterclockwise'],
+      ),
+      EffectParameterDefinition(
+        key: 'edgeMode',
+        label: 'Edge Mode',
+        minimum: 0,
+        maximum: 1,
+        defaultValue: 1,
+        kind: EffectParameterKind.choice,
+        choices: ['Clamp', 'Mirror'],
       ),
     ],
   );
@@ -264,6 +393,7 @@ class CineRokEffectInstance {
     this.mix = 1,
     this.enabled = true,
     this.position = 0,
+    this.runtimeTimeOffsetUs,
   });
 
   final String instanceId;
@@ -273,6 +403,7 @@ class CineRokEffectInstance {
   final double mix;
   final bool enabled;
   final int position;
+  final int? runtimeTimeOffsetUs;
 
   EffectDefinition? get definition => CineRokEffectRegistry.byId(effectId);
 
@@ -283,6 +414,7 @@ class CineRokEffectInstance {
     double? mix,
     bool? enabled,
     int? position,
+    int? runtimeTimeOffsetUs,
   }) => CineRokEffectInstance(
     instanceId: instanceId ?? this.instanceId,
     effectId: effectId,
@@ -291,6 +423,7 @@ class CineRokEffectInstance {
     mix: (mix ?? this.mix).clamp(0, 1),
     enabled: enabled ?? this.enabled,
     position: position ?? this.position,
+    runtimeTimeOffsetUs: runtimeTimeOffsetUs ?? this.runtimeTimeOffsetUs,
   );
 
   Map<String, Object?> toMap() => {
@@ -301,6 +434,7 @@ class CineRokEffectInstance {
     'mix': mix,
     'enabled': enabled,
     'position': position,
+    if (runtimeTimeOffsetUs != null) 'runtimeTimeOffsetUs': runtimeTimeOffsetUs,
   };
 
   factory CineRokEffectInstance.create(
@@ -339,6 +473,11 @@ class CineRokEffectInstance {
                 .toDouble();
       }
     }
+    if (id == 'FX001' &&
+        !savedParameters.containsKey('falloff') &&
+        (parameters['mode'] ?? 0).round() == 6) {
+      parameters['falloff'] = 2.5;
+    }
     final storedAlgorithmVersion = map['algorithmVersion'] is num
         ? math.max(1, (map['algorithmVersion']! as num).toInt()).toInt()
         : 1;
@@ -347,9 +486,13 @@ class CineRokEffectInstance {
           ? map['instanceId']! as String
           : '${id}_legacy',
       effectId: id,
-      algorithmVersion: math
-          .max(storedAlgorithmVersion, definition?.algorithmVersion ?? 1)
-          .toInt(),
+      // FX001 v1 projects retain the original motion and edge behavior until
+      // the user edits the effect. Other effect schema upgrades stay automatic.
+      algorithmVersion: id == 'FX001'
+          ? storedAlgorithmVersion
+          : math
+                .max(storedAlgorithmVersion, definition?.algorithmVersion ?? 1)
+                .toInt(),
       parameters: parameters,
       mix: (map['mix'] is num ? (map['mix']! as num).toDouble() : 1.0)
           .clamp(0, 1)
@@ -358,6 +501,9 @@ class CineRokEffectInstance {
       position: map['position'] is num
           ? math.max(0, (map['position']! as num).toInt()).toInt()
           : 0,
+      runtimeTimeOffsetUs: map['runtimeTimeOffsetUs'] is num
+          ? (map['runtimeTimeOffsetUs']! as num).toInt()
+          : null,
     );
   }
 }
