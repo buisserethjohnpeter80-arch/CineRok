@@ -294,6 +294,19 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
         : null;
     return ListView(
       children: [
+        if (effect.effectId == 'FX003') ...[
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Quick look'),
+            subtitle: const Text('Apply a vivid glitch starting point'),
+            trailing: OutlinedButton.icon(
+              onPressed: () => _applyNeonGlitch(effect),
+              icon: const Icon(Icons.auto_awesome, size: 16),
+              label: const Text('Neon Glitch'),
+            ),
+          ),
+          const Divider(height: 12),
+        ],
         for (final parameter in definition.parameters)
           if (!(parameter.key == 'speed' &&
                   rgbMode?.motionClass == EffectMotionClass.staticEffect) &&
@@ -527,12 +540,38 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
       for (final parameter in definition.parameters)
         parameter.key: parameter.defaultValue,
     };
-    _update(current.copyWith(parameters: defaults, mix: 1, enabled: true));
+    _update(
+      current.copyWith(
+        algorithmVersion: definition.algorithmVersion,
+        parameters: defaults,
+        mix: 1,
+        enabled: true,
+      ),
+    );
+  }
+
+  void _applyNeonGlitch(CineRokEffectInstance effect) {
+    _update(
+      effect.copyWith(
+        algorithmVersion: CineRokEffectRegistry.digitalGlitch.algorithmVersion,
+        parameters: {
+          ...effect.parameters,
+          ...CineRokEffectRegistry.neonGlitchParameters,
+        },
+        mix: 1,
+        enabled: true,
+      ),
+    );
   }
 
   void _update(CineRokEffectInstance updated) {
     final index = _selectedIndex;
     if (index == null) return;
+    final definition = updated.definition;
+    if (definition != null &&
+        updated.algorithmVersion < definition.algorithmVersion) {
+      updated = updated.copyWith(algorithmVersion: definition.algorithmVersion);
+    }
     setState(() => _effects[index] = updated);
     widget.onPreviewChanged(List.unmodifiable(_effects));
   }

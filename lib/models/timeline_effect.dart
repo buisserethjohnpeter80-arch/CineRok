@@ -168,7 +168,7 @@ class CineRokEffectRegistry {
     id: 'FX003',
     name: 'Digital Glitch',
     category: 'Distortion',
-    algorithmVersion: 1,
+    algorithmVersion: 2,
     parameters: [
       EffectParameterDefinition(
         key: 'intensity',
@@ -212,6 +212,22 @@ class CineRokEffectRegistry {
         unit: '%',
       ),
       EffectParameterDefinition(
+        key: 'scanlines',
+        label: 'Scanlines',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 100,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'burst',
+        label: 'Burst',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 0,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
         key: 'seed',
         label: 'Seed',
         minimum: 0,
@@ -221,6 +237,17 @@ class CineRokEffectRegistry {
       ),
     ],
   );
+
+  static const neonGlitchParameters = <String, double>{
+    'intensity': 82,
+    'frequency': 10,
+    'sliceSize': 12,
+    'rgbOffset': 3.2,
+    'noise': 52,
+    'scanlines': 72,
+    'burst': 88,
+    'seed': 27,
+  };
 
   static const all = [rgbSplit, gaussianBlur, digitalGlitch];
 
@@ -251,6 +278,7 @@ class CineRokEffectInstance {
 
   CineRokEffectInstance copyWith({
     String? instanceId,
+    int? algorithmVersion,
     Map<String, double>? parameters,
     double? mix,
     bool? enabled,
@@ -258,7 +286,7 @@ class CineRokEffectInstance {
   }) => CineRokEffectInstance(
     instanceId: instanceId ?? this.instanceId,
     effectId: effectId,
-    algorithmVersion: algorithmVersion,
+    algorithmVersion: algorithmVersion ?? this.algorithmVersion,
     parameters: parameters ?? this.parameters,
     mix: (mix ?? this.mix).clamp(0, 1),
     enabled: enabled ?? this.enabled,
@@ -311,14 +339,17 @@ class CineRokEffectInstance {
                 .toDouble();
       }
     }
+    final storedAlgorithmVersion = map['algorithmVersion'] is num
+        ? math.max(1, (map['algorithmVersion']! as num).toInt()).toInt()
+        : 1;
     return CineRokEffectInstance(
       instanceId: map['instanceId'] is String
           ? map['instanceId']! as String
           : '${id}_legacy',
       effectId: id,
-      algorithmVersion: map['algorithmVersion'] is num
-          ? math.max(1, (map['algorithmVersion']! as num).toInt()).toInt()
-          : 1,
+      algorithmVersion: math
+          .max(storedAlgorithmVersion, definition?.algorithmVersion ?? 1)
+          .toInt(),
       parameters: parameters,
       mix: (map['mix'] is num ? (map['mix']! as num).toDouble() : 1.0)
           .clamp(0, 1)

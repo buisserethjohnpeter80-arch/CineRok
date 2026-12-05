@@ -61,30 +61,56 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
     """)
   private static let digitalGlitchKernel = CIKernel(source: """
     float cinerokHash(vec2 p) {
-      return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+      p = p * vec2(123.34, 456.21);
+      p = p - floor(p);
+      p += vec2(dot(p, p + vec2(45.32)));
+      float value = p.x * p.y;
+      return value - floor(value);
     }
     kernel vec4 cinerokDigitalGlitch(sampler source, float timeSeconds,
         float intensity, float frequency, float slicePercent, float rgbOffset,
-        float noiseAmount, float seed, float mixAmount, float originX,
-        float originY, float imageWidth, float imageHeight) {
+        float noiseAmount, float scanlineAmount, float burstAmount, float seed,
+        float mixAmount, float originX, float originY, float imageWidth,
+        float imageHeight) {
       vec2 p = destCoord();
-      float stepId = floor(max(timeSeconds, 0.0) * max(frequency, 1.0));
+      float temporalPosition = max(timeSeconds, 0.0) * max(frequency, 1.0);
+      float stepId = floor(temporalPosition);
+      float burstPhase = temporalPosition - stepId;
+      float burstRandom = cinerokHash(vec2(stepId + seed * 13.0, seed * 31.0 + 7.0));
+      float burstTrigger = step(0.72, burstRandom);
+      float burstEnvelope = burstTrigger * (1.0 - smoothstep(0.30, 0.60, burstPhase));
+      float activity = mix(1.0, burstEnvelope, clamp(burstAmount, 0.0, 1.0));
       float sliceHeight = max(imageHeight * clamp(slicePercent, 1.0, 25.0) * 0.01, 1.0);
       float row = floor((p.y - originY) / sliceHeight);
       float shift = (cinerokHash(vec2(row + seed, stepId + seed * 17.0)) - 0.5)
-          * imageWidth * 0.08 * clamp(intensity, 0.0, 1.0);
+          * imageWidth * 0.08 * clamp(intensity, 0.0, 1.0) * activity;
       vec2 shifted = p + vec2(shift, 0.0);
       float channelOffset = imageWidth * clamp(rgbOffset, 0.0, 5.0) * 0.01
-          * clamp(intensity, 0.0, 1.0);
+          * clamp(intensity, 0.0, 1.0) * activity;
+      vec2 minSampleCoord = vec2(originX, originY) + vec2(0.5);
+      vec2 maxSampleCoord = vec2(originX, originY)
+          + vec2(max(imageWidth, 1.0), max(imageHeight, 1.0)) - vec2(0.5);
+      vec2 redCoord = clamp(shifted + vec2(channelOffset, 0.0), minSampleCoord, maxSampleCoord);
+      vec2 greenCoord = clamp(shifted, minSampleCoord, maxSampleCoord);
+      vec2 blueCoord = clamp(shifted - vec2(channelOffset, 0.0), minSampleCoord, maxSampleCoord);
       vec4 original = sample(source, samplerTransform(source, p));
-      float red = sample(source, samplerTransform(source, shifted + vec2(channelOffset, 0.0))).r;
-      float green = sample(source, samplerTransform(source, shifted)).g;
-      float blue = sample(source, samplerTransform(source, shifted - vec2(channelOffset, 0.0))).b;
-      float scanline = 0.96 + 0.04 * sin((p.y - originY) * 3.14159265);
-      vec2 noiseCell = floor((p - vec2(originX, originY)) / 3.0);
+      float red = sample(source, samplerTransform(source, redCoord)).r;
+      float green = sample(source, samplerTransform(source, greenCoord)).g;
+      float blue = sample(source, samplerTransform(source, blueCoord)).b;
+      float pixelRow = floor(p.y - originY);
+      float darkLine = mod(pixelRow, 2.0);
+      float scanline = 1.0 - darkLine * 0.08 * clamp(scanlineAmount, 0.0, 1.0);
+      vec2 normalizedPosition = (p - vec2(originX, originY))
+          / vec2(max(imageWidth, 1.0), max(imageHeight, 1.0));
+      vec2 noiseCell = floor(normalizedPosition * vec2(640.0, 360.0));
       float noise = (cinerokHash(noiseCell + vec2(stepId + seed, seed * 31.0)) - 0.5)
-          * clamp(noiseAmount, 0.0, 100.0) * 0.0008 * clamp(intensity, 0.0, 1.0);
-      vec3 glitched = vec3(red, green, blue) * scanline + vec3(noise);
+          * clamp(noiseAmount, 0.0, 100.0) * 0.0008
+          * clamp(intensity, 0.0, 1.0) * activity;
+      vec3 glitched = clamp(
+          vec3(red, green, blue) * scanline + vec3(noise),
+          0.0,
+          1.0
+      );
       return vec4(mix(original.rgb, glitched, clamp(mixAmount, 0.0, 1.0)), original.a);
     }
     """)
@@ -618,6 +644,8 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
         let sliceSize = max(1, min(25, value("sliceSize", 8)))
         let rgbOffset = max(0, min(5, value("rgbOffset", 1.5)))
         let noise = max(0, min(100, value("noise", 20)))
+        let scanlines = max(0, min(100, value("scanlines", 100)))
+        let burst = max(0, min(100, value("burst", 0)))
         let seed = max(0, min(9999, value("seed", 1)))
         let maxShift = width * (0.08 * intensity + rgbOffset * 0.01 * intensity)
         if let output = kernel.apply(
@@ -627,6 +655,7 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
             image,
             NSNumber(value: timeSeconds), NSNumber(value: intensity), NSNumber(value: frequency),
             NSNumber(value: sliceSize), NSNumber(value: rgbOffset), NSNumber(value: noise),
+            NSNumber(value: scanlines / 100), NSNumber(value: burst / 100),
             NSNumber(value: seed), NSNumber(value: mixAmount),
             NSNumber(value: Double(extent.origin.x)), NSNumber(value: Double(extent.origin.y)),
             NSNumber(value: width), NSNumber(value: height),

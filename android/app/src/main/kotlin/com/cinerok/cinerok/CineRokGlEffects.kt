@@ -184,6 +184,8 @@ internal class CineRokDigitalGlitchEffect(
             program.setFloatUniform("uSliceSize", parameter("sliceSize", 8f).coerceIn(1f, 25f))
             program.setFloatUniform("uRgbOffset", parameter("rgbOffset", 1.5f).coerceIn(0f, 5f))
             program.setFloatUniform("uNoise", parameter("noise", 20f).coerceIn(0f, 100f))
+            program.setFloatUniform("uScanlines", parameter("scanlines", 100f).coerceIn(0f, 100f) / 100f)
+            program.setFloatUniform("uBurst", parameter("burst", 0f).coerceIn(0f, 100f) / 100f)
             program.setFloatUniform("uSeed", parameter("seed", 1f).toInt().coerceAtLeast(0).toFloat())
             program.setFloatUniform("uMix", ((data["mix"] as? Number)?.toFloat() ?: 1f).coerceIn(0f, 1f))
             program.setFloatUniform("uFrameHeight", height.toFloat())
