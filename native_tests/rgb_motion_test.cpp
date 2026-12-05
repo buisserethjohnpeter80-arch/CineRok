@@ -35,6 +35,7 @@ int main() {
   assert(disabledBurst.x == 0.0f && disabledBurst.y == 0.0f);
 
   controls.burst_probability = 0.0f;
+  controls.preset_version = 2;
   controls.attack_seconds = 0.0f;
   controls.hold_seconds = 0.25f;
   controls.recovery_seconds = 0.0f;
