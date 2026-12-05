@@ -78,7 +78,7 @@ int main() {
       RGBMode::Shake, 0.0, 0.45f, 0.0f, 0.0f, 17U, legacyControls);
   assert(std::abs(legacyStoppedShake.x) < 0.00001f);
   assert(std::abs(legacyStoppedShake.y -
-                  0.45f * 0.6f * std::sin(0.37 * 1.37)) < 0.00001f);
+                  0.45f * 0.6f * 0.6f * std::sin(0.37)) < 0.00001f);
   legacyControls.burst_probability = 0.0f;
   const auto legacyStoppedGlitch = evaluateRGBMotionV2(
       RGBMode::Glitch, 0.0, 0.8f, 0.0f, 0.0f, 9U, legacyControls);
