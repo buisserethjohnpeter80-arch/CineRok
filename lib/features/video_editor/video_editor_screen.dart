@@ -1373,9 +1373,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
               _selectedClip = clipForState;
               _selectedTrack = track;
               _effectsByClip = {..._effectsByClip, effectClip.id: preset};
-              if (previewClipId != null) {
-                _previewEffectsByClip.remove(previewClipId);
-              }
+              _previewEffectsByClip.remove(previewClipId);
             });
             _playback?.updateClips(_clips);
             _playback?.updateSequence(updatedSequence);
@@ -1403,7 +1401,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
           setState(() {
             if (effectClipSaved) {
               _previewEffectsByClip.remove(effectClip.id);
-            } else if (previewClipId != null) {
+            } else {
               _previewEffectsByClip.remove(previewClipId);
             }
           });
@@ -1440,7 +1438,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
               } else {
                 _previewEffectsByClip[effectClip.id] = preset;
               }
-            } else if (previewClipId != null) {
+            } else {
               final combined = [
                 ...CineRokEffectStack.decode(_effectsByClip[previewClipId]),
                 ...previewEffects,
@@ -1467,7 +1465,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
             await saveQueue;
             if (persistedPreset == previousPreset) break;
           }
-          if (mounted && previewClipId != null) {
+          if (mounted) {
             setState(() => _previewEffectsByClip.remove(previewClipId));
           }
           if (!mounted) return;
