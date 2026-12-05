@@ -722,6 +722,7 @@ class MainActivity : FlutterActivity() {
         val seed = parameter("seed", 1f, 0f, 9999f).toInt()
         val timeSeconds = frameTimeUs.coerceAtLeast(0L) / 1_000_000.0
         val algorithmVersion = (effectData["algorithmVersion"] as? Number)?.toInt() ?: 1
+        val presetVersion = (effectData["presetVersion"] as? Number)?.toInt() ?: 1
         output.fill(0f)
         if (algorithmVersion < 2) {
             evaluateRGBMotionNativeInto(
@@ -748,6 +749,7 @@ class MainActivity : FlutterActivity() {
             pulseFrequency = parameter("pulseFrequency", 1.2f, 0.1f, 8f),
             phaseDegrees = parameter("phase", 0f, 0f, 360f),
             orbitDirection = parameter("orbitDirection", 0f, 0f, 1f),
+            presetVersion = presetVersion,
             output = output,
         )
     }
@@ -781,6 +783,7 @@ class MainActivity : FlutterActivity() {
         pulseFrequency: Float,
         phaseDegrees: Float,
         orbitDirection: Float,
+        presetVersion: Int,
         output: FloatArray,
     )
 
@@ -847,24 +850,66 @@ private class TimelineTextOverlay(
             val motion = motionOutput.get()
             evaluateMotion(rgb, localTimeUs, motion)
             val mix = ((rgb["mix"] as? Number)?.toFloat() ?: 1f).coerceIn(0f, 1f)
-            val redOffset = ((rgbParams["redOffset"] as? Number)?.toFloat() ?: 1.5f)
-                .coerceIn(0f, 5f)
-            val blueOffset = ((rgbParams["blueOffset"] as? Number)?.toFloat() ?: 1.5f)
-                .coerceIn(0f, 5f)
+            val presetVersion = (rgb["presetVersion"] as? Number)?.toInt() ?: 1
             val hasMotion = kotlin.math.abs(motion[0]) + kotlin.math.abs(motion[1]) > 0.0001f
-            if (mix > 0f && hasMotion && (redOffset > 0f || blueOffset > 0f)) {
-                val redDistance = canvas.width * redOffset * 0.01f * (1f + motion[2])
-                val blueDistance = canvas.width * blueOffset * 0.01f * (1f + motion[2])
+            if (mix > 0f && hasMotion && presetVersion >= 2) {
+                val ratio = ((rgbParams["maxDisplacementRatio"] as? Number)?.toFloat() ?: 0.04f)
+                    .coerceIn(0.005f, 0.08f)
+                val distance = minOf(canvas.width, canvas.height) * ratio
+                fun boundedScale(x: Float, y: Float): Pair<Float, Float> {
+                    val magnitude = kotlin.math.hypot(x, y)
+                    val scale = if (magnitude > 1f) 1f / magnitude else 1f
+                    return x * scale to y * scale
+                }
+                val red = boundedScale(
+                    ((rgbParams["redOffsetX"] as? Number)?.toFloat() ?: 100f).coerceIn(-200f, 200f) / 100f,
+                    ((rgbParams["redOffsetY"] as? Number)?.toFloat() ?: 0f).coerceIn(-200f, 200f) / 100f,
+                )
+                val green = boundedScale(
+                    ((rgbParams["greenOffsetX"] as? Number)?.toFloat() ?: 0f).coerceIn(-200f, 200f) / 100f,
+                    ((rgbParams["greenOffsetY"] as? Number)?.toFloat() ?: 0f).coerceIn(-200f, 200f) / 100f,
+                )
+                val blue = boundedScale(
+                    ((rgbParams["blueOffsetX"] as? Number)?.toFloat() ?: -100f).coerceIn(-200f, 200f) / 100f,
+                    ((rgbParams["blueOffsetY"] as? Number)?.toFloat() ?: 0f).coerceIn(-200f, 200f) / 100f,
+                )
                 val ghostAlpha = (mix * 0xBFL).toInt().coerceIn(0, 255) shl 24
                 val cleanStyle = style.toMutableMap().apply { this["backgroundColorValue"] = 0 }
-                canvas.save()
-                canvas.translate(motion[0] * redDistance, motion[1] * redDistance)
-                drawText(canvas, text, cleanStyle, colorOverride = ghostAlpha or 0x00FF3030)
-                canvas.restore()
-                canvas.save()
-                canvas.translate(-motion[0] * blueDistance, -motion[1] * blueDistance)
-                drawText(canvas, text, cleanStyle, colorOverride = ghostAlpha or 0x003080FF)
-                canvas.restore()
+                if (kotlin.math.abs(red.first) + kotlin.math.abs(red.second) > 0.0001f) {
+                    canvas.save()
+                    canvas.translate(motion[0] * distance * red.first, motion[1] * distance * red.second)
+                    drawText(canvas, text, cleanStyle, colorOverride = ghostAlpha or 0x00FF3030)
+                    canvas.restore()
+                }
+                if (kotlin.math.abs(green.first) + kotlin.math.abs(green.second) > 0.0001f) {
+                    canvas.save()
+                    canvas.translate(motion[0] * distance * green.first, motion[1] * distance * green.second)
+                    drawText(canvas, text, cleanStyle, colorOverride = ghostAlpha or 0x0000FF00)
+                    canvas.restore()
+                }
+                if (kotlin.math.abs(blue.first) + kotlin.math.abs(blue.second) > 0.0001f) {
+                    canvas.save()
+                    canvas.translate(motion[0] * distance * blue.first, motion[1] * distance * blue.second)
+                    drawText(canvas, text, cleanStyle, colorOverride = ghostAlpha or 0x003080FF)
+                    canvas.restore()
+                }
+            } else if (mix > 0f && hasMotion) {
+                val redOffset = ((rgbParams["redOffset"] as? Number)?.toFloat() ?: 1.5f).coerceIn(0f, 5f)
+                val blueOffset = ((rgbParams["blueOffset"] as? Number)?.toFloat() ?: 1.5f).coerceIn(0f, 5f)
+                if (redOffset > 0f || blueOffset > 0f) {
+                    val redDistance = canvas.width * redOffset * 0.01f * (1f + motion[2])
+                    val blueDistance = canvas.width * blueOffset * 0.01f * (1f + motion[2])
+                    val ghostAlpha = (mix * 0xBFL).toInt().coerceIn(0, 255) shl 24
+                    val cleanStyle = style.toMutableMap().apply { this["backgroundColorValue"] = 0 }
+                    canvas.save()
+                    canvas.translate(motion[0] * redDistance, motion[1] * redDistance)
+                    drawText(canvas, text, cleanStyle, colorOverride = ghostAlpha or 0x00FF3030)
+                    canvas.restore()
+                    canvas.save()
+                    canvas.translate(-motion[0] * blueDistance, -motion[1] * blueDistance)
+                    drawText(canvas, text, cleanStyle, colorOverride = ghostAlpha or 0x003080FF)
+                    canvas.restore()
+                }
             }
         }
         canvas.save()

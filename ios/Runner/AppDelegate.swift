@@ -41,7 +41,9 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
         float radial, float redOffset, float blueOffset, float mixAmount,
         float originX, float originY, float imageWidth, float imageHeight,
         float algorithmVersion, float centerX, float centerY, float falloff,
-        float edgeMode, float radialReference) {
+        float edgeMode, float radialReference, float presetVersion,
+        float maximumDisplacementRatio, float redScaleX, float redScaleY,
+        float greenScaleX, float greenScaleY, float blueScaleX, float blueScaleY) {
       vec2 p = destCoord();
       vec2 direction = vec2(motionX, motionY);
       float aspect = imageWidth / max(imageHeight, 1.0);
@@ -49,7 +51,9 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
         if (algorithmVersion >= 2.0) {
           vec2 center = vec2(originX + imageWidth * clamp(centerX, 0.0, 1.0),
                              originY + imageHeight * clamp(centerY, 0.0, 1.0));
-          vec2 scale = vec2(1.0, 1.0 / max(aspect, 0.00001));
+          vec2 scale = presetVersion >= 2.0
+              ? vec2(imageWidth, imageHeight) / max(min(imageWidth, imageHeight), 1.0)
+              : vec2(1.0, 1.0 / max(aspect, 0.00001));
           vec2 delta = ((p - center) / vec2(max(imageWidth, 1.0), max(imageHeight, 1.0))) * scale;
           float distanceFromCenter = length(delta);
           float normalizedDistance = clamp(
@@ -68,31 +72,58 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
               : vec2(0.0);
         }
       }
-      vec2 legacyScale = algorithmVersion < 2.0 ? vec2(1.0, aspect) : vec2(1.0);
-      vec2 redPoint = p + direction * legacyScale * redOffset;
-      vec2 bluePoint = p - direction * legacyScale * blueOffset;
+      vec2 redPoint;
+      vec2 greenPoint;
+      vec2 bluePoint;
+      if (presetVersion >= 2.0) {
+        float shortSide = min(imageWidth, imageHeight);
+        vec2 redScale = vec2(redScaleX, redScaleY);
+        vec2 greenScale = vec2(greenScaleX, greenScaleY);
+        vec2 blueScale = vec2(blueScaleX, blueScaleY);
+        redScale = length(redScale) > 1.0 ? normalize(redScale) : redScale;
+        greenScale = length(greenScale) > 1.0 ? normalize(greenScale) : greenScale;
+        blueScale = length(blueScale) > 1.0 ? normalize(blueScale) : blueScale;
+        redPoint = p + direction * redScale
+            * maximumDisplacementRatio * shortSide;
+        greenPoint = p + direction * greenScale
+            * maximumDisplacementRatio * shortSide;
+        bluePoint = p + direction * blueScale
+            * maximumDisplacementRatio * shortSide;
+      } else {
+        vec2 legacyScale = algorithmVersion < 2.0 ? vec2(1.0, aspect) : vec2(1.0);
+        redPoint = p + direction * legacyScale * redOffset;
+        greenPoint = p;
+        bluePoint = p - direction * legacyScale * blueOffset;
+      }
       vec2 minSamplePoint = vec2(originX, originY) + vec2(0.5);
       vec2 maxSamplePoint = vec2(originX, originY)
           + vec2(max(imageWidth, 1.0), max(imageHeight, 1.0)) - vec2(0.5);
       if (algorithmVersion >= 2.0 && edgeMode >= 0.5) {
         vec2 redLocal = (redPoint - vec2(originX, originY))
             / vec2(max(imageWidth, 1.0), max(imageHeight, 1.0));
+        vec2 greenLocal = (greenPoint - vec2(originX, originY))
+            / vec2(max(imageWidth, 1.0), max(imageHeight, 1.0));
         vec2 blueLocal = (bluePoint - vec2(originX, originY))
             / vec2(max(imageWidth, 1.0), max(imageHeight, 1.0));
         redPoint = vec2(originX, originY) + cinerokMirrorUV(redLocal)
             * vec2(imageWidth, imageHeight);
+        greenPoint = vec2(originX, originY) + cinerokMirrorUV(greenLocal)
+            * vec2(imageWidth, imageHeight);
         bluePoint = vec2(originX, originY) + cinerokMirrorUV(blueLocal)
             * vec2(imageWidth, imageHeight);
           redPoint = clamp(redPoint, minSamplePoint, maxSamplePoint);
+          greenPoint = clamp(greenPoint, minSamplePoint, maxSamplePoint);
           bluePoint = clamp(bluePoint, minSamplePoint, maxSamplePoint);
       } else {
         redPoint = clamp(redPoint, minSamplePoint, maxSamplePoint);
+        greenPoint = clamp(greenPoint, minSamplePoint, maxSamplePoint);
         bluePoint = clamp(bluePoint, minSamplePoint, maxSamplePoint);
       }
       vec4 original = sample(source, samplerTransform(source, p));
       float red = sample(source, samplerTransform(source, redPoint)).r;
+      float green = sample(source, samplerTransform(source, greenPoint)).g;
       float blue = sample(source, samplerTransform(source, bluePoint)).b;
-      return mix(original, vec4(red, original.g, blue, original.a),
+      return mix(original, vec4(red, green, blue, original.a),
                   clamp(mixAmount, 0.0, 1.0));
     }
     """)
@@ -655,6 +686,7 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
         let direction = Float(value("direction", 0))
         let seed = UInt32(max(0, min(9999, value("seed", 1))))
         let algorithmVersion = (effect["algorithmVersion"] as? NSNumber)?.intValue ?? 1
+        let presetVersion = (effect["presetVersion"] as? NSNumber)?.intValue ?? 1
         let motion = evaluateRGBMotion(
           mode: mode,
           time: effectTimeSeconds,
@@ -663,23 +695,50 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
           direction: direction,
           seed: seed,
           algorithmVersion: algorithmVersion,
+          presetVersion: presetVersion,
           parameters: parameters
         )
         let redShift = width * max(0, min(5, value("redOffset", 1.5))) * 0.01
         let blueShift = width * max(0, min(5, value("blueOffset", 1.5))) * 0.01
-        let roi = max(redShift, blueShift) * max(1, abs(Double(motion.x)) + abs(Double(motion.y)))
+        let maximumDisplacementRatio = max(0.005, min(0.08, value("maxDisplacementRatio", 0.04)))
+        let redScaleX = max(-2, min(2, value("redOffsetX", 100) / 100))
+        let redScaleY = max(-2, min(2, value("redOffsetY", 0) / 100))
+        let greenScaleX = max(-2, min(2, value("greenOffsetX", 0) / 100))
+        let greenScaleY = max(-2, min(2, value("greenOffsetY", 0) / 100))
+        let blueScaleX = max(-2, min(2, value("blueOffsetX", -100) / 100))
+        let blueScaleY = max(-2, min(2, value("blueOffsetY", 0) / 100))
+        let maxChannelScale = min(1, max(
+          hypot(redScaleX, redScaleY),
+          max(hypot(greenScaleX, greenScaleY), hypot(blueScaleX, blueScaleY))
+        ))
+        let motionMagnitude = max(1, abs(Double(motion.x)) + abs(Double(motion.y)) + abs(Double(motion.radial)))
+        let roi = presetVersion >= 2
+          ? maximumDisplacementRatio * min(width, height) * maxChannelScale * motionMagnitude
+          : max(redShift, blueShift) * motionMagnitude
         let centerX = max(0, min(100, value("radialCenterX", 50))) / 100
         let centerY = max(0, min(100, value("radialCenterY", 50))) / 100
         let farthestX = max(centerX, 1 - centerX)
         let aspect = width / max(height, 1)
-        let farthestY = max(centerY, 1 - centerY) / max(aspect, 0.00001)
-        let radialReference = sqrt(farthestX * farthestX + farthestY * farthestY)
+        let farthestY = max(centerY, 1 - centerY)
+        let radialReference: Double
+        if presetVersion >= 2 {
+          let shortSide = max(min(width, height), 1)
+          let scaledX = farthestX * width / shortSide
+          let scaledY = farthestY * height / shortSide
+          radialReference = sqrt(scaledX * scaledX + scaledY * scaledY)
+        } else {
+          let legacyY = farthestY / max(aspect, 0.00001)
+          radialReference = sqrt(farthestX * farthestX + legacyY * legacyY)
+        }
         let edgeMode = algorithmVersion >= 2
             ? max(0, min(1, value("edgeMode", 1)))
             : 0
+        let hasChannelDisplacement = presetVersion >= 2
+          ? maxChannelScale > 0.0001
+          : redShift > 0.0001 || blueShift > 0.0001
         guard intensity > 0.0001,
               abs(motion.x) + abs(motion.y) + abs(motion.radial) > 0.0001,
-              redShift > 0.0001 || blueShift > 0.0001 else { continue }
+              hasChannelDisplacement else { continue }
         guard let output = kernel.apply(
           extent: extent,
           roiCallback: { _, rect in rect.insetBy(dx: -roi, dy: -roi) },
@@ -692,6 +751,10 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
             NSNumber(value: algorithmVersion), NSNumber(value: centerX), NSNumber(value: centerY),
             NSNumber(value: max(0.1, min(4, value("falloff", 1.5)))),
             NSNumber(value: edgeMode), NSNumber(value: radialReference),
+            NSNumber(value: presetVersion), NSNumber(value: maximumDisplacementRatio),
+            NSNumber(value: redScaleX), NSNumber(value: redScaleY),
+            NSNumber(value: greenScaleX), NSNumber(value: greenScaleY),
+            NSNumber(value: blueScaleX), NSNumber(value: blueScaleY),
           ]
         ) else {
           throw NSError(
@@ -751,6 +814,7 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
     direction: Float,
     seed: UInt32,
     algorithmVersion: Int,
+    presetVersion: Int,
     parameters: [String: Any]
   ) -> (x: Float, y: Float, radial: Float) {
     func value(_ key: String, _ fallback: Float) -> Float {
@@ -774,6 +838,7 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
       value("pulseFrequency", 1.2),
       value("phase", 0),
       value("orbitDirection", 0),
+      Int32(presetVersion),
       &output
     )
     return (output.x, output.y, output.radial)

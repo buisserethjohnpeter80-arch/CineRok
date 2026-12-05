@@ -297,47 +297,53 @@ class _TextClipOverlay extends StatelessWidget {
             direction: value('direction', 0),
             seed: value('seed', 1).round(),
             algorithmVersion: effect.algorithmVersion,
+            presetVersion: effect.presetVersion,
             parameters: parameters,
           );
-          final redDistance =
-              canvasSize.width *
-              value('redOffset', 1.5).clamp(0, 5).toDouble() *
-              0.01 *
-              (1 + motion.$3);
-          final blueDistance =
-              canvasSize.width *
-              value('blueOffset', 1.5).clamp(0, 5).toDouble() *
-              0.01 *
-              (1 + motion.$3);
+          final ratio = value(
+            'maxDisplacementRatio',
+            0.04,
+          ).clamp(0.005, 0.08).toDouble();
+          final distance = canvasSize.shortestSide * ratio;
+          Offset channelScale(String prefix, double defaultX, double defaultY) {
+            var x = (value('${prefix}OffsetX', defaultX) / 100)
+                .clamp(-2, 2)
+                .toDouble();
+            var y = (value('${prefix}OffsetY', defaultY) / 100)
+                .clamp(-2, 2)
+                .toDouble();
+            final length = math.sqrt(x * x + y * y);
+            if (length > 1) {
+              x /= length;
+              y /= length;
+            }
+            return Offset(x, y);
+          }
+
+          final redScale = channelScale('red', 100, 0);
+          final greenScale = channelScale('green', 0, 0);
+          final blueScale = channelScale('blue', -100, 0);
           final noBackground = style.copyWith(backgroundColorValue: 0);
+          Widget channelLayer(Offset scale, int color) => Transform.translate(
+            offset: Offset(
+              motion.$1 * distance * scale.dx,
+              motion.$2 * distance * scale.dy,
+            ),
+            child: Opacity(
+              opacity: effect.mix * 0.72,
+              child: textLayer(noBackground.copyWith(colorValue: color)),
+            ),
+          );
           result = Stack(
             fit: StackFit.expand,
             clipBehavior: ui.Clip.none,
             children: [
-              Transform.translate(
-                offset: Offset(
-                  motion.$1 * redDistance,
-                  motion.$2 * redDistance,
-                ),
-                child: Opacity(
-                  opacity: effect.mix * 0.72,
-                  child: textLayer(
-                    noBackground.copyWith(colorValue: 0xFFFF3030),
-                  ),
-                ),
-              ),
-              Transform.translate(
-                offset: Offset(
-                  -motion.$1 * blueDistance,
-                  -motion.$2 * blueDistance,
-                ),
-                child: Opacity(
-                  opacity: effect.mix * 0.72,
-                  child: textLayer(
-                    noBackground.copyWith(colorValue: 0xFF3080FF),
-                  ),
-                ),
-              ),
+              if (redScale.distance > 0.0001)
+                channelLayer(redScale, 0xFFFF3030),
+              if (greenScale.distance > 0.0001)
+                channelLayer(greenScale, 0xFF00FF00),
+              if (blueScale.distance > 0.0001)
+                channelLayer(blueScale, 0xFF3080FF),
               result,
             ],
           );
@@ -401,6 +407,7 @@ double _textHash(int value) {
   required double direction,
   required int seed,
   required int algorithmVersion,
+  required int presetVersion,
   required Map<String, double> parameters,
 }) {
   final safeTime = time.isFinite ? math.max(0, time) : 0.0;
@@ -466,7 +473,10 @@ double _textHash(int value) {
     final position = safeTime * frequency;
     final step = safeSpeed > 0.0001 ? position.floor() : 0;
     final probability = parameter('burstProbability', 30, 0, 100) / 100;
-    if (_textHash(seed ^ step) >= probability) return (0, 0, 0);
+    if ((safeSpeed > 0.0001 || presetVersion < 2) &&
+        _textHash(seed ^ step) >= probability) {
+      return (0, 0, 0);
+    }
     var attack = parameter('attack', 10, 0, 100) / 1000;
     var hold = parameter('hold', 30, 0, 250) / 1000;
     var recovery = parameter('recovery', 80, 1, 500) / 1000;
@@ -500,25 +510,50 @@ double _textHash(int value) {
     radial = safeIntensity;
     amplitude = 0;
   } else if (mode == 3) {
-    angle = math.pi / 2 + phaseOffset;
+    angle = (presetVersion >= 2 ? angle : math.pi / 2) + phaseOffset;
   } else if (mode == 4) {
-    final phase = phaseOffset + safeTime * safeSpeed * 5 * 2 * math.pi;
     final horizontal = parameter('shakeHorizontal', 70, 0, 100) / 100;
     final vertical = parameter('shakeVertical', 60, 0, 100) / 100;
-    return (
-      safeIntensity *
-          horizontal *
-          (0.7 * math.sin(phase) + 0.3 * math.sin(phase * 2.13)),
-      safeIntensity * vertical * 0.6 * math.sin(phase * 1.37 + 0.37),
-      0,
-    );
+    if (presetVersion < 2) {
+      final legacyPhase = phaseOffset + safeTime * safeSpeed * 5 * 2 * math.pi;
+      return (
+        safeIntensity *
+            horizontal *
+            (0.7 * math.sin(legacyPhase) + 0.3 * math.sin(legacyPhase * 2.13)),
+        safeIntensity * vertical * 0.6 * math.sin(legacyPhase * 1.37 + 0.37),
+        0,
+      );
+    }
+    final phase =
+        phaseOffset +
+        (safeSpeed <= 0.0001
+            ? math.pi / 2
+            : safeTime * safeSpeed * 5 * 2 * math.pi);
+    var x =
+        safeIntensity *
+        horizontal *
+        (0.7 * math.sin(phase) + 0.3 * math.sin(phase * 2.13));
+    var y =
+        safeIntensity *
+        vertical *
+        (0.6 * math.sin(phase * 1.37) + 0.4 * math.sin(phase * 0.73));
+    final magnitude = math.sqrt(x * x + y * y);
+    if (magnitude > safeIntensity && magnitude > 0.000001) {
+      final bound = safeIntensity / magnitude;
+      x *= bound;
+      y *= bound;
+    }
+    final rotation = (direction.isFinite ? direction : 0) * math.pi / 180;
+    final cosine = math.cos(rotation);
+    final sine = math.sin(rotation);
+    return (x * cosine - y * sine, x * sine + y * cosine, 0);
   } else if (mode == 5) {
     final frequency = parameter('pulseFrequency', 1.2, 0.1, 8);
     final minimum = parameter('pulseMinimum', 20, 0, 100) / 100;
     final phase = phaseOffset + safeTime * frequency * safeSpeed * 2 * math.pi;
     amplitude *= minimum + (1 - minimum) * (0.5 - 0.5 * math.cos(phase));
   } else if (mode == 6) {
-    radial = safeIntensity * 0.15;
+    radial = safeIntensity * (presetVersion >= 2 ? 1 : 0.15);
     amplitude = 0;
   } else if (mode == 7) {
     final reverse = parameter('orbitDirection', 0, 0, 1) >= 0.5;

@@ -79,10 +79,12 @@ Java_com_cinerok_cinerok_MainActivity_evaluateRGBMotionV2NativeInto(
     jfloat burst_probability, jfloat burst_frequency, jfloat attack_seconds,
     jfloat hold_seconds, jfloat recovery_seconds, jfloat shake_horizontal,
     jfloat shake_vertical, jfloat pulse_minimum, jfloat pulse_frequency,
-    jfloat phase_degrees, jfloat orbit_direction, jfloatArray output) {
+    jfloat phase_degrees, jfloat orbit_direction, jint preset_version,
+    jfloatArray output) {
   if (output == nullptr || env->GetArrayLength(output) < 3) return;
   const auto safe_mode = static_cast<RGBMode>(std::clamp(mode, 0, 7));
   RGBMotionControls controls;
+  controls.preset_version = preset_version;
   controls.randomness = randomness;
   controls.burst_probability = burst_probability;
   controls.burst_frequency = burst_frequency;

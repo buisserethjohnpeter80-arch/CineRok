@@ -6,26 +6,96 @@ enum EffectParameterKind { number, integer, choice }
 enum EffectMotionClass { staticEffect, dynamicEffect }
 
 class RGBModePreset {
-  const RGBModePreset(this.name, this.motionClass);
+  const RGBModePreset({
+    required this.id,
+    required this.name,
+    required this.motionClass,
+    required this.maximumDisplacementRatio,
+    this.defaults = const {},
+    this.mix = 1,
+  });
 
+  final String id;
   final String name;
   final EffectMotionClass motionClass;
+  final double maximumDisplacementRatio;
+  final Map<String, double> defaults;
+  final double mix;
 
   static const all = [
-    RGBModePreset('Classic', EffectMotionClass.staticEffect),
-    RGBModePreset('Glitch', EffectMotionClass.dynamicEffect),
-    RGBModePreset('Radial', EffectMotionClass.staticEffect),
-    RGBModePreset('Vertical', EffectMotionClass.staticEffect),
-    RGBModePreset('Shake', EffectMotionClass.dynamicEffect),
-    RGBModePreset('Pulse', EffectMotionClass.dynamicEffect),
-    RGBModePreset('Cinema', EffectMotionClass.staticEffect),
-    RGBModePreset('Orbit', EffectMotionClass.dynamicEffect),
+    RGBModePreset(
+      id: 'rgb_classic',
+      name: 'Classic',
+      motionClass: EffectMotionClass.staticEffect,
+      maximumDisplacementRatio: 0.04,
+      defaults: {'intensity': 25, 'direction': 0, 'speed': 0},
+    ),
+    RGBModePreset(
+      id: 'rgb_glitch',
+      name: 'Glitch',
+      motionClass: EffectMotionClass.dynamicEffect,
+      maximumDisplacementRatio: 0.08,
+      defaults: {
+        'intensity': 65,
+        'speed': 0.7,
+        'burstProbability': 45,
+        'attack': 15,
+        'hold': 60,
+        'recovery': 100,
+      },
+    ),
+    RGBModePreset(
+      id: 'rgb_radial',
+      name: 'Radial',
+      motionClass: EffectMotionClass.staticEffect,
+      maximumDisplacementRatio: 0.06,
+      defaults: {'intensity': 40, 'speed': 0, 'falloff': 1.5},
+    ),
+    RGBModePreset(
+      id: 'rgb_vertical',
+      name: 'Vertical',
+      motionClass: EffectMotionClass.staticEffect,
+      maximumDisplacementRatio: 0.04,
+      defaults: {'intensity': 30, 'direction': 90, 'speed': 0},
+    ),
+    RGBModePreset(
+      id: 'rgb_shake',
+      name: 'Shake',
+      motionClass: EffectMotionClass.dynamicEffect,
+      maximumDisplacementRatio: 0.06,
+      defaults: {'intensity': 45, 'speed': 0.65},
+    ),
+    RGBModePreset(
+      id: 'rgb_pulse',
+      name: 'Pulse',
+      motionClass: EffectMotionClass.dynamicEffect,
+      maximumDisplacementRatio: 0.06,
+      defaults: {'intensity': 50, 'speed': 0.3, 'pulseMinimum': 20},
+    ),
+    RGBModePreset(
+      id: 'rgb_cinema',
+      name: 'Cinema',
+      motionClass: EffectMotionClass.staticEffect,
+      maximumDisplacementRatio: 0.015,
+      mix: 0.8,
+      defaults: {'intensity': 10, 'speed': 0, 'falloff': 2.5},
+    ),
+    RGBModePreset(
+      id: 'rgb_orbit',
+      name: 'Orbit',
+      motionClass: EffectMotionClass.dynamicEffect,
+      maximumDisplacementRatio: 0.05,
+      defaults: {'intensity': 40, 'speed': 0.2, 'direction': 0},
+    ),
   ];
 
   static RGBModePreset fromIndex(double? value) {
     final index = (value ?? 0).round().clamp(0, all.length - 1);
     return all[index];
   }
+
+  static RGBModePreset fromId(String? id) =>
+      all.firstWhere((preset) => preset.id == id, orElse: () => all.first);
 }
 
 class EffectParameterDefinition {
@@ -102,24 +172,65 @@ class CineRokEffectRegistry {
         label: 'Intensity',
         minimum: 0,
         maximum: 100,
-        defaultValue: 65,
+        defaultValue: 25,
         unit: '%',
       ),
       EffectParameterDefinition(
-        key: 'redOffset',
-        label: 'Red Offset',
-        minimum: 0,
-        maximum: 5,
-        defaultValue: 1.5,
+        key: 'redOffsetX',
+        label: 'Red X Offset',
+        minimum: -200,
+        maximum: 200,
+        defaultValue: 100,
         unit: '%',
       ),
       EffectParameterDefinition(
-        key: 'blueOffset',
-        label: 'Blue Offset',
-        minimum: 0,
-        maximum: 5,
-        defaultValue: 1.5,
+        key: 'redOffsetY',
+        label: 'Red Y Offset',
+        minimum: -200,
+        maximum: 200,
+        defaultValue: 0,
         unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'greenOffsetX',
+        label: 'Green X Offset',
+        minimum: -200,
+        maximum: 200,
+        defaultValue: 0,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'greenOffsetY',
+        label: 'Green Y Offset',
+        minimum: -200,
+        maximum: 200,
+        defaultValue: 0,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'blueOffsetX',
+        label: 'Blue X Offset',
+        minimum: -200,
+        maximum: 200,
+        defaultValue: -100,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'blueOffsetY',
+        label: 'Blue Y Offset',
+        minimum: -200,
+        maximum: 200,
+        defaultValue: 0,
+        unit: '%',
+      ),
+      // Internal normalization cap, resolved from the selected preset.
+      EffectParameterDefinition(
+        key: 'maxDisplacementRatio',
+        label: 'Maximum Displacement Ratio',
+        minimum: 0.005,
+        maximum: 0.08,
+        defaultValue: 0.04,
+        unit: 'ratio',
       ),
       EffectParameterDefinition(
         key: 'direction',
@@ -134,7 +245,7 @@ class CineRokEffectRegistry {
         label: 'Speed',
         minimum: 0,
         maximum: 1,
-        defaultValue: 0.5,
+        defaultValue: 0,
       ),
       EffectParameterDefinition(
         key: 'seed',
@@ -390,6 +501,8 @@ class CineRokEffectInstance {
     required this.effectId,
     required this.algorithmVersion,
     required this.parameters,
+    this.presetId,
+    this.presetVersion = 1,
     this.mix = 1,
     this.enabled = true,
     this.position = 0,
@@ -400,6 +513,8 @@ class CineRokEffectInstance {
   final String effectId;
   final int algorithmVersion;
   final Map<String, double> parameters;
+  final String? presetId;
+  final int presetVersion;
   final double mix;
   final bool enabled;
   final int position;
@@ -411,6 +526,8 @@ class CineRokEffectInstance {
     String? instanceId,
     int? algorithmVersion,
     Map<String, double>? parameters,
+    String? presetId,
+    int? presetVersion,
     double? mix,
     bool? enabled,
     int? position,
@@ -420,6 +537,8 @@ class CineRokEffectInstance {
     effectId: effectId,
     algorithmVersion: algorithmVersion ?? this.algorithmVersion,
     parameters: parameters ?? this.parameters,
+    presetId: presetId ?? this.presetId,
+    presetVersion: presetVersion ?? this.presetVersion,
     mix: (mix ?? this.mix).clamp(0, 1),
     enabled: enabled ?? this.enabled,
     position: position ?? this.position,
@@ -430,6 +549,8 @@ class CineRokEffectInstance {
     'instanceId': instanceId,
     'effectId': effectId,
     'algorithmVersion': algorithmVersion,
+    if (presetId != null) 'presetId': presetId,
+    'presetVersion': presetVersion,
     'parameters': parameters,
     'mix': mix,
     'enabled': enabled,
@@ -440,13 +561,33 @@ class CineRokEffectInstance {
   factory CineRokEffectInstance.create(
     EffectDefinition definition,
     int position,
-  ) => CineRokEffectInstance(
-    instanceId: '${definition.id}_${DateTime.now().microsecondsSinceEpoch}',
-    effectId: definition.id,
-    algorithmVersion: definition.algorithmVersion,
-    parameters: definition.defaultParameters,
-    position: position,
-  );
+  ) {
+    if (definition.id == 'FX001') {
+      final preset = RGBModePreset.all.first;
+      return CineRokEffectInstance(
+        instanceId: '${definition.id}_${DateTime.now().microsecondsSinceEpoch}',
+        effectId: definition.id,
+        algorithmVersion: definition.algorithmVersion,
+        presetId: preset.id,
+        presetVersion: 2,
+        parameters: {
+          ...definition.defaultParameters,
+          ...preset.defaults,
+          'mode': 0,
+          'maxDisplacementRatio': preset.maximumDisplacementRatio,
+        },
+        mix: preset.mix,
+        position: position,
+      );
+    }
+    return CineRokEffectInstance(
+      instanceId: '${definition.id}_${DateTime.now().microsecondsSinceEpoch}',
+      effectId: definition.id,
+      algorithmVersion: definition.algorithmVersion,
+      parameters: definition.defaultParameters,
+      position: position,
+    );
+  }
 
   factory CineRokEffectInstance.fromMap(Map<String, dynamic> map) {
     final id = map['effectId'] is String ? map['effectId']! as String : '';
@@ -481,11 +622,23 @@ class CineRokEffectInstance {
     final storedAlgorithmVersion = map['algorithmVersion'] is num
         ? math.max(1, (map['algorithmVersion']! as num).toInt()).toInt()
         : 1;
+    final mode = (parameters['mode'] ?? 0).round();
+    final inferredPreset = id == 'FX001'
+        ? RGBModePreset.all[mode.clamp(0, RGBModePreset.all.length - 1)]
+        : null;
     return CineRokEffectInstance(
       instanceId: map['instanceId'] is String
           ? map['instanceId']! as String
           : '${id}_legacy',
       effectId: id,
+      presetId: map['presetId'] is String
+          ? map['presetId']! as String
+          : inferredPreset?.id,
+      // Existing projects without this marker keep their original V1/V2
+      // renderer. Selecting or resetting a preset opts into profile version 2.
+      presetVersion: map['presetVersion'] is num
+          ? math.max(1, (map['presetVersion']! as num).toInt()).toInt()
+          : 1,
       // FX001 v1 projects retain the original motion and edge behavior until
       // the user edits the effect. Other effect schema upgrades stay automatic.
       algorithmVersion: id == 'FX001'

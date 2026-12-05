@@ -22,6 +22,7 @@ struct RGBMotion {
 };
 
 struct RGBMotionControls {
+  int preset_version = 1;
   float randomness = 0.5f;
   float burst_probability = 0.3f;
   float burst_frequency = 8.0f;
@@ -80,6 +81,7 @@ inline RGBMotion evaluateRGBMotionV2(
   controls.pulse_frequency = std::clamp(safe(controls.pulse_frequency, 1.2f), 0.1f, 8.0f);
   controls.phase_degrees = safe(controls.phase_degrees, 0.0f);
   controls.orbit_direction = std::clamp(safe(controls.orbit_direction, 0.0f), 0.0f, 1.0f);
+  controls.preset_version = std::max(1, controls.preset_version);
   directionDegrees = std::fmod(directionDegrees, 360.0f);
 
   const double phaseOffset = controls.phase_degrees * kPi / 180.0;
@@ -97,7 +99,10 @@ inline RGBMotion evaluateRGBMotionV2(
       const uint32_t step = static_cast<uint32_t>(
           std::fmod(stepValue, kUint32Range));
       const float trigger = random01(seed ^ step);
-      if (trigger >= controls.burst_probability) return {0.0f, 0.0f, 0.0f};
+      if ((speed > 0.0001f || controls.preset_version < 2) &&
+          trigger >= controls.burst_probability) {
+        return {0.0f, 0.0f, 0.0f};
+      }
 
       double age = speed > 0.0001 ? std::fmod(position, 1.0) / frequency :
           controls.attack_seconds + controls.hold_seconds * 0.5;
@@ -137,17 +142,41 @@ inline RGBMotion evaluateRGBMotionV2(
       amplitude = 0.0f;
       break;
     case RGBMode::Vertical:
-      angle = kPi / 2.0 + phaseOffset;
+      angle = (controls.preset_version >= 2 ? baseAngle : kPi / 2.0) + phaseOffset;
       break;
     case RGBMode::Shake: {
       // Keep the highest harmonic below the Nyquist limit at 24 fps.
       const double frequency = speed * 5.0;
-      const double phase = phaseOffset + timeSeconds * frequency * 2.0 * kPi;
+      // At zero speed, hold a deterministic non-zero pose instead of
+      // collapsing the dynamic preset into an invisible identity effect.
+      if (controls.preset_version < 2) {
+        const double legacyPhase = phaseOffset + timeSeconds * frequency * 2.0 * kPi;
+        return {
+            intensity * controls.shake_horizontal * static_cast<float>(
+                0.7 * std::sin(legacyPhase) + 0.3 * std::sin(legacyPhase * 2.13)),
+            intensity * controls.shake_vertical * static_cast<float>(
+                0.6 * std::sin(legacyPhase * 1.37 + 0.37)),
+            0.0f,
+        };
+      }
+      const double phase = phaseOffset +
+          (speed <= 0.0001f ? kPi / 2.0 : timeSeconds * frequency * 2.0 * kPi);
+      float x = intensity * controls.shake_horizontal * static_cast<float>(
+          0.7 * std::sin(phase) + 0.3 * std::sin(phase * 2.13));
+      float y = intensity * controls.shake_vertical * static_cast<float>(
+          0.6 * std::sin(phase * 1.37) + 0.4 * std::sin(phase * 0.73));
+      const float magnitude = std::hypot(x, y);
+      if (magnitude > intensity && magnitude > 0.000001f) {
+        const float bound = intensity / magnitude;
+        x *= bound;
+        y *= bound;
+      }
+      const double direction = directionDegrees * kPi / 180.0;
+      const float cosine = static_cast<float>(std::cos(direction));
+      const float sine = static_cast<float>(std::sin(direction));
       return {
-          intensity * controls.shake_horizontal * static_cast<float>(
-              0.7 * std::sin(phase) + 0.3 * std::sin(phase * 2.13)),
-          intensity * controls.shake_vertical * static_cast<float>(
-              0.6 * std::sin(phase * 1.37 + 0.37)),
+          x * cosine - y * sine,
+          x * sine + y * cosine,
           0.0f,
       };
     }
@@ -159,7 +188,7 @@ inline RGBMotion evaluateRGBMotionV2(
       break;
     }
     case RGBMode::Cinema:
-      radial = intensity * 0.15f;
+      radial = controls.preset_version >= 2 ? intensity : intensity * 0.15f;
       amplitude = 0.0f;
       break;
     case RGBMode::Orbit: {

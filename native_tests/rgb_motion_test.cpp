@@ -34,7 +34,7 @@ int main() {
       RGBMode::Glitch, 2.0, 0.8f, 0.7f, 0.0f, 9U, controls);
   assert(disabledBurst.x == 0.0f && disabledBurst.y == 0.0f);
 
-  controls.burst_probability = 1.0f;
+  controls.burst_probability = 0.0f;
   controls.attack_seconds = 0.0f;
   controls.hold_seconds = 0.25f;
   controls.recovery_seconds = 0.0f;
@@ -45,11 +45,43 @@ int main() {
   assert(staticGlitchA.x == staticGlitchB.x && staticGlitchA.y == staticGlitchB.y);
   assert(std::hypot(staticGlitchA.x, staticGlitchA.y) > 0.0f);
 
+  controls.burst_probability = 1.0f;
   controls.pulse_minimum = 0.2f;
   controls.phase_degrees = 0.0f;
   const auto stoppedPulse = evaluateRGBMotionV2(
       RGBMode::Pulse, 42.0, 0.65f, 0.0f, 0.0f, 1U, controls);
   assert(std::abs(stoppedPulse.x - 0.13f) < 0.0001f);
+
+  controls.preset_version = 2;
+  const auto vertical = evaluateRGBMotionV2(
+      RGBMode::Vertical, 0.0, 1.0f, 0.0f, 90.0f, 1U, controls);
+  assert(std::abs(vertical.x) < 0.00001f && std::abs(vertical.y - 1.0f) < 0.00001f);
+
+  const auto shake = evaluateRGBMotionV2(
+      RGBMode::Shake, 0.137, 0.45f, 0.65f, 0.0f, 17U, controls);
+  const auto rotatedShake = evaluateRGBMotionV2(
+      RGBMode::Shake, 0.137, 0.45f, 0.65f, 90.0f, 17U, controls);
+  assert(std::hypot(shake.x, shake.y) <= 0.450001f);
+  assert(std::abs(rotatedShake.x + shake.y) < 0.00001f);
+  assert(std::abs(rotatedShake.y - shake.x) < 0.00001f);
+  const auto stoppedShakeA = evaluateRGBMotionV2(
+      RGBMode::Shake, 0.0, 0.45f, 0.0f, 0.0f, 17U, controls);
+  const auto stoppedShakeB = evaluateRGBMotionV2(
+      RGBMode::Shake, 8.0, 0.45f, 0.0f, 0.0f, 17U, controls);
+  assert(std::hypot(stoppedShakeA.x, stoppedShakeA.y) > 0.1f);
+  assert(stoppedShakeA.x == stoppedShakeB.x && stoppedShakeA.y == stoppedShakeB.y);
+
+  RGBMotionControls legacyControls = controls;
+  legacyControls.preset_version = 1;
+  const auto legacyStoppedShake = evaluateRGBMotionV2(
+      RGBMode::Shake, 0.0, 0.45f, 0.0f, 0.0f, 17U, legacyControls);
+  assert(std::abs(legacyStoppedShake.x) < 0.00001f);
+  assert(std::abs(legacyStoppedShake.y -
+                  0.45f * 0.6f * std::sin(0.37 * 1.37)) < 0.00001f);
+  legacyControls.burst_probability = 0.0f;
+  const auto legacyStoppedGlitch = evaluateRGBMotionV2(
+      RGBMode::Glitch, 0.0, 0.8f, 0.0f, 0.0f, 9U, legacyControls);
+  assert(legacyStoppedGlitch.x == 0.0f && legacyStoppedGlitch.y == 0.0f);
 
   const auto safeNonFinite = evaluateRGBMotionV2(
       RGBMode::Orbit, std::nan(""), std::nanf(""), std::nanf(""),

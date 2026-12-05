@@ -21,6 +21,7 @@ extern "C" void cinerokEvaluateRgbMotion(
     float pulseFrequency,
     float phaseDegrees,
     float orbitDirection,
+    int presetVersion,
     CineRokRgbMotion* output) {
   if (output == nullptr) return;
   const RGBMode safeMode = static_cast<RGBMode>(std::clamp(mode, 0, 7));
@@ -31,6 +32,7 @@ extern "C" void cinerokEvaluateRgbMotion(
         static_cast<uint32_t>(seed));
   } else {
     RGBMotionControls controls;
+    controls.preset_version = presetVersion;
     controls.randomness = randomness;
     controls.burst_probability = burstProbability;
     controls.burst_frequency = burstFrequency;

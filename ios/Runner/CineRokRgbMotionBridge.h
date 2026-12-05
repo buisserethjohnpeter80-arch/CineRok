@@ -31,6 +31,7 @@ void cinerokEvaluateRgbMotion(
     float pulseFrequency,
     float phaseDegrees,
     float orbitDirection,
+    int presetVersion,
     CineRokRgbMotion* output);
 
 #ifdef __cplusplus

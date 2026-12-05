@@ -26,6 +26,10 @@ internal class CineRokRgbSplitEffect(
 ) : GlEffect {
     private val motionFailureLogged = AtomicBoolean(false)
     private val motionOutput = FloatArray(3)
+    private val resolutionOutput = FloatArray(2)
+    private val redChannelScaleOutput = FloatArray(2)
+    private val greenChannelScaleOutput = FloatArray(2)
+    private val blueChannelScaleOutput = FloatArray(2)
 
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = try {
         CineRokShaderProgram(
@@ -67,19 +71,49 @@ internal class CineRokRgbSplitEffect(
             program.setFloatUniform("uBlueOffset", parameter("blueOffset", 1.5f, 0f, 5f))
             val aspect = width.toFloat() / max(height, 1)
             val algorithmVersion = (data["algorithmVersion"] as? Number)?.toInt() ?: 1
+            val presetVersion = (data["presetVersion"] as? Number)?.toInt() ?: 1
             val centerX = parameter("radialCenterX", 50f, 0f, 100f) / 100f
             val centerY = parameter("radialCenterY", 50f, 0f, 100f) / 100f
             val farthestX = max(centerX, 1f - centerX)
-            val farthestY = max(centerY, 1f - centerY) / max(aspect, 0.00001f)
-            val radialReference = kotlin.math.sqrt(farthestX * farthestX + farthestY * farthestY)
+            val farthestY = max(centerY, 1f - centerY)
+            val shortSide = minOf(width, height).toFloat().coerceAtLeast(1f)
+            val radialReference = if (presetVersion >= 2) {
+                val scaledX = farthestX * width / shortSide
+                val scaledY = farthestY * height / shortSide
+                kotlin.math.sqrt(scaledX * scaledX + scaledY * scaledY)
+            } else {
+                val legacyY = farthestY / max(aspect, 0.00001f)
+                kotlin.math.sqrt(farthestX * farthestX + legacyY * legacyY)
+            }
             program.setFloatUniform("uAspect", aspect)
+            resolutionOutput[0] = width.toFloat()
+            resolutionOutput[1] = height.toFloat()
+            program.setFloatsUniform("uResolution", resolutionOutput)
             program.setFloatUniform("uAlgorithmVersion", algorithmVersion.toFloat())
+            program.setFloatUniform("uPresetVersion", presetVersion.toFloat())
             program.setFloatUniform("uRadialCenterX", centerX)
             program.setFloatUniform("uRadialCenterY", centerY)
             program.setFloatUniform("uRadialReference", radialReference.coerceAtLeast(0.00001f))
             program.setFloatUniform("uFalloff", parameter("falloff", 1.5f, 0.1f, 4f))
             val edgeMode = if (algorithmVersion < 2) 0f else parameter("edgeMode", 1f, 0f, 1f)
             program.setFloatUniform("uEdgeMode", edgeMode)
+            program.setFloatUniform(
+                "uMaximumDisplacementRatio",
+                parameter("maxDisplacementRatio", 0.04f, 0.005f, 0.08f),
+            )
+            redChannelScaleOutput[0] = parameter("redOffsetX", 100f, -200f, 200f) / 100f
+            redChannelScaleOutput[1] = parameter("redOffsetY", 0f, -200f, 200f) / 100f
+            greenChannelScaleOutput[0] = parameter("greenOffsetX", 0f, -200f, 200f) / 100f
+            greenChannelScaleOutput[1] = parameter("greenOffsetY", 0f, -200f, 200f) / 100f
+            blueChannelScaleOutput[0] = parameter("blueOffsetX", -100f, -200f, 200f) / 100f
+            blueChannelScaleOutput[1] = parameter("blueOffsetY", 0f, -200f, 200f) / 100f
+            program.setFloatsUniform("uRedChannelScale", redChannelScaleOutput)
+            program.setFloatsUniform("uGreenChannelScale", greenChannelScaleOutput)
+            program.setFloatsUniform("uBlueChannelScale", blueChannelScaleOutput)
+            if (presetVersion >= 2) {
+                program.setFloatUniform("uRedOffset", 0f)
+                program.setFloatUniform("uBlueOffset", 0f)
+            }
             // A failed native motion calculation must leave the source frame visible.
             val mix = ((data["mix"] as? Number)?.toFloat() ?: 1f).coerceIn(0f, 1f)
             program.setFloatUniform("uMix", if (motion == null) 0f else mix)

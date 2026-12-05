@@ -344,12 +344,18 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
     EffectDefinition definition,
   ) {
     final mode = RGBModePreset.fromIndex(effect.parameters['mode']);
-    final dynamicMode = mode.motionClass == EffectMotionClass.dynamicEffect;
+    const channelControls = [
+      'redOffsetX',
+      'redOffsetY',
+      'greenOffsetX',
+      'greenOffsetY',
+      'blueOffsetX',
+      'blueOffsetY',
+    ];
     final controls = _advancedRgb
         ? switch (mode.name) {
-            'Glitch' => const [
-              'redOffset',
-              'blueOffset',
+            'Glitch' => [
+              ...channelControls,
               'randomness',
               'burstProbability',
               'burstFrequency',
@@ -359,52 +365,42 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
               'seed',
               'edgeMode',
             ],
-            'Radial' => const [
-              'redOffset',
-              'blueOffset',
+            'Radial' => [
+              ...channelControls,
               'radialCenterX',
               'radialCenterY',
               'falloff',
               'edgeMode',
             ],
-            'Vertical' => const [
-              'redOffset',
-              'blueOffset',
-              'phase',
-              'edgeMode',
-            ],
-            'Shake' => const [
-              'redOffset',
-              'blueOffset',
+            'Vertical' => [...channelControls, 'phase', 'edgeMode'],
+            'Shake' => [
+              ...channelControls,
               'shakeHorizontal',
               'shakeVertical',
               'phase',
               'edgeMode',
             ],
-            'Pulse' => const [
-              'redOffset',
-              'blueOffset',
+            'Pulse' => [
+              ...channelControls,
               'pulseMinimum',
               'pulseFrequency',
               'phase',
               'edgeMode',
             ],
-            'Cinema' => const [
-              'redOffset',
-              'blueOffset',
+            'Cinema' => [
+              ...channelControls,
               'radialCenterX',
               'radialCenterY',
               'falloff',
               'edgeMode',
             ],
-            'Orbit' => const [
-              'redOffset',
-              'blueOffset',
+            'Orbit' => [
+              ...channelControls,
               'orbitDirection',
               'phase',
               'edgeMode',
             ],
-            _ => const ['redOffset', 'blueOffset', 'edgeMode'],
+            _ => [...channelControls, 'edgeMode'],
           }
         : const <String>[];
     final byKey = {for (final p in definition.parameters) p.key: p};
@@ -433,14 +429,9 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
           ),
         ),
         _parameterControl(effect, byKey['intensity']!),
-        if (!const {
-          'Radial',
-          'Vertical',
-          'Shake',
-          'Cinema',
-        }.contains(mode.name))
+        if (!const {'Radial', 'Cinema'}.contains(mode.name))
           _parameterControl(effect, byKey['direction']!),
-        if (dynamicMode) _parameterControl(effect, byKey['speed']!),
+        _parameterControl(effect, byKey['speed']!),
         if (_advancedRgb)
           for (final key in controls) _parameterControl(effect, byKey[key]!),
         _slider(
@@ -520,16 +511,29 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
           },
         ),
       ),
+      displayValue: effect.effectId == 'FX001' && parameter.key == 'speed'
+          ? '${(value * 100).round()}%'
+          : null,
     );
   }
 
   void _updateRgbMode(CineRokEffectInstance effect, double nextMode) {
-    final mode = RGBModePreset.fromIndex(nextMode).name;
-    final parameters = {...effect.parameters, 'mode': nextMode};
-    if (mode == 'Vertical') parameters['direction'] = 90;
-    if (mode == 'Radial') parameters['falloff'] = 1.5;
-    if (mode == 'Cinema') parameters['falloff'] = 2.5;
-    _update(effect.copyWith(parameters: parameters));
+    final preset = RGBModePreset.fromIndex(nextMode);
+    final definition = effect.definition!;
+    final parameters = {
+      ...definition.defaultParameters,
+      ...preset.defaults,
+      'mode': nextMode,
+      'maxDisplacementRatio': preset.maximumDisplacementRatio,
+    };
+    _update(
+      effect.copyWith(
+        presetId: preset.id,
+        presetVersion: 2,
+        parameters: parameters,
+        mix: preset.mix,
+      ),
+    );
   }
 
   Widget _slider({
@@ -673,11 +677,21 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
       for (final parameter in definition.parameters)
         parameter.key: parameter.defaultValue,
     };
+    final preset = current.effectId == 'FX001'
+        ? RGBModePreset.fromIndex(current.parameters['mode'])
+        : null;
+    if (preset != null) {
+      defaults
+        ..addAll(preset.defaults)
+        ..['maxDisplacementRatio'] = preset.maximumDisplacementRatio;
+    }
     _update(
       current.copyWith(
         algorithmVersion: definition.algorithmVersion,
+        presetId: preset?.id ?? current.presetId,
+        presetVersion: preset == null ? current.presetVersion : 2,
         parameters: defaults,
-        mix: 1,
+        mix: preset?.mix ?? 1,
         enabled: true,
       ),
     );
@@ -701,6 +715,17 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
     final index = _selectedIndex;
     if (index == null) return;
     final definition = updated.definition;
+    if (updated.effectId == 'FX001') {
+      final preset = RGBModePreset.fromIndex(updated.parameters['mode']);
+      updated = updated.copyWith(
+        presetId: preset.id,
+        presetVersion: 2,
+        parameters: {
+          ...updated.parameters,
+          'maxDisplacementRatio': preset.maximumDisplacementRatio,
+        },
+      );
+    }
     if (definition != null &&
         updated.algorithmVersion < definition.algorithmVersion) {
       updated = updated.copyWith(algorithmVersion: definition.algorithmVersion);
