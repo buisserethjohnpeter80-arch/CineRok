@@ -189,20 +189,26 @@ private class CineRokEffectPreviewPlatformView(
         }
         effects.addAll(
             CineRokEffectFactory.create(
-                effectsJson,
-                outputWidth,
-                outputHeight,
-            ) { mode, time, intensity, speed, direction, seed ->
-                activity.evaluateRGBMotionNative(
-                    mode,
-                    time,
-                    intensity,
-                    speed,
-                    direction,
-                    seed,
-                )
-            },
-            runtimeParameters = effectParameterStates,
+                effectStack = effectsJson,
+                outputWidth = outputWidth,
+                outputHeight = outputHeight,
+                evaluateMotion = { mode: Int,
+                                   time: Double,
+                                   intensity: Float,
+                                   speed: Float,
+                                   direction: Float,
+                                   seed: Int ->
+                    activity.evaluateRGBMotionNative(
+                        mode,
+                        time,
+                        intensity,
+                        speed,
+                        direction,
+                        seed,
+                    )
+                },
+                runtimeParameters = effectParameterStates,
+            ),
         )
         // Keep the platform view's output dimensions unchanged. Lower the
         // frame before effects, then scale the processed frame back up so the

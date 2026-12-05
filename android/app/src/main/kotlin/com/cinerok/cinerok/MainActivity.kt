@@ -391,19 +391,25 @@ class MainActivity : FlutterActivity() {
                     val effectStack = clip["effects"] as? List<*> ?: emptyList<Any>()
                     effects.addAll(
                         CineRokEffectFactory.create(
-                            effectStack,
-                            outputWidth,
-                            outputHeight,
-                        ) { mode, time, intensity, speed, direction, seed ->
-                            evaluateRGBMotionNative(
-                                mode,
-                                time,
-                                intensity,
-                                speed,
-                                direction,
-                                seed,
-                            )
-                        },
+                            effectStack = effectStack,
+                            outputWidth = outputWidth,
+                            outputHeight = outputHeight,
+                            evaluateMotion = { mode: Int,
+                                               time: Double,
+                                               intensity: Float,
+                                               speed: Float,
+                                               direction: Float,
+                                               seed: Int ->
+                                evaluateRGBMotionNative(
+                                    mode,
+                                    time,
+                                    intensity,
+                                    speed,
+                                    direction,
+                                    seed,
+                                )
+                            },
+                        ),
                     )
                     if (isVisualTrack) {
                         val clipEndUs = startUs + durationUs
@@ -431,19 +437,25 @@ class MainActivity : FlutterActivity() {
                             if (localEndUs <= localStartUs) continue
                             val stack = effectClip["effects"] as? List<*> ?: emptyList<Any>()
                             for (effect in CineRokEffectFactory.create(
-                                stack,
-                                outputWidth,
-                                outputHeight,
-                            ) { mode, time, intensity, speed, direction, seed ->
-                                evaluateRGBMotionNative(
-                                    mode,
-                                    time,
-                                    intensity,
-                                    speed,
-                                    direction,
-                                    seed,
-                                )
-                            }) {
+                                effectStack = stack,
+                                outputWidth = outputWidth,
+                                outputHeight = outputHeight,
+                                evaluateMotion = { mode: Int,
+                                                   time: Double,
+                                                   intensity: Float,
+                                                   speed: Float,
+                                                   direction: Float,
+                                                   seed: Int ->
+                                    evaluateRGBMotionNative(
+                                        mode,
+                                        time,
+                                        intensity,
+                                        speed,
+                                        direction,
+                                        seed,
+                                    )
+                                },
+                            )) {
                                 val glEffect = effect as? GlEffect ?: continue
                                 effects.add(
                                     TimestampWrapper(glEffect, localStartUs, localEndUs),
