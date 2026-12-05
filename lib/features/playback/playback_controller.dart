@@ -36,6 +36,7 @@ class CineRokPlaybackController extends ChangeNotifier {
   String? _activeAssetId;
   String? _activeClipId;
   int playheadUs = 0;
+  int seekRevision = 0;
   bool isPlaying = false;
   bool isBuffering = false;
   Object? playbackError;
@@ -48,6 +49,7 @@ class CineRokPlaybackController extends ChangeNotifier {
   Completer<void>? _queuedSeekCompleter;
 
   bool get _effectPreviewOwnsVisualPlayback => _activeEffectPreviewCount > 0;
+  bool get _usesNativeVideoPreview => Platform.isAndroid || Platform.isIOS;
 
   Future<void> attachEffectPreview() async {
     _activeEffectPreviewCount++;
@@ -129,9 +131,10 @@ class CineRokPlaybackController extends ChangeNotifier {
         : null;
     final activeVideoReady =
         previewClip?.type == ClipType.video &&
-        _activeController?.value.isInitialized == true &&
         _activeClipId == previewClip!.id &&
-        _activeAssetId == previewAsset?.id;
+        _activeAssetId == previewAsset?.id &&
+        (_usesNativeVideoPreview ||
+            _activeController?.value.isInitialized == true);
     if (previewClip?.id != _activeClipId ||
         (previewClip?.type == ClipType.video && !activeVideoReady) ||
         (previewClip?.type != ClipType.video && _activeController != null)) {
@@ -271,6 +274,7 @@ class CineRokPlaybackController extends ChangeNotifier {
     try {
       final clamped = positionUs.clamp(0, sequence.durationUs).toInt();
       playheadUs = clamped;
+      seekRevision++;
       _scheduleAudioSync(clamped, forceSeek: true);
       final clip = clipAt(clamped);
       if (clip == null || clip.type != ClipType.video) {
@@ -282,6 +286,19 @@ class CineRokPlaybackController extends ChangeNotifier {
       if (asset == null || !await File(asset.path).exists()) {
         await _disposeActiveVideo();
         playbackError = 'Media file is missing.';
+        notifyListeners();
+        return;
+      }
+      if (_usesNativeVideoPreview) {
+        if (_activeClipId != clip.id ||
+            _activeAssetId != asset.id ||
+            _activeController != null) {
+          await _disposeActiveVideo();
+          _activeClipId = clip.id;
+          _activeAssetId = asset.id;
+        }
+        isBuffering = false;
+        playbackError = null;
         notifyListeners();
         return;
       }

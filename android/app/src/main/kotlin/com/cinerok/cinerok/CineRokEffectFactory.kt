@@ -2,6 +2,7 @@ package com.cinerok.cinerok
 
 import androidx.media3.common.Effect
 import androidx.media3.effect.GaussianBlur
+import java.util.concurrent.atomic.AtomicReference
 
 internal object CineRokEffectFactory {
     fun create(
@@ -9,6 +10,7 @@ internal object CineRokEffectFactory {
         outputWidth: Int,
         outputHeight: Int,
         evaluateMotion: (Int, Double, Float, Float, Float, Int) -> DoubleArray,
+        runtimeParameters: MutableMap<String, AtomicReference<Map<*, *>>>? = null,
     ): List<Effect> {
         val output = mutableListOf<Effect>()
         for (effectData in effectStack
@@ -16,6 +18,11 @@ internal object CineRokEffectFactory {
             .sortedBy { (it["position"] as? Number)?.toInt() ?: 0 }
         ) {
             if (effectData["enabled"] as? Boolean == false) continue
+            val instanceKey = runtimeKey(effectData)
+            val effectState = runtimeParameters?.getOrPut(instanceKey) {
+                AtomicReference(effectData)
+            } ?: AtomicReference(effectData)
+            effectState.set(effectData)
             val parameters = effectData["parameters"] as? Map<*, *> ?: emptyMap<Any, Any>()
             fun parameter(name: String, default: Float): Float =
                 (parameters[name] as? Number)?.toFloat() ?: default
@@ -23,22 +30,10 @@ internal object CineRokEffectFactory {
                 .coerceIn(0f, 1f)
             when (effectData["effectId"] as? String) {
                 "FX001" -> {
-                    val mode = parameter("mode", 0f).toInt().coerceIn(0, 7)
-                    val intensity = (parameter("intensity", 65f) / 100f).coerceIn(0f, 1f)
-                    val speed = parameter("speed", 0.5f).coerceIn(0f, 1f)
-                    val direction = parameter("direction", 0f)
-                    val seed = parameter("seed", 1f).toInt().coerceAtLeast(0)
                     output.add(
                         CineRokRgbSplitEffect(
-                            mode = mode,
-                            intensity = intensity,
-                            speed = speed,
-                            directionDegrees = direction,
-                            seed = seed,
-                            redOffsetPercent = parameter("redOffset", 1.5f),
-                            blueOffsetPercent = parameter("blueOffset", 1.5f),
-                            mix = mix,
-                            motionAt = { frameTimeUs ->
+                            effectData = effectState,
+                            motionAt = { mode, frameTimeUs, intensity, speed, direction, seed ->
                                 evaluateMotion(
                                     mode,
                                     frameTimeUs.coerceAtLeast(0L) / 1_000_000.0,
@@ -58,17 +53,37 @@ internal object CineRokEffectFactory {
                 }
                 "FX003" -> output.add(
                     CineRokDigitalGlitchEffect(
-                        intensity = (parameter("intensity", 35f) / 100f).coerceIn(0f, 1f),
-                        frequency = parameter("frequency", 8f),
-                        sliceSizePercent = parameter("sliceSize", 8f),
-                        rgbOffsetPercent = parameter("rgbOffset", 1.5f),
-                        noisePercent = parameter("noise", 20f),
-                        seed = parameter("seed", 1f).toInt(),
-                        mix = mix,
+                        effectData = effectState,
                     ),
                 )
             }
         }
         return output
     }
+
+    fun updateRuntimeParameters(
+        effectStack: List<*>,
+        runtimeParameters: MutableMap<String, AtomicReference<Map<*, *>>>,
+    ) {
+        for (effectData in effectStack.filterIsInstance<Map<*, *>>()) {
+            runtimeParameters[runtimeKey(effectData)]?.set(effectData)
+        }
+    }
+
+    fun structureSignature(effectStack: List<*>): String =
+        effectStack.filterIsInstance<Map<*, *>>()
+            .sortedBy { (it["position"] as? Number)?.toInt() ?: 0 }
+            .filter { it["enabled"] as? Boolean != false }
+            .joinToString("|") { effectData ->
+                val effectId = effectData["effectId"] as? String ?: ""
+                val base = "${runtimeKey(effectData)}:$effectId:${effectData["position"]}"
+                if (effectId != "FX002") base else {
+                    val parameters = effectData["parameters"] as? Map<*, *> ?: emptyMap<Any, Any>()
+                    "$base:${parameters["radius"]}:${effectData["mix"]}"
+                }
+            }
+
+    private fun runtimeKey(effectData: Map<*, *>): String =
+        (effectData["instanceId"] as? String)
+            ?: "${effectData["position"]}:${effectData["effectId"]}"
 }

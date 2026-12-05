@@ -1218,9 +1218,17 @@ private final class CineRokEffectPreviewPlatformView: NSObject, FlutterPlatformV
   private var sourceInUs: Int64 = 0
   private var desiredPlaying = false
   private var isActive = true
+  private var hasSynced = false
   private var playbackVolume: Float = 1
   private var playbackSpeed: Float = 1
   private var previewResolutionDivisor: Int = 1
+  private var hasRenderedFirstFrame = false
+  private var previewError: String?
+  private var firstFrameObservation: NSKeyValueObservation?
+  private var itemStatusObservation: NSKeyValueObservation?
+  private var pendingCompositionUpdate: DispatchWorkItem?
+  private var compositionSignature: String?
+  private let compositionConfig = CineRokCompositionConfig()
 
   init(
     frame: CGRect,
@@ -1236,6 +1244,15 @@ private final class CineRokEffectPreviewPlatformView: NSObject, FlutterPlatformV
     super.init()
     previewView.playerLayer.player = player
     previewView.playerLayer.videoGravity = .resizeAspect
+    firstFrameObservation = previewView.playerLayer.observe(
+      \.isReadyForDisplay,
+      options: [.new]
+    ) { [weak self] layer, _ in
+      guard layer.isReadyForDisplay else { return }
+      self?.hasRenderedFirstFrame = true
+      self?.previewError = nil
+      self?.channel.invokeMethod("firstFrameRendered", arguments: nil)
+    }
     player.isMuted = false
     player.actionAtItemEnd = .pause
     sourcePath = arguments["path"] as? String
@@ -1255,16 +1272,30 @@ private final class CineRokEffectPreviewPlatformView: NSObject, FlutterPlatformV
     channel.setMethodCallHandler { [weak self] call, result in
       guard let self else { result(FlutterError(code: "preview_disposed", message: "Preview is unavailable.", details: nil)); return }
       switch call.method {
+      case "getPreviewState":
+        result([
+          "ready": self.hasRenderedFirstFrame,
+          "error": self.previewError as Any? ?? NSNull()
+        ])
       case "sync":
         result(self.sync(call.arguments as? [String: Any] ?? [:]))
       case "updateEffects":
-        self.effects = (call.arguments as? [String: Any])?["effects"] as? [[String: Any]] ?? []
-        self.applyVideoComposition()
+        let nextEffects = (call.arguments as? [String: Any])?["effects"] as? [[String: Any]] ?? []
+        let nextSignature = Self.effectPipelineSignature(nextEffects)
+        self.effects = nextEffects
+        self.compositionConfig.update(
+          effects: nextEffects,
+          sourceInUs: self.sourceInUs,
+          speed: self.playbackSpeed
+        )
+        if nextSignature != self.compositionSignature {
+          self.scheduleVideoCompositionUpdate()
+        }
         result(nil)
       case "updatePreviewResolution":
         let divisor = (call.arguments as? [String: Any])?["divisor"] as? NSNumber
         self.previewResolutionDivisor = min(max(divisor?.intValue ?? 1, 1), 16)
-        self.applyVideoComposition()
+        self.scheduleVideoCompositionUpdate()
         result(nil)
       case "setActive":
         self.isActive = (call.arguments as? [String: Any])?["active"] as? Bool ?? true
@@ -1280,6 +1311,7 @@ private final class CineRokEffectPreviewPlatformView: NSObject, FlutterPlatformV
   func view() -> UIView { previewView }
 
   private func sync(_ args: [String: Any]) -> Int64 {
+    let forceSeek = args["forceSeek"] as? Bool ?? false
     if let position = (args["sourcePositionUs"] as? NSNumber)?.int64Value {
       desiredTimeUs = max(0, position)
     }
@@ -1295,11 +1327,17 @@ private final class CineRokEffectPreviewPlatformView: NSObject, FlutterPlatformV
       let nextSpeed = Float(speed).clamped(to: 0.25...4)
       if nextSpeed != playbackSpeed {
         playbackSpeed = nextSpeed
-        applyVideoComposition()
+        compositionConfig.update(
+          effects: effects,
+          sourceInUs: sourceInUs,
+          speed: playbackSpeed
+        )
       }
     }
     let currentUs = CMTimeGetSeconds(player.currentTime()) * 1_000_000
-    if !currentUs.isFinite || abs(currentUs - Double(desiredTimeUs)) > 120_000 {
+    let shouldSeek = !desiredPlaying || !hasSynced || forceSeek
+    hasSynced = true
+    if shouldSeek || !currentUs.isFinite {
       let targetUs = desiredTimeUs
       player.seek(to: CMTime(value: desiredTimeUs, timescale: 1_000_000),
                   toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
@@ -1327,7 +1365,22 @@ private final class CineRokEffectPreviewPlatformView: NSObject, FlutterPlatformV
     }
     let asset = AVURLAsset(url: URL(fileURLWithPath: sourcePath))
     let item = AVPlayerItem(asset: asset)
+    itemStatusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+      guard item.status == .failed else { return }
+      let message = item.error?.localizedDescription ?? "Could not render this video preview."
+      self?.previewError = message
+      self?.channel.invokeMethod(
+        "previewError",
+        arguments: message
+      )
+    }
     player.replaceCurrentItem(with: item)
+    compositionSignature = Self.effectPipelineSignature(effects)
+    compositionConfig.update(
+      effects: effects,
+      sourceInUs: sourceInUs,
+      speed: playbackSpeed
+    )
     applyVideoComposition()
     player.seek(to: CMTime(value: desiredTimeUs, timescale: 1_000_000),
                 toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
@@ -1338,15 +1391,15 @@ private final class CineRokEffectPreviewPlatformView: NSObject, FlutterPlatformV
   private func applyVideoComposition() {
     guard let item = player.currentItem,
           let asset = item.asset as? AVURLAsset else { return }
+    compositionSignature = Self.effectPipelineSignature(effects)
     guard !effects.isEmpty || previewResolutionDivisor > 1 else {
       item.videoComposition = nil
       return
     }
     let renderer = self.renderer
-    let effects = self.effects
-    let sourceInUs = self.sourceInUs
-    let speed = Double(playbackSpeed)
+    let config = self.compositionConfig
     let composition = AVMutableVideoComposition(asset: asset) { request in
+      let (effects, sourceInUs, speed) = config.snapshot()
       let sourceTimeUs = Int64(CMTimeGetSeconds(request.compositionTime) * 1_000_000)
       let clipTimeSeconds = Double(max(0, sourceTimeUs - sourceInUs))
         / 1_000_000 / max(speed, 0.25)
@@ -1359,12 +1412,56 @@ private final class CineRokEffectPreviewPlatformView: NSObject, FlutterPlatformV
     }
     composition.renderScale = 1.0 / Float(previewResolutionDivisor)
     item.videoComposition = composition
+    compositionSignature = Self.effectPipelineSignature(effects)
+  }
+
+  private static func effectPipelineSignature(_ effects: [[String: Any]]) -> String {
+    effects
+      .filter { ($0["enabled"] as? Bool) != false }
+      .sorted { ($0["position"] as? Int ?? 0) < ($1["position"] as? Int ?? 0) }
+      .map {
+        "\($0["instanceId"] ?? ""):\($0["effectId"] ?? ""):\($0["position"] ?? 0)"
+      }
+      .joined(separator: "|")
+  }
+
+  private func scheduleVideoCompositionUpdate() {
+    pendingCompositionUpdate?.cancel()
+    let update = DispatchWorkItem { [weak self] in
+      self?.applyVideoComposition()
+    }
+    pendingCompositionUpdate = update
+    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(50), execute: update)
   }
 
   deinit {
+    pendingCompositionUpdate?.cancel()
+    firstFrameObservation?.invalidate()
+    itemStatusObservation?.invalidate()
     channel.setMethodCallHandler(nil)
     player.pause()
     player.replaceCurrentItem(with: nil)
+  }
+}
+
+private final class CineRokCompositionConfig {
+  private let lock = NSLock()
+  private var effects: [[String: Any]] = []
+  private var sourceInUs: Int64 = 0
+  private var speed: Float = 1
+
+  func update(effects: [[String: Any]], sourceInUs: Int64, speed: Float) {
+    lock.lock()
+    self.effects = effects
+    self.sourceInUs = sourceInUs
+    self.speed = speed
+    lock.unlock()
+  }
+
+  func snapshot() -> ([[String: Any]], Int64, Double) {
+    lock.lock()
+    defer { lock.unlock() }
+    return (effects, sourceInUs, Double(speed))
   }
 }
 

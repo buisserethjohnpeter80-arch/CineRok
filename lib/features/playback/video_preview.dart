@@ -44,6 +44,12 @@ class VideoPreview extends StatelessWidget {
     final asset = clip == null ? null : controller.assetForClip(clip);
     final active = controller.activeController;
     final effectStack = CineRokEffectStack.decode(effectPreset);
+    final useNativePreview =
+        (Platform.isAndroid || Platform.isIOS) &&
+        asset != null &&
+        (clip?.type == ClipType.video ||
+            (clip?.type == ClipType.image &&
+                (effectStack.isNotEmpty || previewResolutionDivisor > 1)));
     final activeTextClips = projectClips.where((textClip) {
       if (textClip.type != ClipType.text ||
           textClip.textContent == null ||
@@ -69,29 +75,20 @@ class VideoPreview extends StatelessWidget {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                if (controller.isBuffering &&
-                    effectStack.isEmpty &&
-                    previewResolutionDivisor == 1)
-                  const Center(
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: AppColors.primary,
-                    ),
-                  )
-                else if (((Platform.isAndroid &&
-                            (clip?.type == ClipType.video ||
-                                clip?.type == ClipType.image)) ||
-                        (Platform.isIOS &&
-                            (clip?.type == ClipType.video ||
-                                clip?.type == ClipType.image))) &&
-                    asset != null &&
-                    (effectStack.isNotEmpty || previewResolutionDivisor > 1))
+                if (useNativePreview)
                   EffectVideoPreview(
                     controller: controller,
                     clip: clip!,
                     sourcePath: asset.path,
                     effects: effectStack,
                     previewResolutionDivisor: previewResolutionDivisor,
+                  )
+                else if (controller.isBuffering)
+                  const Center(
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: AppColors.primary,
+                    ),
                   )
                 else if (clip?.type == ClipType.image && asset != null)
                   _EffectImagePreview(

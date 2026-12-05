@@ -3,6 +3,8 @@ package com.cinerok.cinerok
 import android.content.Context
 import android.graphics.Color
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -18,6 +20,7 @@ import io.flutter.plugin.common.StandardMessageCodec
 import io.flutter.plugin.platform.PlatformView
 import io.flutter.plugin.platform.PlatformViewFactory
 import java.io.File
+import java.util.concurrent.atomic.AtomicReference
 
 @OptIn(UnstableApi::class)
 internal class CineRokEffectPreviewFactory(
@@ -51,6 +54,8 @@ private class CineRokEffectPreviewPlatformView(
         this.player = this@CineRokEffectPreviewPlatformView.player
     }
     private val channel = MethodChannel(messenger, "cinerok/effect_preview/$viewId")
+    private val effectUpdateHandler = Handler(Looper.getMainLooper())
+    private var pendingEffectUpdate: Runnable? = null
     private var clipPath: String? = null
     private var clipType: String? = null
     private var effectsJson: List<*> = emptyList<Any>()
@@ -58,9 +63,28 @@ private class CineRokEffectPreviewPlatformView(
     private var frameHeight = 1080
     private var sourceFrameSizeReady = false
     private var previewResolutionDivisor = 1
+    private val effectParameterStates = mutableMapOf<String, AtomicReference<Map<*, *>>>()
+    private var appliedEffectGraphSignature: String? = null
     private var isActive = true
+    private var hasSynced = false
+    private var hasRenderedFirstFrame = false
+    private var previewError: String? = null
     private var lastSyncArgs: Map<*, *> = emptyMap<Any, Any>()
     private val videoSizeListener = object : Player.Listener {
+        override fun onRenderedFirstFrame() {
+            hasRenderedFirstFrame = true
+            previewError = null
+            channel.invokeMethod("firstFrameRendered", null)
+        }
+
+        override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+            previewError = error.localizedMessage ?: "Could not render this video preview."
+            channel.invokeMethod(
+                "previewError",
+                previewError,
+            )
+        }
+
         override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
             // VideoSize can report the output size of the current Presentation
             // effect. Capture the source size once, before lowering preview
@@ -84,6 +108,12 @@ private class CineRokEffectPreviewPlatformView(
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
+            "getPreviewState" -> result.success(
+                mapOf(
+                    "ready" to hasRenderedFirstFrame,
+                    "error" to previewError,
+                ),
+            )
             "sync" -> {
                 val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
                 result.success(sync(args))
@@ -91,14 +121,21 @@ private class CineRokEffectPreviewPlatformView(
             "updateEffects" -> {
                 val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
                 effectsJson = args["effects"] as? List<*> ?: emptyList<Any>()
-                applyEffects()
+                if (desiredEffectGraphSignature() == appliedEffectGraphSignature) {
+                    CineRokEffectFactory.updateRuntimeParameters(
+                        effectsJson,
+                        effectParameterStates,
+                    )
+                } else {
+                    scheduleApplyEffects()
+                }
                 result.success(null)
             }
             "updatePreviewResolution" -> {
                 val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
                 previewResolutionDivisor = (args["divisor"] as? Number)
                     ?.toInt()?.coerceIn(1, 16) ?: 1
-                applyEffects()
+                scheduleApplyEffects()
                 result.success(null)
             }
             "setActive" -> {
@@ -165,6 +202,7 @@ private class CineRokEffectPreviewPlatformView(
                     seed,
                 )
             },
+            runtimeParameters = effectParameterStates,
         )
         // Keep the platform view's output dimensions unchanged. Lower the
         // frame before effects, then scale the processed frame back up so the
@@ -178,11 +216,34 @@ private class CineRokEffectPreviewPlatformView(
                 ),
             )
         }
+        val shouldResume = player.playWhenReady && isActive
         player.setVideoEffects(effects)
+        appliedEffectGraphSignature = desiredEffectGraphSignature(outputWidth, outputHeight)
+        if (shouldResume) player.playWhenReady = true
+    }
+
+    private fun desiredEffectGraphSignature(
+        outputWidth: Int = if (sourceFrameSizeReady) {
+            (frameWidth / previewResolutionDivisor).coerceAtLeast(2)
+        } else frameWidth,
+        outputHeight: Int = if (sourceFrameSizeReady) {
+            (frameHeight / previewResolutionDivisor).coerceAtLeast(2)
+        } else frameHeight,
+    ): String = "${CineRokEffectFactory.structureSignature(effectsJson)}:$outputWidth:$outputHeight"
+
+    private fun scheduleApplyEffects() {
+        pendingEffectUpdate?.let(effectUpdateHandler::removeCallbacks)
+        val update = Runnable {
+            pendingEffectUpdate = null
+            applyEffects()
+        }
+        pendingEffectUpdate = update
+        effectUpdateHandler.postDelayed(update, EFFECT_UPDATE_DEBOUNCE_MS)
     }
 
     private fun sync(args: Map<*, *>): Long? {
-        lastSyncArgs = args
+        val forceSeek = args["forceSeek"] as? Boolean ?: false
+        lastSyncArgs = args.filterKeys { it != "forceSeek" }
         val targetUs = (args["sourcePositionUs"] as? Number)?.toLong()?.coerceAtLeast(0L)
             ?: return null
         val targetMs = targetUs / 1000L
@@ -191,19 +252,28 @@ private class CineRokEffectPreviewPlatformView(
         player.volume = ((args["volume"] as? Number)?.toFloat() ?: 1f)
             .coerceIn(0f, 1f)
         player.playbackParameters = androidx.media3.common.PlaybackParameters(speed)
-        val shouldSeek =
-            !isPlaying || kotlin.math.abs(player.currentPosition - targetMs) > 120L
+        // Do not chase the Flutter playhead with repeated seeks during playback.
+        // Effect rendering can make the decoder trail briefly; seeking every
+        // sync in that case repeatedly resets the frame processor and stalls.
+        val shouldSeek = !isPlaying || !hasSynced || forceSeek
         if (shouldSeek) {
             player.seekTo(targetMs)
         }
+        hasSynced = true
         player.playWhenReady = isActive && isPlaying
         return if (shouldSeek) targetUs else player.currentPosition * 1000L
     }
 
     override fun dispose() {
+        pendingEffectUpdate?.let(effectUpdateHandler::removeCallbacks)
+        pendingEffectUpdate = null
         channel.setMethodCallHandler(null)
         player.removeListener(videoSizeListener)
         playerView.player = null
         player.release()
+    }
+
+    private companion object {
+        const val EFFECT_UPDATE_DEBOUNCE_MS = 50L
     }
 }

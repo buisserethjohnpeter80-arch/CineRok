@@ -14,19 +14,13 @@ import androidx.media3.effect.GlShaderProgram
 import androidx.media3.effect.RgbMatrix
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.max
 
 @OptIn(UnstableApi::class)
 internal class CineRokRgbSplitEffect(
-    private val mode: Int,
-    private val intensity: Float,
-    private val speed: Float,
-    private val directionDegrees: Float,
-    private val seed: Int,
-    private val redOffsetPercent: Float,
-    private val blueOffsetPercent: Float,
-    private val mix: Float,
-    private val motionAt: (Long) -> DoubleArray,
+    private val effectData: AtomicReference<Map<*, *>>,
+    private val motionAt: (Int, Long, Float, Float, Float, Int) -> DoubleArray,
 ) : GlEffect {
     private val motionFailureLogged = AtomicBoolean(false)
 
@@ -38,8 +32,17 @@ internal class CineRokRgbSplitEffect(
             fallbackFragmentShaderId = R.raw.cinerok_passthrough_es2,
             fallbackEffectName = "RGB Split",
         ) { program, timeUs, width, height ->
+            val data = effectData.get()
+            val parameters = data["parameters"] as? Map<*, *> ?: emptyMap<Any, Any>()
+            fun parameter(name: String, default: Float): Float =
+                (parameters[name] as? Number)?.toFloat() ?: default
+            val mode = parameter("mode", 0f).toInt().coerceIn(0, 7)
+            val intensity = (parameter("intensity", 65f) / 100f).coerceIn(0f, 1f)
+            val speed = parameter("speed", 0.5f).coerceIn(0f, 1f)
+            val direction = parameter("direction", 0f)
+            val seed = parameter("seed", 1f).toInt().coerceAtLeast(0)
             val motion = try {
-                motionAt(timeUs)
+                motionAt(mode, timeUs, intensity, speed, direction, seed)
             } catch (error: Exception) {
                 logMotionFailure(error)
                 null
@@ -56,11 +59,12 @@ internal class CineRokRgbSplitEffect(
             program.setFloatUniform("uMotionX", safeMotion?.get(0)?.toFloat() ?: 0f)
             program.setFloatUniform("uMotionY", safeMotion?.get(1)?.toFloat() ?: 0f)
             program.setFloatUniform("uRadial", safeMotion?.get(2)?.toFloat() ?: 0f)
-            program.setFloatUniform("uRedOffset", redOffsetPercent.coerceIn(0f, 5f))
-            program.setFloatUniform("uBlueOffset", blueOffsetPercent.coerceIn(0f, 5f))
+            program.setFloatUniform("uRedOffset", parameter("redOffset", 1.5f).coerceIn(0f, 5f))
+            program.setFloatUniform("uBlueOffset", parameter("blueOffset", 1.5f).coerceIn(0f, 5f))
             program.setFloatUniform("uAspect", width.toFloat() / max(height, 1))
             // A failed native motion calculation must leave the source frame visible.
-            program.setFloatUniform("uMix", if (safeMotion == null) 0f else mix.coerceIn(0f, 1f))
+            val mix = ((data["mix"] as? Number)?.toFloat() ?: 1f).coerceIn(0f, 1f)
+            program.setFloatUniform("uMix", if (safeMotion == null) 0f else mix)
         }
     } catch (error: VideoFrameProcessingException) {
         Log.e(TAG, "RGB Split shader initialization failed; using original video frames", error)
@@ -79,9 +83,7 @@ internal class CineRokRgbSplitEffect(
         }
     }
 
-    override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean =
-        mix <= 0f || intensity <= 0f ||
-            (redOffsetPercent <= 0f && blueOffsetPercent <= 0f)
+    override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean = false
 
     private companion object {
         const val TAG = "CineRokRgbSplit"
@@ -99,13 +101,7 @@ internal class CineRokRgbSplitEffect(
 
 @OptIn(UnstableApi::class)
 internal class CineRokDigitalGlitchEffect(
-    private val intensity: Float,
-    private val frequency: Float,
-    private val sliceSizePercent: Float,
-    private val rgbOffsetPercent: Float,
-    private val noisePercent: Float,
-    private val seed: Int,
-    private val mix: Float,
+    private val effectData: AtomicReference<Map<*, *>>,
 ) : GlEffect {
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = try {
         CineRokShaderProgram(
@@ -115,14 +111,18 @@ internal class CineRokDigitalGlitchEffect(
             fallbackFragmentShaderId = R.raw.cinerok_passthrough_es2,
             fallbackEffectName = "Digital Glitch",
         ) { program, timeUs, width, height ->
+            val data = effectData.get()
+            val parameters = data["parameters"] as? Map<*, *> ?: emptyMap<Any, Any>()
+            fun parameter(name: String, default: Float): Float =
+                (parameters[name] as? Number)?.toFloat() ?: default
             program.setFloatUniform("uTimeSeconds", timeUs.coerceAtLeast(0L) / 1_000_000f)
-            program.setFloatUniform("uIntensity", intensity.coerceIn(0f, 1f))
-            program.setFloatUniform("uFrequency", frequency.coerceIn(1f, 30f))
-            program.setFloatUniform("uSliceSize", sliceSizePercent.coerceIn(1f, 25f))
-            program.setFloatUniform("uRgbOffset", rgbOffsetPercent.coerceIn(0f, 5f))
-            program.setFloatUniform("uNoise", noisePercent.coerceIn(0f, 100f))
-            program.setFloatUniform("uSeed", seed.coerceAtLeast(0).toFloat())
-            program.setFloatUniform("uMix", mix.coerceIn(0f, 1f))
+            program.setFloatUniform("uIntensity", (parameter("intensity", 35f) / 100f).coerceIn(0f, 1f))
+            program.setFloatUniform("uFrequency", parameter("frequency", 8f).coerceIn(1f, 30f))
+            program.setFloatUniform("uSliceSize", parameter("sliceSize", 8f).coerceIn(1f, 25f))
+            program.setFloatUniform("uRgbOffset", parameter("rgbOffset", 1.5f).coerceIn(0f, 5f))
+            program.setFloatUniform("uNoise", parameter("noise", 20f).coerceIn(0f, 100f))
+            program.setFloatUniform("uSeed", parameter("seed", 1f).toInt().coerceAtLeast(0).toFloat())
+            program.setFloatUniform("uMix", ((data["mix"] as? Number)?.toFloat() ?: 1f).coerceIn(0f, 1f))
             program.setFloatUniform("uFrameHeight", height.toFloat())
         }
     } catch (error: VideoFrameProcessingException) {
@@ -136,8 +136,7 @@ internal class CineRokDigitalGlitchEffect(
         identityEffect.toGlShaderProgram(context, useHdr)
     }
 
-    override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean =
-        mix <= 0f || intensity <= 0f
+    override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean = false
 
     private companion object {
         const val TAG = "CineRokDigitalGlitch"

@@ -36,7 +36,10 @@ class _EffectVideoPreviewState extends State<EffectVideoPreview>
   late String _effectsJson;
   ModalRoute<dynamic>? _route;
   bool _isActive = false;
+  bool _hasRenderedFirstFrame = false;
+  String? _previewError;
   int? _lastSourcePositionUs;
+  int? _lastSeekRevision;
   bool? _lastPlaying;
   double? _lastSpeed;
   double? _lastVolume;
@@ -51,6 +54,18 @@ class _EffectVideoPreviewState extends State<EffectVideoPreview>
   @override
   void didUpdateWidget(covariant EffectVideoPreview oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.clip.id != widget.clip.id ||
+        oldWidget.sourcePath != widget.sourcePath) {
+      _channel?.setMethodCallHandler(null);
+      _channel = null;
+      _hasRenderedFirstFrame = false;
+      _previewError = null;
+      _lastSourcePositionUs = null;
+      _lastSeekRevision = null;
+      _lastPlaying = null;
+      _lastSpeed = null;
+      _lastVolume = null;
+    }
     if (oldWidget.controller != widget.controller && _isActive) {
       unawaited(oldWidget.controller.detachEffectPreview());
       unawaited(widget.controller.attachEffectPreview());
@@ -64,11 +79,15 @@ class _EffectVideoPreviewState extends State<EffectVideoPreview>
       if (_isActive) _sendUpdatePreviewResolution();
     }
     final sourcePositionUs = _sourcePositionUs;
-    if (_lastSourcePositionUs != sourcePositionUs ||
+    final seekRevision = widget.controller.seekRevision;
+    final forceSeek = _lastSeekRevision != seekRevision;
+    if ((!widget.controller.isPlaying &&
+            _lastSourcePositionUs != sourcePositionUs) ||
+        forceSeek ||
         _lastPlaying != widget.controller.isPlaying ||
         _lastSpeed != widget.clip.speed ||
         _lastVolume != widget.clip.volume) {
-      if (_isActive) _sendSync();
+      if (_isActive) _sendSync(forceSeek: forceSeek);
     }
   }
 
@@ -104,25 +123,48 @@ class _EffectVideoPreviewState extends State<EffectVideoPreview>
   @override
   Widget build(BuildContext context) {
     final params = _creationParams;
-    if (Platform.isAndroid) {
-      return AndroidView(
-        key: ValueKey(widget.clip.id),
-        viewType: 'cinerok/effect_preview',
-        creationParamsCodec: const StandardMessageCodec(),
-        creationParams: params,
-        onPlatformViewCreated: _onPlatformViewCreated,
-      );
-    }
-    if (Platform.isIOS) {
-      return UiKitView(
-        key: ValueKey(widget.clip.id),
-        viewType: 'cinerok/effect_preview',
-        creationParamsCodec: const StandardMessageCodec(),
-        creationParams: params,
-        onPlatformViewCreated: _onPlatformViewCreated,
-      );
-    }
-    return const SizedBox.shrink();
+    final platformView = Platform.isAndroid
+        ? AndroidView(
+            key: ValueKey(widget.clip.id),
+            viewType: 'cinerok/effect_preview',
+            creationParamsCodec: const StandardMessageCodec(),
+            creationParams: params,
+            onPlatformViewCreated: _onPlatformViewCreated,
+          )
+        : Platform.isIOS
+        ? UiKitView(
+            key: ValueKey(widget.clip.id),
+            viewType: 'cinerok/effect_preview',
+            creationParamsCodec: const StandardMessageCodec(),
+            creationParams: params,
+            onPlatformViewCreated: _onPlatformViewCreated,
+          )
+        : const SizedBox.shrink();
+    if (widget.clip.type != ClipType.video) return platformView;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        platformView,
+        if (!_hasRenderedFirstFrame && _previewError == null)
+          const Center(
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: Colors.deepOrange,
+            ),
+          ),
+        if (_previewError case final error?)
+          Center(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                error,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white70, fontSize: 12),
+              ),
+            ),
+          ),
+      ],
+    );
   }
 
   Map<String, Object?> get _creationParams => {
@@ -143,13 +185,54 @@ class _EffectVideoPreviewState extends State<EffectVideoPreview>
 
   void _onPlatformViewCreated(int id) {
     _channel = MethodChannel('cinerok/effect_preview/$id');
-    if (_isActive) _sendSync();
+    _channel!.setMethodCallHandler(_handleNativeCallback);
+    unawaited(_loadNativePreviewState());
+    if (_isActive) _sendSync(forceSeek: true);
   }
 
-  void _sendSync() {
+  Future<void> _loadNativePreviewState() async {
+    try {
+      final state = await _channel?.invokeMapMethod<String, Object?>(
+        'getPreviewState',
+      );
+      if (!mounted || state == null) return;
+      setState(() {
+        _hasRenderedFirstFrame =
+            _hasRenderedFirstFrame || state['ready'] == true;
+        final error = state['error'];
+        _previewError = _hasRenderedFirstFrame
+            ? null
+            : error is String
+            ? error
+            : null;
+      });
+    } catch (_) {
+      // First-frame and error callbacks continue to update the live state.
+    }
+  }
+
+  Future<void> _handleNativeCallback(MethodCall call) async {
+    if (!mounted) return;
+    if (call.method == 'firstFrameRendered') {
+      setState(() {
+        _hasRenderedFirstFrame = true;
+        _previewError = null;
+      });
+    } else if (call.method == 'previewError') {
+      final message = call.arguments is String
+          ? call.arguments as String
+          : null;
+      setState(() {
+        _previewError = message ?? 'Could not load this video preview.';
+      });
+    }
+  }
+
+  void _sendSync({bool forceSeek = false}) {
     final channel = _channel;
     if (channel == null || !_isActive) return;
     _lastSourcePositionUs = _sourcePositionUs;
+    _lastSeekRevision = widget.controller.seekRevision;
     _lastPlaying = widget.controller.isPlaying;
     _lastSpeed = widget.clip.speed;
     _lastVolume = widget.clip.volume;
@@ -159,6 +242,7 @@ class _EffectVideoPreviewState extends State<EffectVideoPreview>
             'sourcePositionUs': _sourcePositionUs,
             'sourceInUs': widget.clip.sourceInUs,
             'isPlaying': widget.controller.isPlaying,
+            'forceSeek': forceSeek,
             'speed': widget.clip.speed,
             'volume': widget.clip.volume,
           })
@@ -229,6 +313,7 @@ class _EffectVideoPreviewState extends State<EffectVideoPreview>
 
   @override
   void dispose() {
+    _channel?.setMethodCallHandler(null);
     if (_route is PageRoute<dynamic>) {
       cinerokRouteObserver.unsubscribe(this);
     }
