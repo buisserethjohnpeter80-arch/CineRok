@@ -535,6 +535,7 @@ private class CineRokShaderProgram(
     private val fallbackProgram = fallbackFragmentShaderId?.let { createProgram(context, it) }
     private var frameWidth = 1
     private var frameHeight = 1
+    private var useFallbackAfterDrawFailure = false
 
     init {
         configureProgram(program)
@@ -567,21 +568,43 @@ private class CineRokShaderProgram(
     }
 
     override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
+        if (useFallbackAfterDrawFailure) {
+            drawFallbackFrame(inputTexId, presentationTimeUs, null)
+            return
+        }
         try {
             drawFrameWith(program, inputTexId, presentationTimeUs, applyEffectUniforms = true)
         } catch (error: GlUtil.GlException) {
-            val fallback = fallbackProgram
-            if (fallback == null) {
-                Log.e("CineRokGlEffects", "Custom video effect failed while drawing a frame", error)
-                throw VideoFrameProcessingException(error, presentationTimeUs)
-            }
-            Log.e("CineRokGlEffects", "$fallbackEffectName draw failed; showing the unmodified frame", error)
-            try {
-                drawFrameWith(fallback, inputTexId, presentationTimeUs, applyEffectUniforms = false)
-            } catch (fallbackError: GlUtil.GlException) {
-                Log.e("CineRokGlEffects", "$fallbackEffectName fallback draw also failed", fallbackError)
-                throw VideoFrameProcessingException(fallbackError, presentationTimeUs)
-            }
+            drawFallbackFrame(inputTexId, presentationTimeUs, error)
+        } catch (error: Exception) {
+            drawFallbackFrame(inputTexId, presentationTimeUs, error)
+        }
+    }
+
+    private fun drawFallbackFrame(
+        inputTexId: Int,
+        presentationTimeUs: Long,
+        cause: Throwable?,
+    ) {
+        val fallback = fallbackProgram
+        if (fallback == null) {
+            val error = cause ?: IllegalStateException("$fallbackEffectName fallback is unavailable")
+            Log.e("CineRokGlEffects", "$fallbackEffectName failed without a fallback shader", error)
+            throw VideoFrameProcessingException(error, presentationTimeUs)
+        }
+        if (!useFallbackAfterDrawFailure) {
+            useFallbackAfterDrawFailure = true
+            Log.e(
+                "CineRokGlEffects",
+                "$fallbackEffectName failed; switching to passthrough for the rest of this preview",
+                cause,
+            )
+        }
+        try {
+            drawFrameWith(fallback, inputTexId, presentationTimeUs, applyEffectUniforms = false)
+        } catch (fallbackError: Exception) {
+            Log.e("CineRokGlEffects", "$fallbackEffectName passthrough draw failed", fallbackError)
+            throw VideoFrameProcessingException(fallbackError, presentationTimeUs)
         }
     }
 

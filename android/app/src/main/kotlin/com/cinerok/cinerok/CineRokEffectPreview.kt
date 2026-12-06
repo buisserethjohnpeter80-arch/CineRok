@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.View
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -80,7 +81,16 @@ private class CineRokEffectPreviewPlatformView(
         }
 
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-            previewError = error.localizedMessage ?: "Could not render this video preview."
+            val causes = generateSequence(error as Throwable?) { it.cause }
+                .mapNotNull { cause -> cause.message?.takeIf(String::isNotBlank) }
+                .toList()
+            Log.e(TAG, "Native effect preview playback failed: ${causes.joinToString(" <- ")}", error)
+            // The renderer wrapper mostly reports codec/format metadata. Show
+            // the deepest cause during preview failures so shader/GL errors
+            // are diagnosable instead of being mistaken for unsupported media.
+            previewError = causes.lastOrNull()
+                ?: error.localizedMessage
+                ?: "Could not render this video preview."
             channel.invokeMethod(
                 "previewError",
                 previewError,
@@ -211,7 +221,10 @@ private class CineRokEffectPreviewPlatformView(
                 effectTimeOffsetUs = { sourceInUs.get() },
                 effectTimeScale = { 1.0 / clipSpeed.get() },
                 strictRgbRendering = true,
-                strictGlitchRendering = true,
+                // A preview shader failure must not kill the Media3 player.
+                // FX003 keeps a passthrough fallback so the source video can
+                // continue playing while the renderer reports the GL failure.
+                strictGlitchRendering = false,
             ),
         )
         // Keep the platform view's output dimensions unchanged. Lower the
@@ -287,6 +300,7 @@ private class CineRokEffectPreviewPlatformView(
     }
 
     private companion object {
+        const val TAG = "CineRokEffectPreview"
         const val EFFECT_UPDATE_DEBOUNCE_MS = 50L
     }
 }

@@ -85,7 +85,9 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
   final ExportManager _exportManager = const ExportManager();
   final GlobalKey _previewCaptureKey = GlobalKey();
   double _pixelsPerSecond = 180;
-  int _previewResolutionDivisor = 1;
+  // Auto keeps normal previews at Full and lowers FX003 preview work to 1/2.
+  // The export path never reads this preview-only quality choice.
+  int _previewResolutionDivisor = 0;
   bool _snappingEnabled = true;
   timeline.Clip? _selectedClip;
   timeline.Clip? _clipClipboard;
@@ -2588,10 +2590,10 @@ class _PreviewResolutionMenu extends StatelessWidget {
     tooltip: 'Preview quality',
     onSelected: onChanged,
     itemBuilder: (context) => [
-      for (final value in const [1, 2, 4, 8, 16])
+      for (final value in const [0, 1, 2, 4, 8, 16])
         PopupMenuItem(
           value: value,
-          child: Text(value == 1 ? 'Full' : '1/$value'),
+          child: Text(_previewQualityLabel(value)),
         ),
     ],
     child: Padding(
@@ -2600,7 +2602,7 @@ class _PreviewResolutionMenu extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            divisor == 1 ? 'Full' : '1/$divisor',
+            _previewQualityLabel(divisor),
             style: const TextStyle(
               color: AppColors.secondaryText,
               fontSize: 10,
@@ -2612,6 +2614,12 @@ class _PreviewResolutionMenu extends StatelessWidget {
       ),
     ),
   );
+
+  static String _previewQualityLabel(int divisor) => switch (divisor) {
+    0 => 'Auto',
+    1 => 'Full',
+    _ => '1/$divisor',
+  };
 }
 
 class _PlaybackControls extends StatefulWidget {

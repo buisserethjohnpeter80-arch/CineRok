@@ -44,12 +44,19 @@ class VideoPreview extends StatelessWidget {
     final asset = clip == null ? null : controller.assetForClip(clip);
     final active = controller.activeController;
     final effectStack = CineRokEffectStack.decode(effectPreset);
+    final hasActiveGlitch = effectStack.any(
+      (effect) => effect.effectId == 'FX003' && effect.enabled,
+    );
+    final effectivePreviewResolutionDivisor = previewResolutionDivisor == 0
+        ? (hasActiveGlitch ? 2 : 1)
+        : previewResolutionDivisor.clamp(1, 16).toInt();
     final useNativePreview =
         (Platform.isAndroid || Platform.isIOS) &&
         asset != null &&
         (clip?.type == ClipType.video ||
             (clip?.type == ClipType.image &&
-                (effectStack.isNotEmpty || previewResolutionDivisor > 1)));
+                (effectStack.isNotEmpty ||
+                    effectivePreviewResolutionDivisor > 1)));
     final activeTextClips = projectClips.where((textClip) {
       if (textClip.type != ClipType.text ||
           textClip.textContent == null ||
@@ -82,7 +89,8 @@ class VideoPreview extends StatelessWidget {
                     sourcePath: asset.path,
                     effects: effectStack,
                     projectAspectRatio: projectAspectRatio,
-                    previewResolutionDivisor: previewResolutionDivisor,
+                    previewResolutionDivisor:
+                        effectivePreviewResolutionDivisor,
                   )
                 else if (controller.isBuffering)
                   const Center(
