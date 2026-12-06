@@ -289,6 +289,7 @@ internal class CineRokCompositeGlitchEffect(
 ) : GlEffect {
     private val animation = FloatArray(13)
     private val packedUniforms = Array(PACKED_UNIFORM_COUNT) { FloatArray(4) }
+    private val animationFailureLogged = AtomicBoolean(false)
 
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = try {
         CineRokShaderProgram(
@@ -301,6 +302,7 @@ internal class CineRokCompositeGlitchEffect(
                 R.raw.cinerok_passthrough_es2
             },
             fallbackEffectName = "Composite Glitch",
+            effectRevision = { effectData.get().hashCode() },
         ) { program, frameTimeUs, width, height ->
             val data = effectData.get()
             val parameters = data["parameters"] as? Map<*, *> ?: emptyMap<Any, Any>()
@@ -326,14 +328,25 @@ internal class CineRokCompositeGlitchEffect(
             val localTimeUs = timeAt(data, frameTimeUs).coerceAtLeast(0L)
             val animationValid = try {
                 animationAt(data, localTimeUs, animation)
-                animation.all { it.isFinite() }
+                val finite = animation.all { it.isFinite() }
+                if (!finite) {
+                    logAnimationFailure(
+                        IllegalStateException("Native animation returned non-finite values"),
+                    )
+                }
+                finite
             } catch (error: Exception) {
-                Log.e(TAG, "Glitch event evaluation failed; bypassing this frame", error)
+                logAnimationFailure(error)
                 false
             } catch (error: LinkageError) {
-                Log.e(TAG, "Glitch native engine is unavailable; bypassing this frame", error)
+                logAnimationFailure(error)
                 false
             }
+            // A native animation failure must not silently turn the whole
+            // effect off. Render a deterministic, visible static event until
+            // animation evaluation recovers.
+            fun animationValue(index: Int, fallback: Float): Float =
+                if (animationValid) animation[index] else fallback
             val algorithmVersion = (data["algorithmVersion"] as? Number)?.toInt() ?: 1
             val renderMode = if (algorithmVersion >= 4) {
                 value("renderMode", 0f, 0f, 2f)
@@ -342,20 +355,18 @@ internal class CineRokCompositeGlitchEffect(
             }
             packedUniforms.forEach { it.fill(0f) }
             setPacked("uResolution", width.toFloat(), height.toFloat())
-            setPacked("uMix", if (animationValid) {
-                ((data["mix"] as? Number)?.toFloat() ?: 1f).coerceIn(0f, 1f)
-            } else 0f)
+            setPacked("uMix", ((data["mix"] as? Number)?.toFloat() ?: 1f).coerceIn(0f, 1f))
             setPacked("uEdgeMode", value("edgeMode", 1f, 0f, 1f))
             setPacked("uCompositeMode", if (renderMode in 0.5f..1.5f) 0f else 1f)
             setPacked("uTimeSeconds", localTimeUs / 1_000_000f)
             setPacked("uGlitchIntensity", value("intensity", 65f) / 100f)
-            setPacked("uEventEnvelope", if (animationValid) animation[0] else 0f)
-            setPacked("uEventDirectionX", if (animationValid) animation[1] else 0f)
-            setPacked("uEventDirectionY", if (animationValid) animation[2] else 0f)
-            setPacked("uEventSeed", if (animationValid) animation[3] else 0f)
-            setPacked("uEventIndex", if (animationValid) animation[4] else 0f)
-            setPacked("uEventStrength", if (animationValid) animation[5] else 1f)
-            setPacked("uSecondaryEnvelope", if (animationValid) animation[6] else 0f)
+            setPacked("uEventEnvelope", animationValue(0, 1f))
+            setPacked("uEventDirectionX", animationValue(1, 1f))
+            setPacked("uEventDirectionY", animationValue(2, 0f))
+            setPacked("uEventSeed", animationValue(3, value("seed", 1f, 0f, 9999f)))
+            setPacked("uEventIndex", animationValue(4, 0f))
+            setPacked("uEventStrength", animationValue(5, 1f))
+            setPacked("uSecondaryEnvelope", animationValue(6, 0f))
             setPacked("uTuningVersion", algorithmVersion.toFloat())
             setPacked("uStrengthProfile", value("strengthProfile", 1f, 0f, 3f))
             setPacked("uHorizontalSlice", moduleValue("horizontalSlice", "sliceAmount", 55f) / 100f)
@@ -400,27 +411,29 @@ internal class CineRokCompositeGlitchEffect(
             setPacked(
                 "uProceduralModuleEvents",
                 if (algorithmVersion >= 5) 1f else 0f,
-                if (animationValid) animation[7] else 0f,
-                if (animationValid) animation[8] else 0f,
-                if (animationValid) animation[9] else 0f,
+                animationValue(7, 1f),
+                animationValue(8, 1f),
+                animationValue(9, 1f),
             )
             setPacked(
                 "uProceduralModuleKeys",
-                if (animationValid) animation[10] else 0f,
-                if (animationValid) animation[11] else 0f,
-                if (animationValid) animation[12] else 0f,
+                animationValue(10, 17f),
+                animationValue(11, 37f),
+                animationValue(12, 59f),
             )
             packedUniforms.forEachIndexed { index, vector ->
                 program.setFloatsUniform("uGlitchParams$index", vector)
             }
         }
     } catch (error: Exception) {
+        logGlFailure(context, TAG, "shader setup", error)
         if (strictRendering) {
             throw VideoFrameProcessingException(error)
         }
         Log.e(TAG, "Composite Glitch shader setup failed; showing original frames", error)
         identityEffect.toGlShaderProgram(context, useHdr)
     } catch (error: LinkageError) {
+        logGlFailure(context, TAG, "renderer setup", error)
         if (strictRendering) {
             throw VideoFrameProcessingException(error)
         }
@@ -460,6 +473,12 @@ internal class CineRokCompositeGlitchEffect(
 
     private fun setPackedComponent(component: Int, value: Float) {
         packedUniforms[component / 4][component % 4] = value
+    }
+
+    private fun logAnimationFailure(error: Throwable) {
+        if (animationFailureLogged.compareAndSet(false, true)) {
+            Log.e(TAG, "Native animation failed; using deterministic static FX003 fallback", error)
+        }
     }
 
     override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean = false
@@ -524,11 +543,12 @@ internal class CineRokCompositeGlitchEffect(
 
 @OptIn(UnstableApi::class)
 private class CineRokShaderProgram(
-    context: Context,
+    private val context: Context,
     useHdr: Boolean,
     fragmentShaderId: Int,
     fallbackFragmentShaderId: Int? = null,
     private val fallbackEffectName: String = "Custom effect",
+    private val effectRevision: (() -> Int)? = null,
     private val bindEffectUniforms: (GlProgram, Long, Int, Int) -> Unit,
 ) : BaseGlShaderProgram(useHdr, 1) {
     private val program = createProgram(context, fragmentShaderId)
@@ -536,6 +556,7 @@ private class CineRokShaderProgram(
     private var frameWidth = 1
     private var frameHeight = 1
     private var useFallbackAfterDrawFailure = false
+    private var failedEffectRevision: Int? = null
 
     init {
         configureProgram(program)
@@ -568,16 +589,27 @@ private class CineRokShaderProgram(
     }
 
     override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
+        val revision = effectRevision?.invoke()
+        if (useFallbackAfterDrawFailure && effectRevision != null &&
+            revision != failedEffectRevision
+        ) {
+            useFallbackAfterDrawFailure = false
+            failedEffectRevision = null
+            Log.i(
+                "CineRokGlEffects",
+                "$fallbackEffectName parameters changed; retrying its effect shader",
+            )
+        }
         if (useFallbackAfterDrawFailure) {
-            drawFallbackFrame(inputTexId, presentationTimeUs, null)
+            drawFallbackFrame(inputTexId, presentationTimeUs, null, revision)
             return
         }
         try {
             drawFrameWith(program, inputTexId, presentationTimeUs, applyEffectUniforms = true)
         } catch (error: GlUtil.GlException) {
-            drawFallbackFrame(inputTexId, presentationTimeUs, error)
+            drawFallbackFrame(inputTexId, presentationTimeUs, error, revision)
         } catch (error: Exception) {
-            drawFallbackFrame(inputTexId, presentationTimeUs, error)
+            drawFallbackFrame(inputTexId, presentationTimeUs, error, revision)
         }
     }
 
@@ -585,6 +617,7 @@ private class CineRokShaderProgram(
         inputTexId: Int,
         presentationTimeUs: Long,
         cause: Throwable?,
+        effectRevision: Int?,
     ) {
         val fallback = fallbackProgram
         if (fallback == null) {
@@ -594,11 +627,15 @@ private class CineRokShaderProgram(
         }
         if (!useFallbackAfterDrawFailure) {
             useFallbackAfterDrawFailure = true
-            Log.e(
-                "CineRokGlEffects",
-                "$fallbackEffectName failed; switching to passthrough for the rest of this preview",
-                cause,
-            )
+            failedEffectRevision = effectRevision
+            if (cause != null) {
+                logGlFailure(context, "CineRokGlEffects", "$fallbackEffectName draw", cause)
+            } else {
+                Log.e(
+                    "CineRokGlEffects",
+                    "$fallbackEffectName is using passthrough after a previous draw failure",
+                )
+            }
         }
         try {
             drawFrameWith(fallback, inputTexId, presentationTimeUs, applyEffectUniforms = false)
@@ -634,4 +671,40 @@ private class CineRokShaderProgram(
             }
         }
     }
+}
+
+private fun logGlFailure(context: Context, tag: String, stage: String, error: Throwable) {
+    val driver = runCatching {
+        listOf(
+            GLES20.glGetString(GLES20.GL_VENDOR),
+            GLES20.glGetString(GLES20.GL_RENDERER),
+            GLES20.glGetString(GLES20.GL_VERSION),
+        ).joinToString(" | ") { it ?: "unknown" }
+    }.getOrDefault("unavailable")
+    val fragmentUniformVectors = runCatching {
+        val result = IntArray(1)
+        GLES20.glGetIntegerv(GLES20.GL_MAX_FRAGMENT_UNIFORM_VECTORS, result, 0)
+        result[0]
+    }.getOrDefault(-1)
+    val fragmentHighPrecision = runCatching {
+        val range = IntArray(2)
+        val precision = IntArray(1)
+        GLES20.glGetShaderPrecisionFormat(
+            GLES20.GL_FRAGMENT_SHADER,
+            GLES20.GL_HIGH_FLOAT,
+            range,
+            0,
+            precision,
+            0,
+        )
+        "range=${range.contentToString()}, bits=${precision[0]}"
+    }.getOrDefault("unavailable")
+    val display = context.resources.displayMetrics.let { "${it.widthPixels}x${it.heightPixels}" }
+    Log.e(
+        tag,
+        "$stage failed on GLES [$driver], display=$display, " +
+            "maxFragmentUniformVectors=$fragmentUniformVectors, " +
+            "fragmentHighp=$fragmentHighPrecision",
+        error,
+    )
 }
