@@ -63,6 +63,9 @@ class MainActivity : FlutterActivity() {
     private val textRgbMotionOutput = object : ThreadLocal<FloatArray>() {
         override fun initialValue() = FloatArray(3)
     }
+    private val textGlitchAnimationOutput = object : ThreadLocal<FloatArray>() {
+        override fun initialValue() = FloatArray(5)
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -398,6 +401,9 @@ class MainActivity : FlutterActivity() {
                             evaluateMotion = { effectData, timeUs, output ->
                                 evaluateRgbMotionForEffect(effectData, timeUs, output)
                             },
+                            evaluateGlitchAnimation = { effectData, timeUs, output ->
+                                evaluateGlitchAnimationForEffect(effectData, timeUs, output)
+                            },
                             strictRgbRendering = true,
                         ),
                     )
@@ -433,6 +439,9 @@ class MainActivity : FlutterActivity() {
                                 effectStack = stack,
                                 evaluateMotion = { effectData, timeUs, output ->
                                     evaluateRgbMotionForEffect(effectData, timeUs, output)
+                                },
+                                evaluateGlitchAnimation = { effectData, timeUs, output ->
+                                    evaluateGlitchAnimationForEffect(effectData, timeUs, output)
                                 },
                                 effectTimeOffsetUs = { localStartUs },
                                 effectTimeBaseUs = { effectLocalStartUs },
@@ -491,6 +500,8 @@ class MainActivity : FlutterActivity() {
                                         textClips = textDrawings,
                                         evaluateMotion = this::evaluateRgbMotionForEffect,
                                         motionOutput = textRgbMotionOutput,
+                                        evaluateGlitch = this::evaluateGlitchAnimationForEffect,
+                                        glitchOutput = textGlitchAnimationOutput,
                                     ),
                                 ),
                             ),
@@ -754,6 +765,32 @@ class MainActivity : FlutterActivity() {
         )
     }
 
+    internal fun evaluateGlitchAnimationForEffect(
+        effectData: Map<*, *>,
+        frameTimeUs: Long,
+        output: FloatArray,
+    ) {
+        val parameters = effectData["parameters"] as? Map<*, *> ?: emptyMap<Any, Any>()
+        fun parameter(name: String, fallback: Float, minimum: Float, maximum: Float): Float {
+            val raw = (parameters[name] as? Number)?.toFloat() ?: fallback
+            return (if (raw.isFinite()) raw else fallback).coerceIn(minimum, maximum)
+        }
+        output.fill(0f)
+        evaluateGlitchAnimationNativeInto(
+            timeSeconds = frameTimeUs.coerceAtLeast(0L) / 1_000_000.0,
+            speed = parameter("speed", 0.65f, 0f, 1f),
+            seed = parameter("seed", 1f, 0f, 9999f).toInt(),
+            animationMode = parameter("animationMode", 1f, 0f, 2f).toInt(),
+            frequencyHz = parameter("burstFrequency", 4f, 0.25f, 30f),
+            probability = parameter("burstProbability", 45f, 0f, 100f) / 100f,
+            attackSeconds = parameter("attack", 15f, 0f, 500f) / 1000f,
+            holdSeconds = parameter("hold", 60f, 0f, 500f) / 1000f,
+            recoverySeconds = parameter("recovery", 100f, 1f, 1000f) / 1000f,
+            randomness = parameter("randomness", 65f, 0f, 100f) / 100f,
+            output = output,
+        )
+    }
+
     external fun evaluateRGBMotionNativeInto(
         mode: Int,
         timeSeconds: Double,
@@ -787,6 +824,20 @@ class MainActivity : FlutterActivity() {
         output: FloatArray,
     )
 
+    private external fun evaluateGlitchAnimationNativeInto(
+        timeSeconds: Double,
+        speed: Float,
+        seed: Int,
+        animationMode: Int,
+        frequencyHz: Float,
+        probability: Float,
+        attackSeconds: Float,
+        holdSeconds: Float,
+        recoverySeconds: Float,
+        randomness: Float,
+        output: FloatArray,
+    )
+
     companion object {
         init {
             System.loadLibrary("cinerok_effects")
@@ -799,6 +850,8 @@ private class TimelineTextOverlay(
     private val textClips: List<Map<String, Any?>>,
     private val evaluateMotion: (Map<*, *>, Long, FloatArray) -> Unit,
     private val motionOutput: ThreadLocal<FloatArray>,
+    private val evaluateGlitch: (Map<*, *>, Long, FloatArray) -> Unit,
+    private val glitchOutput: ThreadLocal<FloatArray>,
 ) : CanvasOverlay(true) {
     override fun onDraw(canvas: Canvas, presentationTimeUs: Long) {
         for (clip in textClips) {
@@ -833,16 +886,92 @@ private class TimelineTextOverlay(
         }
         val glitch = effects.firstOrNull { it["effectId"] == "FX003" }
         val glitchParams = glitch?.get("parameters") as? Map<*, *> ?: emptyMap<Any, Any>()
-        val glitchIntensity = ((glitchParams["intensity"] as? Number)?.toFloat() ?: 35f)
-            .coerceIn(0f, 100f) / 100f
-        val glitchMix = ((glitch?.get("mix") as? Number)?.toFloat() ?: 1f).coerceIn(0f, 1f)
-        val glitchFrequency = ((glitchParams["frequency"] as? Number)?.toFloat() ?: 8f)
-            .coerceIn(1f, 30f)
-        val glitchSeed = (glitchParams["seed"] as? Number)?.toInt() ?: 1
-        val glitchStep = (localTimeUs / 1_000_000.0 * glitchFrequency).toInt()
-        val glitchShift = if (glitch == null) 0f else {
-            (textRandom(glitchSeed xor glitchStep xor 9187) - 0.5f) *
-                canvas.width * 0.08f * glitchIntensity * glitchMix
+        val glitchModules = (glitch?.get("modules") as? List<*>)
+            ?.filterIsInstance<String>()?.toSet()
+        fun glitchModuleEnabled(name: String): Boolean =
+            glitchModules == null || name in glitchModules
+        val glitchPresetVersion = (glitch?.get("presetVersion") as? Number)?.toInt() ?: 1
+        val glitchMix = ((glitch?.get("mix") as? Number)?.toFloat() ?: 1f)
+            .coerceIn(0f, 1f)
+        val glitchMotion = glitchOutput.get()
+        glitchMotion.fill(0f)
+        if (glitch != null && glitchMix > 0f && glitchPresetVersion >= 2) {
+            val runtimeOffsetUs = (glitch["runtimeTimeOffsetUs"] as? Number)?.toLong() ?: 0L
+            evaluateGlitch(
+                glitch,
+                (localTimeUs - runtimeOffsetUs).coerceAtLeast(0L),
+                glitchMotion,
+            )
+        }
+        val glitchEnvelope = if (glitch != null && glitchMix > 0f) {
+            val intensity = (((glitchParams["intensity"] as? Number)?.toFloat() ?: 65f)
+                .coerceIn(0f, 100f) / 100f)
+            if (glitchPresetVersion >= 2) {
+                glitchMotion[0].coerceIn(0f, 1f) * glitchMix * intensity
+            } else {
+                intensity * glitchMix
+            }
+        } else {
+            0f
+        }
+        val glitchShift = if (glitch != null && glitchPresetVersion < 2) {
+            val intensity = (((glitchParams["intensity"] as? Number)?.toFloat() ?: 35f)
+                .coerceIn(0f, 100f) / 100f)
+            val frequency = ((glitchParams["frequency"] as? Number)?.toFloat() ?: 8f)
+                .coerceIn(1f, 30f)
+            val seed = (glitchParams["seed"] as? Number)?.toInt() ?: 1
+            val step = (localTimeUs / 1_000_000.0 * frequency).toInt()
+            (textRandom(seed xor step xor 9187) - 0.5f) *
+                canvas.width * 0.08f * intensity * glitchMix
+        } else if (glitchModuleEnabled("horizontalSlice")) {
+            val amount = ((glitchParams["sliceAmount"] as? Number)?.toFloat() ?: 0f)
+                .coerceIn(0f, 100f) / 100f
+            (glitchMotion[1] * canvas.width * 0.08f * amount * glitchEnvelope)
+                .coerceIn(-canvas.width * 0.08f, canvas.width * 0.08f)
+        } else {
+            0f
+        }
+        val glitchVerticalShift = if (glitch != null && glitchPresetVersion >= 2 &&
+            glitchModuleEnabled("verticalSlice")
+        ) {
+            val amount = ((glitchParams["verticalSliceAmount"] as? Number)?.toFloat() ?: 0f)
+                .coerceIn(0f, 100f) / 100f
+            (glitchMotion[2] * canvas.height * 0.08f * amount * glitchEnvelope)
+                .coerceIn(-canvas.height * 0.08f, canvas.height * 0.08f)
+        } else {
+            0f
+        }
+        val spatialJitter = if (glitch != null && glitchModuleEnabled("spatialJitter")) {
+            ((glitchParams["spatialJitterAmount"] as? Number)?.toFloat() ?: 0f)
+                .coerceIn(0f, 100f) / 100f * glitchEnvelope
+        } else {
+            0f
+        }
+        val jitterX = glitchMotion[1] * canvas.width * 0.02f * spatialJitter
+        val jitterY = glitchMotion[2] * canvas.height * 0.02f * spatialJitter
+        val waveOffset = if (glitch != null && glitchModuleEnabled("wave")) {
+            val amount = ((glitchParams["waveAmount"] as? Number)?.toFloat() ?: 0f)
+                .coerceIn(0f, 100f) / 100f
+            val frequency = ((glitchParams["waveFrequency"] as? Number)?.toFloat() ?: 7f)
+                .coerceIn(1f, 40f)
+            kotlin.math.sin(localTimeUs / 1_000_000.0 * frequency * 2.0 * Math.PI)
+                .toFloat() * canvas.width * 0.015f * amount * glitchEnvelope
+        } else {
+            0f
+        }
+        val stretchAmount = if (glitch != null && glitchModuleEnabled("stretch")) {
+            ((glitchParams["stretchAmount"] as? Number)?.toFloat() ?: 0f)
+                .coerceIn(0f, 100f) / 100f * glitchEnvelope * 0.35f
+        } else {
+            0f
+        }
+        val stretchDirection = ((glitchParams["stretchDirection"] as? Number)?.toFloat() ?: 0f)
+            .coerceIn(0f, 1f)
+        val glitchBlur = if (glitch != null && glitchModuleEnabled("blur")) {
+            ((glitchParams["blurAmount"] as? Number)?.toFloat() ?: 0f)
+                .coerceIn(0f, 100f) / 100f * glitchEnvelope * 8f
+        } else {
+            0f
         }
         val rgb = effects.firstOrNull { it["effectId"] == "FX001" }
         if (rgb != null) {
@@ -912,9 +1041,31 @@ private class TimelineTextOverlay(
                 }
             }
         }
+        if (glitchModuleEnabled("rgb") && glitchEnvelope > 0f) {
+            val rgbAmount = ((glitchParams["rgbAmount"] as? Number)?.toFloat() ?: 0f)
+                .coerceIn(0f, 100f) / 100f
+            val rgbDistance = canvas.width * 0.05f * rgbAmount * glitchEnvelope
+            if (rgbDistance > 0.1f) {
+                val ghostAlpha = (glitchEnvelope * 0xA0).toInt().coerceIn(0, 255) shl 24
+                val cleanStyle = style.toMutableMap().apply { this["backgroundColorValue"] = 0 }
+                canvas.save()
+                canvas.translate(-glitchMotion[1] * rgbDistance, -glitchMotion[2] * rgbDistance)
+                drawText(canvas, text, cleanStyle, colorOverride = ghostAlpha or 0x00FF3030)
+                canvas.restore()
+                canvas.save()
+                canvas.translate(glitchMotion[1] * rgbDistance, glitchMotion[2] * rgbDistance)
+                drawText(canvas, text, cleanStyle, colorOverride = ghostAlpha or 0x003080FF)
+                canvas.restore()
+            }
+        }
         canvas.save()
-        canvas.translate(glitchShift, 0f)
-        drawText(canvas, text, style, blurRadius = blur)
+        canvas.translate(glitchShift + waveOffset + jitterX, glitchVerticalShift + jitterY)
+        if (stretchDirection < 0.5f) {
+            canvas.scale(1f + stretchAmount, 1f, canvas.width / 2f, canvas.height / 2f)
+        } else {
+            canvas.scale(1f, 1f + stretchAmount, canvas.width / 2f, canvas.height / 2f)
+        }
+        drawText(canvas, text, style, blurRadius = blur + glitchBlur)
         canvas.restore()
     }
 

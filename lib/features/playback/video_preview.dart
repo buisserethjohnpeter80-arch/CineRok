@@ -360,31 +360,173 @@ class _TextClipOverlay extends StatelessWidget {
             );
           }
         case 'FX003':
-          final intensity =
-              value('intensity', 35).clamp(0, 100).toDouble() / 100;
-          final frequency = value('frequency', 8).clamp(1, 30).toDouble();
-          final seed = value('seed', 1).round();
-          final step = (clipTimeSeconds * frequency).floor();
-          final shift =
-              (_textHash(seed ^ step ^ 9187) - 0.5) *
-              canvasSize.width *
-              0.08 *
-              intensity *
-              effect.mix;
-          result = Stack(
-            fit: StackFit.expand,
-            clipBehavior: ui.Clip.hardEdge,
-            children: [
+          if (effect.presetVersion < 2) {
+            final intensity =
+                value('intensity', 35).clamp(0, 100).toDouble() / 100;
+            final frequency = value('frequency', 8).clamp(1, 30).toDouble();
+            final seed = value('seed', 1).round();
+            final step = (clipTimeSeconds * frequency).floor();
+            final shift =
+                (_textHash(seed ^ step ^ 9187) - 0.5) *
+                canvasSize.width *
+                0.08 *
+                intensity *
+                effect.mix;
+            result = Stack(
+              fit: StackFit.expand,
+              clipBehavior: ui.Clip.hardEdge,
+              children: [
+                Transform.translate(
+                  offset: Offset(shift, 0),
+                  child: Opacity(
+                    opacity: intensity * effect.mix * 0.35,
+                    child: textLayer(style.copyWith(colorValue: 0xFF50D9FF)),
+                  ),
+                ),
+                result,
+              ],
+            );
+          } else {
+            final preset = DigitalGlitchPreset.fromId(effect.presetId);
+            final modules = preset.modules;
+            final motion = _textGlitchMotion(
+              time: clipTimeSeconds,
+              speed: value('speed', 0.65),
+              seed: value('seed', 1).round(),
+              mode: value(
+                'animationMode',
+                preset.animationMode.toDouble(),
+              ).round(),
+              frequency: value('burstFrequency', 4),
+              probability: value('burstProbability', 45),
+              attack: value('attack', 15),
+              hold: value('hold', 60),
+              recovery: value('recovery', 100),
+              randomness: value('randomness', 65),
+            );
+            final intensity =
+                value('intensity', 65).clamp(0, 100).toDouble() / 100;
+            final envelope = motion.$1 * intensity * effect.mix;
+            final horizontalAmount = modules.contains('horizontalSlice')
+                ? value('sliceAmount', 0).clamp(0, 100).toDouble() / 100
+                : 0.0;
+            final shift =
+                motion.$2 *
+                canvasSize.width *
+                0.08 *
+                horizontalAmount *
+                envelope;
+            final verticalAmount = modules.contains('verticalSlice')
+                ? value('verticalSliceAmount', 0).clamp(0, 100).toDouble() / 100
+                : 0.0;
+            final verticalShift =
+                motion.$3 *
+                canvasSize.height *
+                0.08 *
+                verticalAmount *
+                envelope;
+            final jitterAmount = modules.contains('spatialJitter')
+                ? value('spatialJitterAmount', 0).clamp(0, 100).toDouble() / 100
+                : 0.0;
+            final jitterX =
+                motion.$2 * canvasSize.width * 0.02 * jitterAmount * envelope;
+            final jitterY =
+                motion.$3 * canvasSize.height * 0.02 * jitterAmount * envelope;
+            final waveOffset = modules.contains('wave')
+                ? math.sin(
+                        clipTimeSeconds *
+                            value('waveFrequency', 7).clamp(1, 40) *
+                            2 *
+                            math.pi,
+                      ) *
+                      canvasSize.width *
+                      0.015 *
+                      value('waveAmount', 0).clamp(0, 100).toDouble() /
+                      100 *
+                      envelope
+                : 0.0;
+            final stretchAmount = modules.contains('stretch')
+                ? value('stretchAmount', 0).clamp(0, 100).toDouble() /
+                      100 *
+                      envelope *
+                      0.35
+                : 0.0;
+            final stretchIsVertical = value('stretchDirection', 0) >= 0.5;
+            final blurAmount = modules.contains('blur')
+                ? value('blurAmount', 0).clamp(0, 100).toDouble() /
+                      100 *
+                      envelope *
+                      8
+                : 0.0;
+            final layers = <Widget>[];
+            if (modules.contains('rgb')) {
+              final rgbDistance =
+                  canvasSize.width *
+                  0.05 *
+                  value('rgbAmount', 0).clamp(0, 100).toDouble() /
+                  100 *
+                  envelope;
+              if (rgbDistance > 0.1) {
+                final noBackground = style.copyWith(backgroundColorValue: 0);
+                layers.add(
+                  Transform.translate(
+                    offset: Offset(
+                      -motion.$2 * rgbDistance,
+                      -motion.$3 * rgbDistance,
+                    ),
+                    child: Opacity(
+                      opacity: (envelope * 0.62).clamp(0, 1).toDouble(),
+                      child: textLayer(
+                        noBackground.copyWith(colorValue: 0xFFFF3030),
+                      ),
+                    ),
+                  ),
+                );
+                layers.add(
+                  Transform.translate(
+                    offset: Offset(
+                      motion.$2 * rgbDistance,
+                      motion.$3 * rgbDistance,
+                    ),
+                    child: Opacity(
+                      opacity: (envelope * 0.62).clamp(0, 1).toDouble(),
+                      child: textLayer(
+                        noBackground.copyWith(colorValue: 0xFF3080FF),
+                      ),
+                    ),
+                  ),
+                );
+              }
+            }
+            if (blurAmount > 0.01) {
+              result = ImageFiltered(
+                imageFilter: ui.ImageFilter.blur(
+                  sigmaX: blurAmount,
+                  sigmaY: blurAmount,
+                ),
+                child: result,
+              );
+            }
+            layers.add(
               Transform.translate(
-                offset: Offset(shift.toDouble(), 0),
-                child: Opacity(
-                  opacity: intensity * effect.mix * 0.35,
-                  child: textLayer(style.copyWith(colorValue: 0xFF50D9FF)),
+                offset: Offset(
+                  shift + waveOffset + jitterX,
+                  verticalShift + jitterY,
+                ),
+                child: Transform.scale(
+                  scaleX: stretchIsVertical ? 1 : 1 + stretchAmount,
+                  scaleY: stretchIsVertical ? 1 + stretchAmount : 1,
+                  alignment: Alignment.center,
+                  child: result,
                 ),
               ),
-              result,
-            ],
-          );
+            );
+            result = Stack(
+              fit: StackFit.expand,
+              clipBehavior: ui.Clip.hardEdge,
+              children: layers,
+            );
+          }
       }
     }
     return Positioned.fill(child: result);
@@ -397,6 +539,105 @@ double _textHash(int value) {
   x = ((x ^ (x >> 15)) * 0x846ca68b) & 0xFFFFFFFF;
   x = (x ^ (x >> 16)) & 0xFFFFFFFF;
   return (x >> 8) / 16777216;
+}
+
+(double, double, double, double, double) _textGlitchMotion({
+  required double time,
+  required double speed,
+  required int seed,
+  required int mode,
+  required double frequency,
+  required double probability,
+  required double attack,
+  required double hold,
+  required double recovery,
+  required double randomness,
+}) {
+  const mask = 0xFFFFFFFF;
+  const pi = math.pi;
+  double safe(double value, double fallback) =>
+      value.isFinite ? value : fallback;
+  double smooth(double value) {
+    final x = value.clamp(0, 1).toDouble();
+    return x * x * (3 - 2 * x);
+  }
+
+  double envelope(
+    double age,
+    double attackSeconds,
+    double holdSeconds,
+    double recoverySeconds,
+  ) {
+    if (!age.isFinite || age < 0) return 0;
+    if (attackSeconds > 0 && age < attackSeconds) {
+      return smooth(age / attackSeconds);
+    }
+    age -= attackSeconds;
+    if (age < holdSeconds) return 1;
+    age -= holdSeconds;
+    if (recoverySeconds > 0 && age < recoverySeconds) {
+      return 1 - smooth(age / recoverySeconds);
+    }
+    return 0;
+  }
+
+  final safeTime = math.max(0.0, safe(time, 0)).toDouble();
+  final safeSpeed = safe(speed, 0).clamp(0, 1).toDouble();
+  final safeFrequency = safe(frequency, 4).clamp(0.25, 30).toDouble();
+  final rate = safeFrequency * (safeSpeed <= 0.0001 ? 1 : safeSpeed);
+  final period = 1 / rate;
+  final position = safeSpeed <= 0.0001 ? 0.0 : safeTime / period;
+  final eventIndex = position.floor() & mask;
+  final phase = safeSpeed <= 0.0001 ? 0.0 : position % 1;
+  final eventKey = (seed ^ ((eventIndex * 0x9e3779b9) & mask)) & mask;
+  final probabilitySample = _textHash(eventKey ^ 0x68bc21eb);
+  final directionSample = _textHash(eventKey ^ 0x02e5be93);
+  final seedSample = _textHash(eventKey ^ 0x967a889b);
+  final safeProbability = safe(probability, 45).clamp(0, 100) / 100;
+  final safeAttack = safe(attack, 15).clamp(0, 500) / 1000;
+  final safeHold = safe(hold, 60).clamp(0, 500) / 1000;
+  final safeRecovery = safe(recovery, 100).clamp(1, 1000) / 1000;
+  final safeRandomness = safe(randomness, 65).clamp(0, 100) / 100;
+  var amount = 1.0;
+  final animationMode = mode.clamp(0, 2);
+  if (animationMode != 0) {
+    if (probabilitySample >= safeProbability) {
+      amount = 0;
+    } else if (safeSpeed <= 0.0001) {
+      amount = envelope(
+        safeAttack + safeHold * 0.5,
+        safeAttack,
+        safeHold,
+        safeRecovery,
+      );
+    } else {
+      var a = safeAttack;
+      var h = safeHold;
+      var r = safeRecovery;
+      final total = a + h + r;
+      if (total > period && total > 0) {
+        final scale = period / total;
+        a *= scale;
+        h *= scale;
+        r *= scale;
+      }
+      amount = envelope(phase * period, a, h, r);
+    }
+    if (animationMode == 2) amount = smooth(amount);
+  } else {
+    final from = _textHash(eventKey ^ 0x1b873593);
+    final to = _textHash((eventKey + 0x9e3779b9) & mask ^ 0x1b873593);
+    amount = 0.25 + 0.75 * (from + (to - from) * smooth(phase));
+  }
+  final jitter = (directionSample * 2 - 1) * safeRandomness * 0.75;
+  final angle = jitter * pi;
+  return (
+    amount.clamp(0, 1).toDouble(),
+    math.cos(angle),
+    math.sin(angle),
+    seedSample * 65535,
+    (eventIndex & 0x00ffffff).toDouble(),
+  );
 }
 
 (double, double, double) _textRgbMotion({

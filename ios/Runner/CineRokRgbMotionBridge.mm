@@ -53,3 +53,33 @@ extern "C" void cinerokEvaluateRgbMotion(
   output->y = motion.y;
   output->radial = motion.radial;
 }
+
+extern "C" void cinerokEvaluateGlitchAnimation(
+    double timeSeconds,
+    float speed,
+    int seed,
+    int animationMode,
+    float frequencyHz,
+    float probability,
+    float attackSeconds,
+    float holdSeconds,
+    float recoverySeconds,
+    float randomness,
+    CineRokGlitchAnimationState* output) {
+  if (output == nullptr) return;
+  GlitchAnimationControls controls;
+  controls.animation_mode = animationMode;
+  controls.frequency_hz = frequencyHz;
+  controls.probability = probability;
+  controls.attack_seconds = attackSeconds;
+  controls.hold_seconds = holdSeconds;
+  controls.recovery_seconds = recoverySeconds;
+  controls.randomness = randomness;
+  const auto state = evaluateGlitchAnimation(
+      timeSeconds, speed, static_cast<uint32_t>(std::max(seed, 0)), controls);
+  output->envelope = state.envelope;
+  output->directionX = state.direction_x;
+  output->directionY = state.direction_y;
+  output->eventSeed = state.event_seed;
+  output->eventIndex = state.event_index;
+}

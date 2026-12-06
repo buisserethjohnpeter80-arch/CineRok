@@ -204,6 +204,9 @@ private class CineRokEffectPreviewPlatformView(
                 evaluateMotion = { effectData, timeUs, output ->
                     activity.evaluateRgbMotionForEffect(effectData, timeUs, output)
                 },
+                evaluateGlitchAnimation = { effectData, timeUs, output ->
+                    activity.evaluateGlitchAnimationForEffect(effectData, timeUs, output)
+                },
                 runtimeParameters = effectParameterStates,
                 effectTimeOffsetUs = { sourceInUs.get() },
                 effectTimeScale = { 1.0 / clipSpeed.get() },

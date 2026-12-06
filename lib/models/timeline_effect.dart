@@ -98,6 +98,267 @@ class RGBModePreset {
       all.firstWhere((preset) => preset.id == id, orElse: () => all.first);
 }
 
+class DigitalGlitchPreset {
+  const DigitalGlitchPreset({
+    required this.id,
+    required this.name,
+    required this.animationMode,
+    required this.modules,
+    required this.defaults,
+  });
+
+  final String id;
+  final String name;
+  final int animationMode; // 0 continuous, 1 burst, 2 impact
+  final Set<String> modules;
+  final Map<String, double> defaults;
+
+  static const all = <DigitalGlitchPreset>[
+    DigitalGlitchPreset(
+      id: 'cyber_glitch',
+      name: 'Cyber Glitch',
+      animationMode: 1,
+      modules: {
+        'horizontalSlice',
+        'verticalSlice',
+        'block',
+        'rgb',
+        'noise',
+        'blur',
+      },
+      defaults: {
+        'intensity': 72,
+        'speed': 0.65,
+        'sliceAmount': 55,
+        'sliceDensity': 28,
+        'sliceProbability': 48,
+        'verticalSliceAmount': 18,
+        'blockProbability': 24,
+        'rgbAmount': 55,
+        'noiseAmount': 24,
+        'noiseStreakAmount': 15,
+        'blurAmount': 18,
+        'scanlineStrength': 0,
+        'waveAmount': 0,
+      },
+    ),
+    DigitalGlitchPreset(
+      id: 'vertical_tear',
+      name: 'Vertical Tear',
+      animationMode: 2,
+      modules: {'verticalSlice', 'stretch', 'rgb', 'blur'},
+      defaults: {
+        'intensity': 68,
+        'speed': 0.72,
+        'sliceAmount': 0,
+        'sliceDensity': 18,
+        'sliceProbability': 0,
+        'verticalSliceAmount': 58,
+        'stretchAmount': 68,
+        'stretchDirection': 1,
+        'blockProbability': 0,
+        'rgbAmount': 42,
+        'noiseAmount': 0,
+        'blurAmount': 28,
+        'scanlineStrength': 0,
+        'waveAmount': 0,
+      },
+    ),
+    DigitalGlitchPreset(
+      id: 'vhs_signal',
+      name: 'VHS Signal',
+      animationMode: 0,
+      modules: {'wave', 'scanlines', 'noise', 'rgb', 'horizontalSlice'},
+      defaults: {
+        'intensity': 38,
+        'speed': 0.22,
+        'sliceAmount': 16,
+        'sliceDensity': 16,
+        'sliceProbability': 24,
+        'verticalSliceAmount': 0,
+        'blockProbability': 0,
+        'rgbAmount': 12,
+        'noiseAmount': 26,
+        'noiseStreakAmount': 44,
+        'blurAmount': 0,
+        'scanlineStrength': 22,
+        'scanlineSpeed': 1.2,
+        'waveAmount': 18,
+        'waveFrequency': 7,
+      },
+    ),
+    DigitalGlitchPreset(
+      id: 'digital_blocks',
+      name: 'Digital Blocks',
+      animationMode: 1,
+      modules: {'block', 'quantize', 'rgb'},
+      defaults: {
+        'intensity': 66,
+        'speed': 0.48,
+        'sliceAmount': 0,
+        'sliceDensity': 20,
+        'sliceProbability': 0,
+        'verticalSliceAmount': 0,
+        'blockProbability': 42,
+        'rgbAmount': 22,
+        'noiseAmount': 0,
+        'blurAmount': 0,
+        'scanlineStrength': 0,
+        'waveAmount': 0,
+        'quantization': 28,
+      },
+    ),
+    DigitalGlitchPreset(
+      id: 'glitch_impact',
+      name: 'Glitch Impact',
+      animationMode: 2,
+      modules: {
+        'horizontalSlice',
+        'verticalSlice',
+        'stretch',
+        'block',
+        'rgb',
+        'blur',
+      },
+      defaults: {
+        'intensity': 88,
+        'speed': 0.8,
+        'sliceAmount': 72,
+        'sliceDensity': 22,
+        'sliceProbability': 54,
+        'verticalSliceAmount': 44,
+        'stretchAmount': 48,
+        'stretchDirection': 0,
+        'blockProbability': 32,
+        'rgbAmount': 78,
+        'noiseAmount': 0,
+        'blurAmount': 46,
+        'scanlineStrength': 0,
+        'waveAmount': 0,
+      },
+    ),
+    DigitalGlitchPreset(
+      id: 'signal_failure',
+      name: 'Signal Failure',
+      animationMode: 1,
+      modules: {
+        'wave',
+        'horizontalSlice',
+        'verticalSlice',
+        'scanlines',
+        'noise',
+      },
+      defaults: {
+        'intensity': 58,
+        'speed': 0.42,
+        'sliceAmount': 36,
+        'sliceDensity': 14,
+        'sliceProbability': 38,
+        'verticalSliceAmount': 20,
+        'blockProbability': 0,
+        'rgbAmount': 0,
+        'noiseAmount': 34,
+        'noiseStreakAmount': 56,
+        'blurAmount': 0,
+        'scanlineStrength': 28,
+        'scanlineSpeed': 3.5,
+        'waveAmount': 42,
+        'waveFrequency': 9,
+      },
+    ),
+    DigitalGlitchPreset(
+      id: 'rgb_chaos',
+      name: 'RGB Chaos',
+      animationMode: 0,
+      modules: {'rgb', 'horizontalSlice', 'spatialJitter', 'blur'},
+      defaults: {
+        'intensity': 76,
+        'speed': 0.74,
+        'sliceAmount': 40,
+        'sliceDensity': 30,
+        'sliceProbability': 38,
+        'verticalSliceAmount': 0,
+        'blockProbability': 0,
+        'rgbAmount': 82,
+        'noiseAmount': 0,
+        'blurAmount': 24,
+        'scanlineStrength': 0,
+        'waveAmount': 0,
+        'spatialJitterAmount': 46,
+      },
+    ),
+    DigitalGlitchPreset(
+      id: 'data_error',
+      name: 'Data Error',
+      animationMode: 1,
+      modules: {'block', 'quantize', 'rgb'},
+      defaults: {
+        'intensity': 62,
+        'speed': 0.52,
+        'sliceAmount': 0,
+        'sliceDensity': 18,
+        'sliceProbability': 0,
+        'verticalSliceAmount': 0,
+        'blockProbability': 36,
+        'rgbAmount': 18,
+        'noiseAmount': 0,
+        'blurAmount': 0,
+        'scanlineStrength': 0,
+        'waveAmount': 0,
+        'quantization': 48,
+      },
+    ),
+    DigitalGlitchPreset(
+      id: 'screen_break',
+      name: 'Screen Break',
+      animationMode: 1,
+      modules: {'horizontalSlice', 'verticalSlice', 'stretch', 'block', 'rgb'},
+      defaults: {
+        'intensity': 70,
+        'speed': 0.56,
+        'sliceAmount': 52,
+        'sliceDensity': 20,
+        'sliceProbability': 46,
+        'verticalSliceAmount': 48,
+        'stretchAmount': 38,
+        'stretchDirection': 0,
+        'blockProbability': 20,
+        'rgbAmount': 28,
+        'noiseAmount': 0,
+        'blurAmount': 0,
+        'scanlineStrength': 0,
+        'waveAmount': 0,
+      },
+    ),
+    DigitalGlitchPreset(
+      id: 'cinematic_glitch',
+      name: 'Cinematic Glitch',
+      animationMode: 1,
+      modules: {'horizontalSlice', 'rgb', 'blur', 'noise'},
+      defaults: {
+        'intensity': 24,
+        'speed': 0.28,
+        'sliceAmount': 12,
+        'sliceDensity': 12,
+        'sliceProbability': 14,
+        'verticalSliceAmount': 0,
+        'blockProbability': 0,
+        'rgbAmount': 16,
+        'noiseAmount': 5,
+        'blurAmount': 10,
+        'scanlineStrength': 0,
+        'waveAmount': 0,
+      },
+    ),
+  ];
+
+  static DigitalGlitchPreset fromId(String? id) =>
+      all.firstWhere((preset) => preset.id == id, orElse: () => all.first);
+
+  static DigitalGlitchPreset fromIndex(double? value) =>
+      all[(value ?? 0).round().clamp(0, all.length - 1)];
+}
+
 class EffectParameterDefinition {
   const EffectParameterDefinition({
     required this.key,
@@ -411,12 +672,328 @@ class CineRokEffectRegistry {
     algorithmVersion: 2,
     parameters: [
       EffectParameterDefinition(
+        key: 'preset',
+        label: 'Preset',
+        minimum: 0,
+        maximum: 9,
+        defaultValue: 0,
+        kind: EffectParameterKind.choice,
+        choices: [
+          'Cyber Glitch',
+          'Vertical Tear',
+          'VHS Signal',
+          'Digital Blocks',
+          'Glitch Impact',
+          'Signal Failure',
+          'RGB Chaos',
+          'Data Error',
+          'Screen Break',
+          'Cinematic Glitch',
+        ],
+      ),
+      EffectParameterDefinition(
         key: 'intensity',
         label: 'Intensity',
         minimum: 0,
         maximum: 100,
         defaultValue: 35,
         unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'speed',
+        label: 'Speed',
+        minimum: 0,
+        maximum: 1,
+        defaultValue: 0.65,
+      ),
+      EffectParameterDefinition(
+        key: 'animationMode',
+        label: 'Animation',
+        minimum: 0,
+        maximum: 2,
+        defaultValue: 1,
+        kind: EffectParameterKind.choice,
+        choices: ['Continuous', 'Burst', 'Impact'],
+      ),
+      EffectParameterDefinition(
+        key: 'sliceAmount',
+        label: 'Slice Amount',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 55,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'sliceDensity',
+        label: 'Slice Density',
+        minimum: 1,
+        maximum: 64,
+        defaultValue: 28,
+        kind: EffectParameterKind.integer,
+      ),
+      EffectParameterDefinition(
+        key: 'sliceProbability',
+        label: 'Slice Probability',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 48,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'verticalSliceAmount',
+        label: 'Vertical Slice',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 18,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'stretchAmount',
+        label: 'Stretch Amount',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 0,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'stretchDirection',
+        label: 'Stretch Direction',
+        minimum: 0,
+        maximum: 1,
+        defaultValue: 0,
+        kind: EffectParameterKind.choice,
+        choices: ['Horizontal', 'Vertical'],
+      ),
+      EffectParameterDefinition(
+        key: 'stretchRegionCount',
+        label: 'Stretch Regions',
+        minimum: 1,
+        maximum: 6,
+        defaultValue: 3,
+        kind: EffectParameterKind.integer,
+      ),
+      EffectParameterDefinition(
+        key: 'stretchAnchor',
+        label: 'Stretch Anchor',
+        minimum: 0,
+        maximum: 2,
+        defaultValue: 0,
+        kind: EffectParameterKind.choice,
+        choices: ['Center', 'Leading Edge', 'Trailing Edge'],
+      ),
+      EffectParameterDefinition(
+        key: 'stretchSoftness',
+        label: 'Stretch Edge Softness',
+        minimum: 0,
+        maximum: 50,
+        defaultValue: 12,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'noiseColorMode',
+        label: 'Noise Color',
+        minimum: 0,
+        maximum: 1,
+        defaultValue: 0,
+        kind: EffectParameterKind.choice,
+        choices: ['Monochrome', 'Colored'],
+      ),
+      EffectParameterDefinition(
+        key: 'blockSize',
+        label: 'Block Size (1080p)',
+        minimum: 4,
+        maximum: 128,
+        defaultValue: 32,
+        kind: EffectParameterKind.integer,
+        unit: ' px @1080p',
+      ),
+      EffectParameterDefinition(
+        key: 'blockProbability',
+        label: 'Block Probability',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 24,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'blockBehavior',
+        label: 'Block Behavior',
+        minimum: 0,
+        maximum: 2,
+        defaultValue: 0,
+        kind: EffectParameterKind.choice,
+        choices: ['Displace', 'Repeat Fragments', 'Color Corruption'],
+      ),
+      EffectParameterDefinition(
+        key: 'blockAspect',
+        label: 'Block Shape',
+        minimum: 0,
+        maximum: 2,
+        defaultValue: 0,
+        kind: EffectParameterKind.choice,
+        choices: ['Square', 'Wide', 'Tall'],
+      ),
+      EffectParameterDefinition(
+        key: 'rgbAmount',
+        label: 'RGB Amount',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 55,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'blurAmount',
+        label: 'Directional Blur',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 18,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'blurQuality',
+        label: 'Blur Quality',
+        minimum: 0,
+        maximum: 2,
+        defaultValue: 1,
+        kind: EffectParameterKind.choice,
+        choices: ['Performance', 'Balanced', 'High Quality'],
+      ),
+      EffectParameterDefinition(
+        key: 'scanlineStrength',
+        label: 'Scanline Strength',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 4,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'scanlineDensity',
+        label: 'Scanline Density',
+        minimum: 1,
+        maximum: 600,
+        defaultValue: 240,
+        kind: EffectParameterKind.integer,
+      ),
+      EffectParameterDefinition(
+        key: 'scanlineThickness',
+        label: 'Scanline Thickness',
+        minimum: 1,
+        maximum: 50,
+        defaultValue: 18,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'scanlineSpeed',
+        label: 'Scanline Scroll Speed',
+        minimum: 0,
+        maximum: 20,
+        defaultValue: 0,
+        unit: ' lines/s',
+      ),
+      EffectParameterDefinition(
+        key: 'noiseStreakAmount',
+        label: 'Signal Streaks',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 0,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'edgeMode',
+        label: 'Edge Mode',
+        minimum: 0,
+        maximum: 1,
+        defaultValue: 1,
+        kind: EffectParameterKind.choice,
+        choices: ['Clamp', 'Mirror'],
+      ),
+      EffectParameterDefinition(
+        key: 'waveAmount',
+        label: 'Wave Amount',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 0,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'waveFrequency',
+        label: 'Wave Frequency',
+        minimum: 1,
+        maximum: 40,
+        defaultValue: 7,
+        kind: EffectParameterKind.integer,
+      ),
+      EffectParameterDefinition(
+        key: 'quantization',
+        label: 'Color Quantization',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 0,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'direction',
+        label: 'Direction',
+        minimum: 0,
+        maximum: 360,
+        defaultValue: 0,
+        unit: 'Â°',
+      ),
+      EffectParameterDefinition(
+        key: 'randomness',
+        label: 'Randomness',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 65,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'spatialJitterAmount',
+        label: 'Spatial Jitter',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 0,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'burstProbability',
+        label: 'Event Probability',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 45,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'burstFrequency',
+        label: 'Event Frequency',
+        minimum: 0.25,
+        maximum: 30,
+        defaultValue: 4,
+        unit: ' Hz',
+      ),
+      EffectParameterDefinition(
+        key: 'attack',
+        label: 'Attack',
+        minimum: 0,
+        maximum: 500,
+        defaultValue: 15,
+        unit: ' ms',
+      ),
+      EffectParameterDefinition(
+        key: 'hold',
+        label: 'Hold',
+        minimum: 0,
+        maximum: 500,
+        defaultValue: 60,
+        unit: ' ms',
+      ),
+      EffectParameterDefinition(
+        key: 'recovery',
+        label: 'Recovery',
+        minimum: 1,
+        maximum: 1000,
+        defaultValue: 100,
+        unit: ' ms',
       ),
       EffectParameterDefinition(
         key: 'frequency',
@@ -551,6 +1128,8 @@ class CineRokEffectInstance {
     'algorithmVersion': algorithmVersion,
     if (presetId != null) 'presetId': presetId,
     'presetVersion': presetVersion,
+    if (effectId == 'FX003' && presetVersion >= 2)
+      'modules': DigitalGlitchPreset.fromId(presetId).modules.toList()..sort(),
     'parameters': parameters,
     'mix': mix,
     'enabled': enabled,
@@ -577,6 +1156,23 @@ class CineRokEffectInstance {
           'maxDisplacementRatio': preset.maximumDisplacementRatio,
         },
         mix: preset.mix,
+        position: position,
+      );
+    }
+    if (definition.id == 'FX003') {
+      final preset = DigitalGlitchPreset.all.first;
+      return CineRokEffectInstance(
+        instanceId: '${definition.id}_${DateTime.now().microsecondsSinceEpoch}',
+        effectId: definition.id,
+        algorithmVersion: definition.algorithmVersion,
+        presetId: preset.id,
+        presetVersion: 2,
+        parameters: {
+          ...definition.defaultParameters,
+          ...preset.defaults,
+          'preset': 0,
+          'animationMode': preset.animationMode.toDouble(),
+        },
         position: position,
       );
     }
@@ -626,6 +1222,9 @@ class CineRokEffectInstance {
     final inferredPreset = id == 'FX001'
         ? RGBModePreset.all[mode.clamp(0, RGBModePreset.all.length - 1)]
         : null;
+    final glitchPreset = id == 'FX003'
+        ? DigitalGlitchPreset.fromIndex(parameters['preset'])
+        : null;
     return CineRokEffectInstance(
       instanceId: map['instanceId'] is String
           ? map['instanceId']! as String
@@ -633,15 +1232,14 @@ class CineRokEffectInstance {
       effectId: id,
       presetId: map['presetId'] is String
           ? map['presetId']! as String
-          : inferredPreset?.id,
+          : inferredPreset?.id ??
+                (presetVersionFor(map) >= 2 ? glitchPreset?.id : null),
       // Existing projects without this marker keep their original V1/V2
       // renderer. Selecting or resetting a preset opts into profile version 2.
-      presetVersion: map['presetVersion'] is num
-          ? math.max(1, (map['presetVersion']! as num).toInt()).toInt()
-          : 1,
+      presetVersion: presetVersionFor(map),
       // FX001 v1 projects retain the original motion and edge behavior until
       // the user edits the effect. Other effect schema upgrades stay automatic.
-      algorithmVersion: id == 'FX001'
+      algorithmVersion: id == 'FX001' || id == 'FX003'
           ? storedAlgorithmVersion
           : math
                 .max(storedAlgorithmVersion, definition?.algorithmVersion ?? 1)
@@ -659,6 +1257,15 @@ class CineRokEffectInstance {
           : null,
     );
   }
+}
+
+int presetVersionFor(Map<String, dynamic> map) {
+  if (map['presetVersion'] is num) {
+    return math.max(1, (map['presetVersion']! as num).toInt()).toInt();
+  }
+  // Existing FX001 and FX003 stacks use their legacy render path until a user
+  // explicitly selects a V2 preset. New instances are stamped by create().
+  return 1;
 }
 
 class CineRokEffectStack {

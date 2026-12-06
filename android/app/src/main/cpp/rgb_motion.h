@@ -37,6 +37,24 @@ struct RGBMotionControls {
   float orbit_direction = 0.0f;
 };
 
+struct GlitchAnimationControls {
+  int animation_mode = 1;  // 0 continuous, 1 burst, 2 impact
+  float frequency_hz = 4.0f;
+  float probability = 0.45f;
+  float attack_seconds = 0.015f;
+  float hold_seconds = 0.060f;
+  float recovery_seconds = 0.100f;
+  float randomness = 0.65f;
+};
+
+struct GlitchAnimationState {
+  float envelope;
+  float direction_x;
+  float direction_y;
+  float event_seed;
+  float event_index;
+};
+
 inline uint32_t hash32(uint32_t value) {
   value ^= value >> 16;
   value *= 0x7feb352dU;
@@ -48,6 +66,124 @@ inline uint32_t hash32(uint32_t value) {
 
 inline float random01(uint32_t value) {
   return static_cast<float>(hash32(value) >> 8) / 16777216.0f;
+}
+
+inline float smoothCurve(float value) {
+  const float x = std::clamp(value, 0.0f, 1.0f);
+  return x * x * (3.0f - 2.0f * x);
+}
+
+inline float glitchEnvelope(
+    float age,
+    float attackSeconds,
+    float holdSeconds,
+    float recoverySeconds) {
+  if (!std::isfinite(age) || age < 0.0f) return 0.0f;
+  if (attackSeconds > 0.0f && age < attackSeconds) {
+    return smoothCurve(age / attackSeconds);
+  }
+  age -= attackSeconds;
+  if (age < holdSeconds) return 1.0f;
+  age -= holdSeconds;
+  if (recoverySeconds > 0.0f && age < recoverySeconds) {
+    return 1.0f - smoothCurve(age / recoverySeconds);
+  }
+  return 0.0f;
+}
+
+inline GlitchAnimationState evaluateGlitchAnimation(
+    double timeSeconds,
+    float speed,
+    uint32_t seed,
+    const GlitchAnimationControls& input) {
+  constexpr double kPi = 3.14159265358979323846;
+  constexpr double kUint32Range = 4294967296.0;
+  if (!std::isfinite(timeSeconds)) timeSeconds = 0.0;
+  timeSeconds = std::max(0.0, timeSeconds);
+  speed = std::clamp(std::isfinite(speed) ? speed : 0.0f, 0.0f, 1.0f);
+  GlitchAnimationControls controls = input;
+  controls.animation_mode = std::clamp(controls.animation_mode, 0, 2);
+  controls.frequency_hz = std::clamp(
+      std::isfinite(controls.frequency_hz) ? controls.frequency_hz : 4.0f,
+      0.25f, 30.0f);
+  controls.probability = std::clamp(
+      std::isfinite(controls.probability) ? controls.probability : 0.45f,
+      0.0f, 1.0f);
+  controls.attack_seconds = std::clamp(
+      std::isfinite(controls.attack_seconds) ? controls.attack_seconds : 0.015f,
+      0.0f, 0.5f);
+  controls.hold_seconds = std::clamp(
+      std::isfinite(controls.hold_seconds) ? controls.hold_seconds : 0.060f,
+      0.0f, 0.5f);
+  controls.recovery_seconds = std::clamp(
+      std::isfinite(controls.recovery_seconds) ? controls.recovery_seconds : 0.100f,
+      0.001f, 1.0f);
+  controls.randomness = std::clamp(
+      std::isfinite(controls.randomness) ? controls.randomness : 0.65f,
+      0.0f, 1.0f);
+
+  // Speed zero freezes the first event at a stable mid-hold frame. Otherwise
+  // speed changes only the temporal rate; it never amplifies spatial strength.
+  const double rate = controls.frequency_hz * (speed <= 0.0001f ? 1.0 : speed);
+  const double period = 1.0 / rate;
+  const double position = speed <= 0.0001f ? 0.0 : timeSeconds / period;
+  const double wrapped = std::fmod(std::floor(position), kUint32Range);
+  const uint32_t eventIndex = static_cast<uint32_t>(wrapped);
+  const double phase = speed <= 0.0001f
+      ? 0.0
+      : std::fmod(position, 1.0);
+  const uint32_t eventKey = seed ^ (eventIndex * 0x9e3779b9U);
+  const float probabilitySample = random01(eventKey ^ 0x68bc21ebU);
+  const float directionSample = random01(eventKey ^ 0x02e5be93U);
+  const float seedSample = random01(eventKey ^ 0x967a889bU);
+  float envelope = 1.0f;
+
+  if (controls.animation_mode != 0) {
+    const bool active = probabilitySample < controls.probability;
+    if (!active) {
+      envelope = 0.0f;
+    } else if (speed <= 0.0001f) {
+      const float stableAge = controls.attack_seconds + controls.hold_seconds * 0.5f;
+      envelope = glitchEnvelope(
+          stableAge, controls.attack_seconds, controls.hold_seconds,
+          controls.recovery_seconds);
+    } else {
+      float attack = controls.attack_seconds;
+      float hold = controls.hold_seconds;
+      float recovery = controls.recovery_seconds;
+      const float duration = attack + hold + recovery;
+      const float eventPeriod = static_cast<float>(period);
+      if (duration > eventPeriod && duration > 0.0f) {
+        const float scale = eventPeriod / duration;
+        attack *= scale;
+        hold *= scale;
+        recovery *= scale;
+      }
+      envelope = glitchEnvelope(
+          static_cast<float>(phase * period), attack, hold, recovery);
+    }
+    if (controls.animation_mode == 2) {
+      envelope = smoothCurve(envelope);
+    }
+  } else {
+    // A continuous style blends deterministic event targets smoothly. This
+    // keeps motion evolving without turning the preset into a single sine wave.
+    const float from = random01(eventKey ^ 0x1b873593U);
+    const float to = random01((eventKey + 0x9e3779b9U) ^ 0x1b873593U);
+    const float t = smoothCurve(static_cast<float>(phase));
+    envelope = 0.25f + 0.75f * (from + (to - from) * t);
+  }
+
+  const float directionalJitter =
+      (directionSample * 2.0f - 1.0f) * controls.randomness * 0.75f;
+  const double angle = directionalJitter * kPi;
+  return {
+      std::clamp(envelope, 0.0f, 1.0f),
+      static_cast<float>(std::cos(angle)),
+      static_cast<float>(std::sin(angle)),
+      seedSample * 65535.0f,
+      static_cast<float>(eventIndex & 0x00ffffffU),
+  };
 }
 
 inline RGBMotion evaluateRGBMotionV2(

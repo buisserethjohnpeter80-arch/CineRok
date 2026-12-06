@@ -88,4 +88,31 @@ int main() {
       RGBMode::Orbit, std::nan(""), std::nanf(""), std::nanf(""),
       std::nanf(""), 1U, controls);
   assert(std::isfinite(safeNonFinite.x) && std::isfinite(safeNonFinite.y));
+
+  GlitchAnimationControls glitchControls;
+  glitchControls.animation_mode = 1;
+  glitchControls.frequency_hz = 4.0f;
+  glitchControls.probability = 1.0f;
+  const auto eventA = evaluateGlitchAnimation(1.234, 0.7f, 123U, glitchControls);
+  const auto eventB = evaluateGlitchAnimation(1.234, 0.7f, 123U, glitchControls);
+  assert(eventA.envelope == eventB.envelope);
+  assert(eventA.event_seed == eventB.event_seed);
+  assert(eventA.event_index == eventB.event_index);
+  assert(eventA.direction_x == eventB.direction_x &&
+         eventA.direction_y == eventB.direction_y);
+  assert(eventA.envelope >= 0.0f && eventA.envelope <= 1.0f);
+
+  glitchControls.animation_mode = 0;
+  const auto stoppedA = evaluateGlitchAnimation(0.0, 0.0f, 99U, glitchControls);
+  const auto stoppedB = evaluateGlitchAnimation(20.0, 0.0f, 99U, glitchControls);
+  assert(stoppedA.envelope == stoppedB.envelope);
+  assert(stoppedA.event_seed == stoppedB.event_seed);
+  glitchControls.animation_mode = 1;
+  glitchControls.probability = 0.0f;
+  const auto noEvent = evaluateGlitchAnimation(0.5, 1.0f, 99U, glitchControls);
+  assert(noEvent.envelope == 0.0f);
+
+  assert(glitchEnvelope(-0.01f, 0.02f, 0.04f, 0.08f) == 0.0f);
+  assert(glitchEnvelope(0.02f, 0.02f, 0.04f, 0.08f) == 1.0f);
+  assert(glitchEnvelope(0.14f, 0.02f, 0.04f, 0.08f) == 0.0f);
 }

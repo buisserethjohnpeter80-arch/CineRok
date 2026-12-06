@@ -7,6 +7,7 @@ internal object CineRokEffectFactory {
     fun create(
         effectStack: List<*>,
         evaluateMotion: (Map<*, *>, Long, FloatArray) -> Unit,
+        evaluateGlitchAnimation: (Map<*, *>, Long, FloatArray) -> Unit,
         runtimeParameters: MutableMap<String, AtomicReference<Map<*, *>>>? = null,
         effectTimeOffsetUs: () -> Long = { 0L },
         effectTimeBaseUs: () -> Long = { 0L },
@@ -57,12 +58,26 @@ internal object CineRokEffectFactory {
                     output.add(CineRokGaussianBlurEffect(effectState, horizontal = true))
                     output.add(CineRokGaussianBlurEffect(effectState, horizontal = false))
                 }
-                "FX003" -> output.add(
-                    CineRokDigitalGlitchEffect(
-                        effectData = effectState,
-                        timeAt = ::effectLocalTimeUs,
-                    ),
-                )
+                "FX003" -> {
+                    val animationAt = { currentData: Map<*, *>, frameTimeUs: Long, output: FloatArray ->
+                        evaluateGlitchAnimation(currentData, frameTimeUs, output)
+                    }
+                    val presetVersion = (effectData["presetVersion"] as? Number)?.toInt() ?: 1
+                    output.add(
+                        if (presetVersion >= 2) {
+                            CineRokCompositeGlitchEffect(
+                                effectData = effectState,
+                                timeAt = ::effectLocalTimeUs,
+                                animationAt = animationAt,
+                            )
+                        } else {
+                            CineRokDigitalGlitchEffect(
+                                effectData = effectState,
+                                timeAt = ::effectLocalTimeUs,
+                            )
+                        },
+                    )
+                }
             }
         }
         return output

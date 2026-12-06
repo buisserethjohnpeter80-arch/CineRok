@@ -79,6 +79,65 @@ void main() {
       expect(effect.parameters['blueOffsetY'], 0);
     });
 
+    test('creates FX003 V2 with ten distinct factory presets', () {
+      final effect = CineRokEffectInstance.create(
+        CineRokEffectRegistry.digitalGlitch,
+        0,
+      );
+      expect(effect.algorithmVersion, 2);
+      expect(effect.presetVersion, 2);
+      expect(effect.presetId, 'cyber_glitch');
+      expect(DigitalGlitchPreset.all, hasLength(10));
+      expect(
+        DigitalGlitchPreset.all.map((preset) => preset.id).toSet(),
+        hasLength(10),
+      );
+      expect(
+        DigitalGlitchPreset.all.map((preset) => preset.modules).toSet(),
+        hasLength(greaterThan(1)),
+      );
+      expect(
+        effect.toMap()['modules'],
+        DigitalGlitchPreset.fromId(effect.presetId).modules.toList()..sort(),
+      );
+    });
+
+    test('round-trips FX003 V2 and preserves legacy appearance metadata', () {
+      final current =
+          CineRokEffectInstance.create(
+            CineRokEffectRegistry.digitalGlitch,
+            0,
+          ).copyWith(
+            presetId: 'vertical_tear',
+            presetVersion: 2,
+            parameters: {
+              ...CineRokEffectRegistry.digitalGlitch.defaultParameters,
+              'preset': 1,
+              'stretchAmount': 68,
+              'seed': 42,
+            },
+          );
+      final restored = CineRokEffectInstance.fromMap(current.toMap());
+      expect(restored.presetId, 'vertical_tear');
+      expect(
+        current.toMap()['modules'],
+        DigitalGlitchPreset.fromId('vertical_tear').modules.toList()..sort(),
+      );
+      expect(restored.presetVersion, 2);
+      expect(restored.parameters['stretchAmount'], 68);
+      expect(restored.parameters['seed'], 42);
+
+      final legacy = CineRokEffectInstance.fromMap({
+        'effectId': 'FX003',
+        'algorithmVersion': 1,
+        'parameters': {'intensity': 42, 'frequency': 9},
+      });
+      expect(legacy.algorithmVersion, 1);
+      expect(legacy.presetVersion, 1);
+      expect(legacy.presetId, isNull);
+      expect(legacy.parameters['intensity'], 42);
+    });
+
     test(
       'contains the requested defaults and displacement caps for all modes',
       () {
@@ -163,6 +222,49 @@ void main() {
           expect(mode['maxDisplacementRatio'], preset.maximumDisplacementRatio);
           expect(mode['mix'], preset.mix);
           expect(mode['defaults'], preset.defaults);
+        }
+
+        final glitch = (manifest['presets'] as List<dynamic>)
+            .cast<Map<String, dynamic>>()
+            .singleWhere((preset) => preset['id'] == 'FX003');
+        final profiles = (glitch['profiles'] as List<dynamic>)
+            .cast<Map<String, dynamic>>();
+        final parameters = glitch['parameters'] as Map<String, dynamic>;
+        expect(
+          parameters.keys,
+          containsAll([
+            'blockBehavior',
+            'blockAspect',
+            'stretchRegionCount',
+            'stretchAnchor',
+            'stretchSoftness',
+            'noiseColorMode',
+            'noiseStreakAmount',
+            'scanlineThickness',
+            'edgeMode',
+            'blurQuality',
+            'spatialJitterAmount',
+            'scanlineSpeed',
+          ]),
+        );
+        expect(
+          profiles.map((profile) => profile['id']),
+          DigitalGlitchPreset.all.map((preset) => preset.id),
+        );
+        for (var index = 0; index < profiles.length; index++) {
+          expect(profiles[index]['name'], DigitalGlitchPreset.all[index].name);
+          expect(
+            profiles[index]['animationMode'],
+            DigitalGlitchPreset.all[index].animationMode,
+          );
+          expect(
+            profiles[index]['modules'],
+            unorderedEquals(DigitalGlitchPreset.all[index].modules),
+          );
+          expect(
+            profiles[index]['defaults'],
+            DigitalGlitchPreset.all[index].defaults,
+          );
         }
       },
     );

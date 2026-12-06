@@ -27,6 +27,7 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
   int? _selectedIndex;
   bool _isAdjusting = false;
   bool _advancedRgb = false;
+  bool _advancedGlitch = false;
 
   @override
   void initState() {
@@ -291,6 +292,9 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
 
   Widget _settings(CineRokEffectInstance effect, EffectDefinition definition) {
     if (effect.effectId == 'FX001') return _rgbSettings(effect, definition);
+    if (effect.effectId == 'FX003') {
+      return _digitalGlitchSettings(effect, definition);
+    }
     final rgbMode = effect.effectId == 'FX001'
         ? RGBModePreset.fromIndex(effect.parameters['mode'])
         : null;
@@ -336,6 +340,160 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
           style: const TextStyle(color: AppColors.secondaryText, fontSize: 11),
         ),
       ],
+    );
+  }
+
+  Widget _digitalGlitchSettings(
+    CineRokEffectInstance effect,
+    EffectDefinition definition,
+  ) {
+    final preset = effect.presetId != null
+        ? DigitalGlitchPreset.fromId(effect.presetId)
+        : DigitalGlitchPreset.fromIndex(effect.parameters['preset']);
+    final byKey = {for (final item in definition.parameters) item.key: item};
+    final moduleControls = <String, List<String>>{
+      'rgb': ['rgbAmount'],
+      'horizontalSlice': ['sliceAmount', 'sliceDensity', 'sliceProbability'],
+      'verticalSlice': ['verticalSliceAmount'],
+      'stretch': [
+        'stretchAmount',
+        'stretchDirection',
+        'stretchRegionCount',
+        'stretchAnchor',
+        'stretchSoftness',
+      ],
+      'block': ['blockSize', 'blockProbability', 'blockBehavior', 'blockAspect'],
+      'quantize': ['quantization'],
+      'noise': ['noiseAmount', 'noiseColorMode', 'noiseStreakAmount'],
+      'scanlines': [
+        'scanlineStrength',
+        'scanlineDensity',
+        'scanlineThickness',
+        'scanlineSpeed',
+      ],
+      'blur': ['blurAmount', 'blurQuality'],
+      'wave': ['waveAmount', 'waveFrequency'],
+      'spatialJitter': ['spatialJitterAmount'],
+    };
+    final primaryControls = <String, String>{
+      'horizontalSlice': 'sliceAmount',
+      'verticalSlice': 'verticalSliceAmount',
+      'stretch': 'stretchAmount',
+      'block': 'blockProbability',
+      'rgb': 'rgbAmount',
+      'quantize': 'quantization',
+      'noise': 'noiseAmount',
+      'scanlines': 'scanlineStrength',
+      'blur': 'blurAmount',
+      'wave': 'waveAmount',
+      'spatialJitter': 'spatialJitterAmount',
+    };
+    final basicKeys = [
+      for (final entry in primaryControls.entries)
+        if (preset.modules.contains(entry.key)) entry.value,
+    ];
+    final advancedKeys = <String>{
+      for (final module in preset.modules) ...?moduleControls[module],
+      'randomness',
+      'burstProbability',
+      'burstFrequency',
+      'attack',
+      'hold',
+      'recovery',
+      'seed',
+      'edgeMode',
+    };
+    return ListView(
+      children: [
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Preset'),
+          subtitle: const Text(
+            'Each preset combines glitch modules and motion.',
+          ),
+          trailing: DropdownButton<String>(
+            value: preset.id,
+            items: [
+              for (final option in DigitalGlitchPreset.all)
+                DropdownMenuItem(value: option.id, child: Text(option.name)),
+            ],
+            onChanged: (id) {
+              if (id == null) return;
+              _updateDigitalGlitchPreset(
+                effect,
+                DigitalGlitchPreset.fromId(id),
+              );
+            },
+          ),
+        ),
+        _parameterControl(effect, byKey['intensity']!),
+        _parameterControl(effect, byKey['speed']!),
+        _parameterControl(effect, byKey['animationMode']!),
+        _parameterControl(effect, byKey['direction']!),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Row(
+            children: [
+              const Text('Controls'),
+              const Spacer(),
+              ChoiceChip(
+                label: const Text('Basic'),
+                selected: !_advancedGlitch,
+                onSelected: (_) => setState(() => _advancedGlitch = false),
+              ),
+              const SizedBox(width: 6),
+              ChoiceChip(
+                label: const Text('Advanced'),
+                selected: _advancedGlitch,
+                onSelected: (_) => setState(() => _advancedGlitch = true),
+              ),
+            ],
+          ),
+        ),
+        if (!_advancedGlitch)
+          for (final key in basicKeys)
+            if (byKey[key] != null) _parameterControl(effect, byKey[key]!),
+        if (_advancedGlitch)
+          for (final key in advancedKeys)
+            if (byKey[key] != null) _parameterControl(effect, byKey[key]!),
+        _slider(
+          title: 'Mix',
+          value: effect.mix,
+          minimum: 0,
+          maximum: 1,
+          divisions: 100,
+          suffix: '%',
+          displayValue: '${(effect.mix * 100).round()}%',
+          onChanged: (value) => _update(effect.copyWith(mix: value)),
+        ),
+        Text(
+          'Algorithm v${effect.algorithmVersion}',
+          style: const TextStyle(color: AppColors.secondaryText, fontSize: 11),
+        ),
+      ],
+    );
+  }
+
+  void _updateDigitalGlitchPreset(
+    CineRokEffectInstance effect,
+    DigitalGlitchPreset preset,
+  ) {
+    final parameters = <String, double>{
+      for (final parameter in CineRokEffectRegistry.digitalGlitch.parameters)
+        parameter.key: parameter.defaultValue,
+      ...preset.defaults,
+      'seed': effect.parameters['seed'] ?? 1,
+      'preset': DigitalGlitchPreset.all.indexOf(preset).toDouble(),
+      'animationMode': preset.animationMode.toDouble(),
+    };
+    _update(
+      effect.copyWith(
+        algorithmVersion: 2,
+        presetId: preset.id,
+        presetVersion: 2,
+        parameters: parameters,
+        enabled: true,
+      ),
     );
   }
 
@@ -511,7 +669,9 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
           },
         ),
       ),
-      displayValue: effect.effectId == 'FX001' && parameter.key == 'speed'
+      displayValue:
+          (effect.effectId == 'FX001' || effect.effectId == 'FX003') &&
+              parameter.key == 'speed'
           ? '${(value * 100).round()}%'
           : null,
     );
@@ -680,16 +840,30 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
     final preset = current.effectId == 'FX001'
         ? RGBModePreset.fromIndex(current.parameters['mode'])
         : null;
+    final glitchPreset = current.effectId == 'FX003'
+        ? (current.presetId != null
+              ? DigitalGlitchPreset.fromId(current.presetId)
+              : DigitalGlitchPreset.fromIndex(current.parameters['preset']))
+        : null;
     if (preset != null) {
       defaults
         ..addAll(preset.defaults)
         ..['maxDisplacementRatio'] = preset.maximumDisplacementRatio;
     }
+    if (glitchPreset != null) {
+      defaults
+        ..addAll(glitchPreset.defaults)
+        ..['preset'] =
+            DigitalGlitchPreset.all.indexOf(glitchPreset).toDouble()
+        ..['animationMode'] = glitchPreset.animationMode.toDouble();
+    }
     _update(
       current.copyWith(
         algorithmVersion: definition.algorithmVersion,
-        presetId: preset?.id ?? current.presetId,
-        presetVersion: preset == null ? current.presetVersion : 2,
+        presetId: preset?.id ?? glitchPreset?.id ?? current.presetId,
+        presetVersion: preset != null || glitchPreset != null
+            ? 2
+            : current.presetVersion,
         parameters: defaults,
         mix: preset?.mix ?? 1,
         enabled: true,
@@ -724,6 +898,16 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
           ...updated.parameters,
           'maxDisplacementRatio': preset.maximumDisplacementRatio,
         },
+      );
+    }
+    if (updated.effectId == 'FX003' && updated.presetVersion < 2) {
+      final preset = DigitalGlitchPreset.fromIndex(
+        updated.parameters['preset'],
+      );
+      updated = updated.copyWith(
+        algorithmVersion: CineRokEffectRegistry.digitalGlitch.algorithmVersion,
+        presetId: preset.id,
+        presetVersion: 2,
       );
     }
     if (definition != null &&
