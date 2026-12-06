@@ -189,7 +189,8 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
       return fract((p3.x + p3.y) * p3.z);
     }
     kernel vec4 cinerokCompositeGlitch(sampler source, float timeSeconds,
-        float intensity, float envelope, float eventSeed, float eventIndex,
+        float intensity, float envelope, float eventStrength, float secondaryEnvelope,
+        float tuningVersion, float strengthProfile, float eventSeed, float eventIndex,
         float directionX, float directionY, float sliceAmount, float sliceDensity,
         float sliceProbability, float verticalAmount, float stretchAmount,
         float stretchDirection, vec3 stretchOptions,
@@ -203,22 +204,53 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
       vec2 size = vec2(max(imageWidth, 1.0), max(imageHeight, 1.0));
       vec2 uv = (p - vec2(originX, originY)) / size;
       float activity = clamp(intensity, 0.0, 1.0) * clamp(envelope, 0.0, 1.0);
+      float gain = strengthProfile < 0.5 ? 0.5 : (strengthProfile < 1.5 ? 1.0
+          : (strengthProfile < 2.5 ? 2.0 : 4.0));
+      if (tuningVersion >= 3.0) {
+        activity = clamp(intensity, 0.0, 1.0)
+            * max(clamp(envelope * eventStrength, 0.0, 1.0), clamp(secondaryEnvelope, 0.0, 1.0));
+      }
       float eventKey = eventSeed + eventIndex * 17.0;
       float row = floor(uv.y * max(sliceDensity, 1.0));
       float rowRandom = cinerokCompositeHash(vec2(row + eventKey, floor(timeSeconds * 30.0)));
       float rowActive = step(1.0 - clamp(sliceProbability, 0.0, 1.0), rowRandom);
-      float xShift = (rowRandom * 2.0 - 1.0) * sliceAmount * 0.05 * activity * rowActive;
+      float xLimit = tuningVersion >= 3.0 ? min(0.20, 0.05 * gain) : 0.05;
+      float xShift = (rowRandom * 2.0 - 1.0) * sliceAmount * xLimit * activity * rowActive;
+      if (tuningVersion >= 3.0) {
+        float fineRow = floor(uv.y * max(sliceDensity, 1.0) * 2.4);
+        float fineRandom = cinerokCompositeHash(vec2(fineRow + eventKey * 1.31, floor(timeSeconds * 37.0)));
+        float fineActive = step(1.0 - clamp(sliceProbability * 0.55, 0.0, 1.0), fineRandom);
+        float coarseShift = (rowRandom * 2.0 - 1.0) * 0.68 * rowActive;
+        float fineShift = (fineRandom * 2.0 - 1.0) * 0.32 * fineActive;
+        xShift = (coarseShift + fineShift) * sliceAmount * xLimit * activity;
+      }
       float column = floor(uv.x * max(sliceDensity * 0.6, 1.0));
       float colRandom = cinerokCompositeHash(vec2(column + eventKey * 1.7, floor(timeSeconds * 24.0)));
-      float yShift = (colRandom * 2.0 - 1.0) * verticalAmount * 0.035 * activity
+      float yLimit = tuningVersion >= 3.0 ? min(0.15, 0.035 * gain) : 0.035;
+      float yShift = (colRandom * 2.0 - 1.0) * verticalAmount * yLimit * activity
           * step(1.0 - sliceProbability * 0.65, colRandom);
+      if (tuningVersion >= 3.0) {
+        float fineColumn = floor(uv.x * max(sliceDensity * 1.8, 1.0));
+        float fineColumnRandom = cinerokCompositeHash(vec2(fineColumn + eventKey * 2.11, floor(timeSeconds * 19.0)));
+        float fineColumnActive = step(1.0 - clamp(sliceProbability * 0.42, 0.0, 1.0), fineColumnRandom);
+        float coarseVertical = (colRandom * 2.0 - 1.0) * 0.72
+            * step(1.0 - sliceProbability * 0.65, colRandom);
+        float fineVertical = (fineColumnRandom * 2.0 - 1.0) * 0.28 * fineColumnActive;
+        yShift = (coarseVertical + fineVertical) * verticalAmount * yLimit * activity;
+      }
       uv += vec2(xShift, yShift);
       float angle = directionDegrees * 0.01745329252;
       vec2 direction = normalize(vec2(cos(angle), sin(angle)) + vec2(directionX, directionY) * 0.25);
+      if (tuningVersion >= 3.0) {
+        float directionJitter = cinerokCompositeHash(vec2(floor(timeSeconds * 0.7), eventKey + 307.0)) - 0.5;
+        angle += directionJitter * 0.9;
+        direction = normalize(vec2(cos(angle), sin(angle)) + vec2(directionX, directionY) * 0.25);
+      }
       float wave = sin(uv.y * max(waveFrequency, 1.0) * 6.2831853 + timeSeconds * 4.0 + eventKey)
-          * waveAmount * 0.025 * activity;
+          * waveAmount * (tuningVersion >= 3.0 ? min(0.10, 0.025 * gain) : 0.025) * activity;
       uv += vec2(wave, wave * direction.y * 0.25);
-      float stretchFactor = 1.0 + clamp(stretchAmount, 0.0, 1.0) * 5.0;
+      float stretchFactor = 1.0 + clamp(stretchAmount, 0.0, 1.0)
+          * (tuningVersion >= 3.0 ? min(15.0, 5.0 * gain) : 5.0);
       for (int region = 0; region < 6; region++) {
         float regionIndex = float(region);
         float regionKey = eventKey + regionIndex * 43.0;
@@ -248,11 +280,15 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
       float referenceScale = min(size.x, size.y) / 1080.0;
       vec2 aspectScale = scanlineOptions.z < 0.5 ? vec2(1.0)
           : (scanlineOptions.z < 1.5 ? vec2(1.8, 1.0) : vec2(1.0, 1.8));
-      vec2 blockDimensions = max(vec2(4.0), blockSize * max(referenceScale, 0.25) * aspectScale);
+      float blockScale = tuningVersion >= 3.0
+          ? mix(0.68, 1.42, cinerokCompositeHash(vec2(floor(timeSeconds * 1.3), eventKey + 401.0))) : 1.0;
+      vec2 blockDimensions = max(vec2(4.0), blockSize * blockScale * max(referenceScale, 0.25) * aspectScale);
       vec2 blockGrid = max(size / blockDimensions, vec2(1.0));
       vec2 blockId = floor(uv * blockGrid);
       float blockKey = cinerokCompositeHash(blockId + vec2(eventKey, eventKey * 0.37));
-      float blockActive = step(1.0 - blockProbability, blockKey) * activity;
+      float tunedBlockProbability = tuningVersion >= 3.0
+          ? clamp(blockProbability * gain, 0.0, 1.0) : blockProbability;
+      float blockActive = step(1.0 - tunedBlockProbability, blockKey) * activity;
       vec2 blockOffset = vec2(cinerokCompositeHash(blockId + eventKey + 7.0),
           cinerokCompositeHash(blockId + eventKey + 29.0)) * 2.0 - 1.0;
       if (blockBehavior < 0.5) {
@@ -267,7 +303,7 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
       vec2 jitterCell = floor(uv * blockGrid * 2.0);
       uv += (vec2(cinerokCompositeHash(jitterCell + eventKey + 91.0),
           cinerokCompositeHash(jitterCell + eventKey + 137.0)) * 2.0 - 1.0)
-          * spatialJitterAmount * 0.003 * activity;
+          * spatialJitterAmount * (tuningVersion >= 3.0 ? min(0.015, 0.003 * gain) : 0.003) * activity;
       vec2 sampleUV = scanlineOptions.y < 0.5 ? clamp(uv, 0.0, 1.0)
           : 1.0 - abs(mod(uv, 2.0) - 1.0);
       vec2 samplePoint = vec2(originX, originY) + sampleUV * size;
@@ -275,7 +311,7 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
       vec2 hi = vec2(originX, originY) + size - vec2(0.5);
       samplePoint = clamp(samplePoint, lo, hi);
       vec4 color = sample(source, samplerTransform(source, samplePoint));
-      float blur = clamp(blurAmount * 0.006 * activity, 0.0, 0.025);
+      float blur = clamp(blurAmount * (tuningVersion >= 3.0 ? min(0.025, 0.006 * gain) : 0.006) * activity, 0.0, 0.025);
       if (blur > 0.0001) {
         vec2 stepVector = direction * blur * min(imageWidth, imageHeight);
         vec2 blurA = uv + stepVector / size;
@@ -294,9 +330,11 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
       }
       float linePhase = fract(uv.y * scanlineDensity);
       float line = 1.0 - step(clamp(scanlineOptions.x, 0.01, 0.5), linePhase);
-      color.rgb *= 1.0 - line * scanlineStrength * 0.16 * activity;
+      float scanlineCoefficient = tuningVersion >= 3.0 ? min(0.50, 0.16 * gain) : 0.16;
+      color.rgb *= 1.0 - line * scanlineStrength * scanlineCoefficient * activity;
       vec2 noiseCell = floor(uv * size * 0.35) + vec2(eventKey, floor(timeSeconds * 30.0));
-      float noiseAmount = clamp(noiseOptions.x, 0.0, 1.0) * 0.12 * activity;
+      float noiseAmount = min(0.30, max(0.0, noiseOptions.x)
+          * (tuningVersion >= 3.0 ? min(0.30, 0.12 * gain) : 0.12) * activity);
       float monoNoise = (cinerokCompositeHash(noiseCell) - 0.5) * noiseAmount;
       vec3 colorNoise = scanlineOptions.w < 0.5 ? vec3(monoNoise)
           : (vec3(cinerokCompositeHash(noiseCell + 17.0), cinerokCompositeHash(noiseCell + 43.0),
@@ -308,7 +346,7 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
       float streakMask = step(0.94, streakKey) * step(streakStart, uv.x)
           * step(uv.x, streakStart + streakLength);
       float streakNoise = (cinerokCompositeHash(vec2(streakRow, eventKey + 271.0)) - 0.5)
-          * clamp(noiseOptions.y, 0.0, 1.0) * 0.42 * streakMask * activity;
+          * clamp(noiseOptions.y, 0.0, 1.0) * (tuningVersion >= 3.0 ? 0.56 : 0.42) * streakMask * activity;
       color.rgb = clamp(color.rgb + colorNoise + vec3(streakNoise), 0.0, 1.0);
       float quantizeAmount = quantization * activity;
       if (quantizeAmount > 0.0001) {
@@ -326,6 +364,186 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
       return mix(base, result, clamp(amount, 0.0, 1.0));
     }
     """)
+  private static let proceduralGlitchKernel = CIKernel(source: """
+    float cinerokProcHash(vec2 p) {
+      vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+      p3 += dot(p3, p3.yzx + 33.33);
+      return fract((p3.x + p3.y) * p3.z);
+    }
+    vec3 cinerokProcColor(float selector) {
+      float band = mod(floor(selector * 6.0), 6.0);
+      if (band < 1.0) return vec3(0.04, 0.88, 1.0);
+      if (band < 2.0) return vec3(1.0, 0.04, 0.62);
+      if (band < 3.0) return vec3(0.45, 1.0, 0.08);
+      if (band < 4.0) return vec3(1.0, 0.52, 0.04);
+      if (band < 5.0) return vec3(0.22, 0.24, 1.0);
+      return vec3(0.90, 0.96, 1.0);
+    }
+    float cinerokProcRect(vec2 uv, vec2 center, vec2 halfSize, float softness) {
+      vec2 edge = halfSize - abs(uv - center);
+      return smoothstep(-softness, softness, min(edge.x, edge.y));
+    }
+    vec4 cinerokProcOver(vec4 front, vec4 back) {
+      return front + back * (1.0 - front.a);
+    }
+    vec4 cinerokBlend(vec4 base, vec4 over, float mode) {
+      float ba = clamp(base.a, 0.0, 1.0);
+      float oa = clamp(over.a, 0.0, 1.0);
+      vec3 cb = ba > 0.00001 ? base.rgb / ba : vec3(0.0);
+      vec3 co = oa > 0.00001 ? over.rgb / oa : vec3(0.0);
+      vec3 blend = co;
+      if (mode >= 0.5 && mode < 1.5) blend = 1.0 - (1.0 - cb) * (1.0 - co);
+      else if (mode >= 1.5) blend = min(vec3(1.0), cb + co);
+      float alpha = oa + ba * (1.0 - oa);
+      vec3 premul = (1.0 - oa) * base.rgb + (1.0 - ba) * over.rgb + ba * oa * blend;
+      return vec4(premul, alpha);
+    }
+    kernel vec4 cinerokProceduralGlitch(sampler source, float timeSeconds,
+        float activity, float eventSeed, float eventIndex,
+        float useModuleEvents, float streakActivity, float barsActivity,
+        float fragmentsActivity, float streakKey, float barsKey, float fragmentsKey,
+        float proceduralAmount, float preset, float blendMode,
+        float originX, float originY, float imageWidth, float imageHeight) {
+      vec2 p = destCoord();
+      vec2 size = vec2(max(imageWidth, 1.0), max(imageHeight, 1.0));
+      vec4 base = sample(source, samplerTransform(source, p));
+      float cyber = 1.0 - step(0.5, abs(preset - 0.0));
+      float impact = 1.0 - step(0.5, abs(preset - 4.0));
+      float vhs = 1.0 - step(0.5, abs(preset - 2.0));
+      float failure = 1.0 - step(0.5, abs(preset - 5.0));
+      if ((activity <= 0.0001 && streakActivity <= 0.0001
+          && barsActivity <= 0.0001 && fragmentsActivity <= 0.0001)
+          || proceduralAmount <= 0.0001
+          || max(max(cyber, impact), max(vhs, failure)) < 0.5) return base;
+      vec2 uv = (p - vec2(originX, originY)) / size;
+      vec2 aspect = size / max(min(size.x, size.y), 1.0);
+      vec2 centered = (uv - 0.5) * aspect;
+      float radius2 = dot(centered, centered);
+      vec2 curved = centered * (1.0 + min(radius2, 1.0) * 0.075) / aspect + 0.5;
+      float frame = floor(max(timeSeconds, 0.0) * 60.0);
+      float eventKey = eventSeed + eventIndex * 17.0;
+      float eventTick = floor(max(timeSeconds, 0.0)
+          * (12.0 + 18.0 * cyber + 24.0 * impact));
+      float frameKey = eventKey + eventTick * 7.13;
+      float streakEventKey = useModuleEvents > 0.5 ? streakKey : eventKey;
+      float barsEventKey = useModuleEvents > 0.5 ? barsKey : eventKey;
+      float fragmentsEventKey = useModuleEvents > 0.5 ? fragmentsKey : eventKey;
+      float pulse = clamp(activity * proceduralAmount, 0.0, 1.0);
+      float streakPulse = useModuleEvents > 0.5
+          ? clamp(streakActivity, 0.0, 1.0) * proceduralAmount : pulse;
+      float barsPulse = useModuleEvents > 0.5
+          ? clamp(barsActivity, 0.0, 1.0) * proceduralAmount : pulse;
+      float fragmentsPulse = useModuleEvents > 0.5
+          ? clamp(fragmentsActivity, 0.0, 1.0) * proceduralAmount : pulse;
+      vec4 overlay = vec4(0.0);
+
+      // Horizontal digital streaks.
+      float row = floor(curved.y * mix(96.0, 180.0, cyber));
+      float rowKey = cinerokProcHash(vec2(row + streakEventKey + frameKey, floor(frame / 2.0)));
+      float rowCount = mix(96.0, 180.0, cyber);
+      float rowY = (row + cinerokProcHash(vec2(row, streakEventKey + 11.0))) / rowCount;
+      float lineH = max(1.5 / size.y, mix(0.001, 0.0065,
+          cinerokProcHash(vec2(row, streakEventKey + 17.0))));
+      float lineStart = fract(cinerokProcHash(vec2(row, streakEventKey + 23.0))
+          + timeSeconds * (0.08 + cinerokProcHash(vec2(row, streakEventKey + 29.0)) * 0.48)
+          * (cinerokProcHash(vec2(row, streakEventKey + 31.0)) < 0.5 ? -1.0 : 1.0));
+      float lineLength = mix(0.06, 0.52, cinerokProcHash(vec2(row, streakEventKey + 37.0)));
+      float lineX = fract(curved.x - lineStart + 1.0);
+      float streak = step(0.965 - 0.035 * vhs - 0.055 * impact, rowKey)
+          * (1.0 - smoothstep(lineH, lineH * 2.0, abs(curved.y - rowY)))
+          * step(lineX, lineLength);
+      vec3 streakRgb = cinerokProcColor(cinerokProcHash(vec2(row, streakEventKey + 43.0)));
+      float streakA = streak * streakPulse * mix(0.72, 0.30, vhs);
+      overlay = cinerokProcOver(vec4(streakRgb * streakA, streakA), overlay);
+
+      // Vertical signal bars and independently generated RGB interference.
+      float bar = floor(curved.x * 24.0);
+      float barKey = cinerokProcHash(vec2(bar + barsEventKey * 1.31, floor(frame / 3.0)));
+      float barX = (bar + 0.5 + (barKey - 0.5) * 0.35) / 24.0;
+      float barW = max(1.25 / size.x, mix(0.0018, 0.012,
+          cinerokProcHash(vec2(bar, barsEventKey + 51.0))));
+      float barH = mix(0.12, 0.86, cinerokProcHash(vec2(bar, barsEventKey + 59.0)));
+      float barTop = cinerokProcHash(vec2(bar, barsEventKey + 61.0)) * (1.0 - barH);
+      float barMask = step(0.89 - 0.05 * cyber - 0.08 * impact, barKey)
+          * cinerokProcRect(curved, vec2(barX, barTop + barH * 0.5), vec2(barW, barH * 0.5), 0.0005);
+      float segment = step(0.62, fract(curved.y * 18.0 + eventKey * 0.013));
+      vec3 barRgb = cinerokProcColor(fract(curved.y * 0.81 + barKey));
+      float barA = barMask * barsPulse * mix(0.55, 0.22, vhs);
+      overlay = cinerokProcOver(vec4(barRgb * barA * mix(0.72, 1.0, segment), barA), overlay);
+      float rgbPhase = fract(curved.y * (18.0 + 12.0 * cyber) + timeSeconds * 1.7
+          + cinerokProcHash(vec2(barsEventKey, 79.0)));
+      float rgbBand = 1.0 - smoothstep(0.012, 0.035, min(rgbPhase, 1.0 - rgbPhase));
+      float rgbGate = step(0.57, cinerokProcHash(vec2(floor(curved.y * 32.0), frameKey + 83.0)));
+      vec3 rgbColor = mix(vec3(1.0, 0.03, 0.12), vec3(0.02, 0.78, 1.0),
+          step(0.5, fract(curved.y * 7.0 + barsEventKey)));
+      float rgbA = rgbBand * rgbGate * barsPulse * mix(0.50, 0.19, vhs);
+      overlay = cinerokProcOver(vec4(rgbColor * rgbA, rgbA), overlay);
+
+      // Bright local fragments and fine, animated static.
+      vec2 grid = vec2(40.0, 24.0);
+      vec2 cell = floor(curved * grid);
+      float fragmentKey = cinerokProcHash(cell + vec2(frameKey, fragmentsEventKey * 0.37));
+      vec2 center = (cell + 0.5) / grid;
+      vec2 fragmentSize = vec2(mix(0.006, 0.040, cinerokProcHash(cell + fragmentsEventKey + 97.0)),
+          mix(0.003, 0.025, cinerokProcHash(cell + fragmentsEventKey + 101.0)));
+      float fragment = step(0.982 - 0.05 * cyber - 0.06 * impact, fragmentKey)
+          * cinerokProcRect(curved, center, fragmentSize, 0.001);
+      vec3 fragmentRgb = cinerokProcColor(cinerokProcHash(cell + fragmentsEventKey + 107.0));
+      float fragmentA = fragment * fragmentsPulse * mix(0.86, 0.40, vhs);
+      overlay = cinerokProcOver(vec4(fragmentRgb * fragmentA, fragmentA), overlay);
+      vec2 staticCell = floor(curved * size / 3.0);
+      float staticKey = cinerokProcHash(staticCell + vec2(frame, eventKey + 127.0));
+      float staticA = step(0.988 - 0.012 * failure, staticKey) * pulse * mix(0.46, 0.28, vhs);
+      vec3 staticRgb = cinerokProcColor(cinerokProcHash(staticCell + eventKey + 131.0));
+      overlay = cinerokProcOver(vec4(staticRgb * staticA, staticA), overlay);
+
+      // Soft light smear and wide interference bands.
+      float smearId = floor(curved.y * 9.0);
+      float smearKey = cinerokProcHash(vec2(smearId, floor(frame / 5.0) + eventKey + 139.0));
+      float smearY = (smearId + 0.5 + (smearKey - 0.5) * 0.7) / 9.0;
+      float smearH = mix(0.003, 0.022, cinerokProcHash(vec2(smearId, eventKey + 149.0)));
+      float smearStart = fract(cinerokProcHash(vec2(smearId, eventKey + 151.0)) + timeSeconds * 0.11);
+      float smearLen = mix(0.10, 0.48, cinerokProcHash(vec2(smearId, eventKey + 157.0)));
+      float smearX = fract(curved.x - smearStart + 1.0);
+      float smear = step(0.91, smearKey)
+          * (1.0 - smoothstep(smearH, smearH * 2.2, abs(curved.y - smearY)))
+          * step(smearX, smearLen);
+      vec3 smearRgb = cinerokProcColor(smearKey);
+      float smearA = smear * pulse * mix(0.55, 0.24, vhs);
+      overlay = cinerokProcOver(vec4(smearRgb * smearA, smearA), overlay);
+      float bandId = floor(curved.y * 8.0);
+      float bandKey = cinerokProcHash(vec2(bandId, floor(frame / 4.0) + eventKey + 163.0));
+      float bandY = (bandId + 0.5 + (bandKey - 0.5) * 0.6) / 8.0;
+      float bandH = mix(0.006, 0.045, cinerokProcHash(vec2(bandId, eventKey + 167.0)));
+      float band = step(0.70, bandKey) * (1.0 - smoothstep(bandH, bandH * 1.8, abs(curved.y - bandY)));
+      vec3 bandRgb = cinerokProcColor(cinerokProcHash(vec2(bandId, eventKey + 173.0)));
+      float bandA = band * pulse * mix(0.50, 0.34, vhs);
+      overlay = cinerokProcOver(vec4(bandRgb * bandA, bandA), overlay);
+
+      // Localized dropout, scanlines and curved CRT edge shade.
+      float dropId = floor(curved.y * 22.0);
+      float dropKey = cinerokProcHash(vec2(dropId, floor(frame / 6.0) + eventKey + 179.0));
+      float dropStart = cinerokProcHash(vec2(dropId, eventKey + 181.0));
+      float dropLength = mix(0.05, 0.34, cinerokProcHash(vec2(dropId, eventKey + 191.0)));
+      float dropX = fract(curved.x - dropStart + 1.0);
+      float dropH = max(1.5 / size.y, mix(0.002, 0.018, cinerokProcHash(vec2(dropId, eventKey + 193.0))));
+      float drop = step(0.965, dropKey) * step(dropX, dropLength)
+          * (1.0 - smoothstep(dropH, dropH * 1.8, abs(curved.y - (dropId + 0.5) / 22.0)));
+      float dropA = drop * pulse * mix(0.72, 0.50, vhs);
+      overlay = cinerokProcOver(vec4(vec3(0.0), dropA), overlay);
+      float scanPhase = fract(curved.y * size.y * 0.28 + timeSeconds * 11.0);
+      float scanA = (1.0 - smoothstep(0.04, 0.19, scanPhase)) * pulse * mix(0.14, 0.34, vhs);
+      float edgeDistance = min(min(curved.x, 1.0 - curved.x), min(curved.y, 1.0 - curved.y));
+      float edgeA = (1.0 - smoothstep(0.015, 0.11, edgeDistance)) * pulse * 0.12;
+      overlay = cinerokProcOver(vec4(vec3(0.0), edgeA), overlay);
+      overlay = cinerokProcOver(vec4(vec3(0.0), scanA), overlay);
+      float cappedAlpha = min(overlay.a, 0.88);
+      float capScale = cappedAlpha / max(overlay.a, 0.000001);
+      overlay.rgb *= capScale * proceduralAmount;
+      overlay.a = cappedAlpha * proceduralAmount;
+      return cinerokBlend(base, overlay, blendMode);
+    }
+    """)
   private static let directionalBlurKernel = CIKernel(source: """
     float cinerokPostHash(vec2 p) {
       vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -340,9 +558,12 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
         float noiseColorMode,
         float timeSeconds, float eventSeed, float eventIndex,
         float quantization, float intensity, float envelope,
-        float blockSize, float blockProbability, float blockBehavior, float blockAspect) {
+        float blockSize, float blockProbability, float blockBehavior, float blockAspect,
+        float tuningVersion, float strengthProfile) {
       vec2 p = destCoord();
       vec2 size = vec2(max(imageWidth, 1.0), max(imageHeight, 1.0));
+      float gain = strengthProfile < 0.5 ? 0.5 : (strengthProfile < 1.5 ? 1.0
+          : (strengthProfile < 2.5 ? 2.0 : 4.0));
       vec2 uv = (p - vec2(originX, originY)) / size;
       vec2 direction = normalize(vec2(directionX, directionY));
       float activity = clamp(intensity, 0.0, 1.0) * clamp(envelope, 0.0, 1.0);
@@ -371,10 +592,11 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
       float line = 1.0 - step(clamp(scanlineThickness, 0.01, 0.5), linePhase);
       color.rgb *= 1.0 - line * scanlineStrength * 0.16 * activity;
       vec2 noiseCell = floor(uv * size * 0.35) + vec2(eventKey, floor(timeSeconds * 30.0));
-      float monoNoise = (cinerokPostHash(noiseCell) - 0.5) * noiseAmount * 0.12 * activity;
+      float noiseCoefficient = tuningVersion >= 3.0 ? min(0.30, 0.12 * gain) : 0.12;
+      float monoNoise = (cinerokPostHash(noiseCell) - 0.5) * noiseAmount * noiseCoefficient * activity;
       vec3 colorNoise = noiseColorMode < 0.5 ? vec3(monoNoise)
           : (vec3(cinerokPostHash(noiseCell + 17.0), cinerokPostHash(noiseCell + 43.0),
-              cinerokPostHash(noiseCell + 89.0)) - 0.5) * noiseAmount * 0.12 * activity;
+              cinerokPostHash(noiseCell + 89.0)) - 0.5) * noiseAmount * noiseCoefficient * activity;
       float streakRow = floor(uv.y * size.y / 3.0);
       float streakKey = cinerokPostHash(vec2(streakRow + eventKey * 2.7, floor(timeSeconds * 18.0)));
       float streakStart = cinerokPostHash(vec2(streakRow, eventKey + 211.0));
@@ -382,20 +604,26 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
       float streakMask = step(0.94, streakKey) * step(streakStart, uv.x)
           * step(uv.x, streakStart + streakLength);
       float streakNoise = (cinerokPostHash(vec2(streakRow, eventKey + 271.0)) - 0.5)
-          * noiseStreakAmount * 0.42 * streakMask * activity;
+          * clamp(noiseStreakAmount * (tuningVersion >= 3.0 ? gain : 1.0), 0.0, 1.0)
+          * (tuningVersion >= 3.0 ? 0.56 : 0.42) * streakMask * activity;
       vec2 aspectScale = blockAspect < 0.5 ? vec2(1.0)
           : (blockAspect < 1.5 ? vec2(1.8, 1.0) : vec2(1.0, 1.8));
-      vec2 blockDimensions = max(vec2(4.0), blockSize * max(min(size.x, size.y) / 1080.0, 0.25) * aspectScale);
+      float blockScale = tuningVersion >= 3.0
+          ? mix(0.68, 1.42, cinerokPostHash(vec2(floor(timeSeconds * 1.3), eventKey + 401.0))) : 1.0;
+      vec2 blockDimensions = max(vec2(4.0), blockSize * blockScale * max(min(size.x, size.y) / 1080.0, 0.25) * aspectScale);
       vec2 blockGrid = max(size / blockDimensions, vec2(1.0));
       vec2 blockId = floor(uv * blockGrid);
       float blockKey = cinerokPostHash(blockId + vec2(eventKey, eventKey * 0.37));
-      float blockActive = step(1.0 - blockProbability, blockKey) * activity;
+      float tunedBlockProbability = tuningVersion >= 3.0
+          ? clamp(blockProbability * gain, 0.0, 1.0) : blockProbability;
+      float blockActive = step(1.0 - tunedBlockProbability, blockKey) * activity;
       float blockCorruption = blockBehavior >= 1.5
           ? blockActive * (cinerokPostHash(blockId + eventKey + 53.0) * 2.0 - 1.0)
           : 0.0;
+      float corruptionStrength = tuningVersion >= 3.0 ? min(0.75, 0.22 * gain) : 0.22;
       color.rgb = clamp(color.rgb + colorNoise + vec3(streakNoise)
-          + vec3(blockCorruption * 0.22), 0.0, 1.0);
-      float quantizeAmount = quantization * activity;
+          + vec3(blockCorruption * corruptionStrength), 0.0, 1.0);
+      float quantizeAmount = clamp(quantization * (tuningVersion >= 3.0 ? gain : 1.0), 0.0, 1.0) * activity;
       if (quantizeAmount > 0.0001) {
         float levels = mix(256.0, 8.0, quantizeAmount);
         color.rgb = floor(color.rgb * levels + 0.5) / levels;
@@ -1001,7 +1229,8 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
             timeSeconds: effectTimeSeconds,
             parameters: parameters,
             modules: Set((effect["modules"] as? [String]) ?? []),
-            mixAmount: mixAmount
+            mixAmount: mixAmount,
+            algorithmVersion: (effect["algorithmVersion"] as? NSNumber)?.intValue ?? 1
           )
           continue
         }
@@ -1043,7 +1272,8 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
     timeSeconds: Double,
     parameters: [String: Any],
     modules: Set<String>,
-    mixAmount: Double
+    mixAmount: Double,
+    algorithmVersion: Int
   ) throws -> CIImage {
     guard mixAmount > 0 else { return source }
     guard let distortionKernel = Self.compositeGlitchKernel,
@@ -1068,7 +1298,14 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
     let height = Double(extent.height)
     let intensity = max(0, min(1, value("intensity", 65) / 100))
     let edgeMode = max(0, min(1, value("edgeMode", 1)))
+    let renderMode = algorithmVersion >= 4
+      ? max(0, min(2, value("renderMode", 0))) : 0
+    let proceduralAmount = algorithmVersion >= 4
+      ? max(0, min(1, moduleValue("proceduralGraphics", "proceduralAmount", 0) / 100)) : 0
+    let proceduralPreset = max(0, min(9, value("preset", 0)))
+    let overlayBlendMode = max(0, min(2, value("overlayBlendMode", 1)))
     let eventSpeed = max(0, min(1, value("speed", 0.65)))
+    let strengthProfile = max(0, min(3, value("strengthProfile", 1)))
     let eventMode = Int(max(0, min(2, value("animationMode", 1))))
     let seed = Int(max(0, min(9999, value("seed", 1))))
     let frequency = max(0.25, min(30, value("burstFrequency", 4)))
@@ -1079,19 +1316,53 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
     let randomness = max(0, min(1, value("randomness", 65) / 100))
     let spatialJitterAmount = max(0, min(1, moduleValue("spatialJitter", "spatialJitterAmount", 0) / 100))
     var event = CineRokGlitchAnimationState(
-      envelope: 0, directionX: 1, directionY: 0, eventSeed: 0, eventIndex: 0
+      envelope: 0, directionX: 1, directionY: 0, eventSeed: 0, eventIndex: 0,
+      eventStrength: 1, secondaryEnvelope: 0,
+      proceduralEnvelope0: 0, proceduralEnvelope1: 0, proceduralEnvelope2: 0,
+      proceduralSeed0: 0, proceduralSeed1: 0, proceduralSeed2: 0
     )
     cinerokEvaluateGlitchAnimation(
       timeSeconds, Float(eventSpeed), Int32(seed), Int32(eventMode), Float(frequency),
       Float(probability), Float(attack), Float(hold), Float(recovery), Float(randomness),
+      Int32(algorithmVersion),
       &event
     )
     guard event.envelope.isFinite, event.directionX.isFinite, event.directionY.isFinite,
-          event.eventSeed.isFinite, event.eventIndex.isFinite else {
+          event.eventSeed.isFinite, event.eventIndex.isFinite,
+          event.eventStrength.isFinite, event.secondaryEnvelope.isFinite,
+          event.proceduralEnvelope0.isFinite, event.proceduralEnvelope1.isFinite,
+          event.proceduralEnvelope2.isFinite, event.proceduralSeed0.isFinite,
+          event.proceduralSeed1.isFinite, event.proceduralSeed2.isFinite else {
       throw NSError(
         domain: "CineRokFX003",
         code: 2,
         userInfo: [NSLocalizedDescriptionKey: "Composite Glitch generated invalid frame timing data."]
+      )
+    }
+    let proceduralActivity = min(1, intensity * max(
+      algorithmVersion >= 3
+        ? Double(event.envelope * event.eventStrength)
+        : Double(event.envelope),
+      algorithmVersion >= 3 ? Double(event.secondaryEnvelope) : 0
+    )) * mixAmount
+    let useProceduralModuleEvents = algorithmVersion >= 5 ? 1.0 : 0.0
+    let streakActivity = intensity * Double(event.proceduralEnvelope0) * mixAmount
+    let barsActivity = intensity * Double(event.proceduralEnvelope1) * mixAmount
+    let fragmentsActivity = intensity * Double(event.proceduralEnvelope2) * mixAmount
+    let streakKey = Double(event.proceduralSeed0)
+    let barsKey = Double(event.proceduralSeed1)
+    let fragmentsKey = Double(event.proceduralSeed2)
+    if renderMode > 0.5 && renderMode < 1.5 {
+      guard proceduralAmount > 0 else { return source }
+      return try applyProceduralGlitch(
+        source, timeSeconds: timeSeconds, activity: proceduralActivity,
+        eventSeed: Double(event.eventSeed), eventIndex: Double(event.eventIndex),
+        useModuleEvents: useProceduralModuleEvents,
+        streakActivity: streakActivity, barsActivity: barsActivity,
+        fragmentsActivity: fragmentsActivity,
+        streakKey: streakKey, barsKey: barsKey, fragmentsKey: fragmentsKey,
+        amount: proceduralAmount, preset: proceduralPreset,
+        blendMode: overlayBlendMode
       )
     }
     let blockPadding = max(4, min(128, value("blockSize", 32)))
@@ -1108,6 +1379,8 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
       arguments: [
         source,
         NSNumber(value: timeSeconds), NSNumber(value: intensity), NSNumber(value: event.envelope),
+        NSNumber(value: event.eventStrength), NSNumber(value: event.secondaryEnvelope),
+        NSNumber(value: algorithmVersion), NSNumber(value: strengthProfile),
         NSNumber(value: event.eventSeed), NSNumber(value: event.eventIndex),
         NSNumber(value: event.directionX), NSNumber(value: event.directionY),
         NSNumber(value: max(0, min(1, moduleValue("horizontalSlice", "sliceAmount", 55) / 100))),
@@ -1151,16 +1424,23 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
 
     let rgbAmount = max(0, min(1, moduleValue("rgb", "rgbAmount", 40) / 100))
     var processed = distorted.cropped(to: extent)
-    if rgbAmount > 0.0001, intensity > 0.0001, event.envelope > 0.0001 {
-      let displacement = rgbAmount * 0.05
-      let roi = displacement * min(width, height) * intensity * Double(event.envelope)
+    let rgbEnvelope = algorithmVersion >= 3
+      ? max(Double(event.envelope * event.eventStrength), Double(event.secondaryEnvelope))
+      : Double(event.envelope)
+    if rgbAmount > 0.0001, intensity > 0.0001, rgbEnvelope > 0.0001 {
+      let strengthGain = strengthProfile < 0.5 ? 0.5 : (strengthProfile < 1.5 ? 1.0
+        : (strengthProfile < 2.5 ? 2.0 : 4.0))
+      let rgbCoefficient = algorithmVersion >= 3 ? min(0.12, 0.05 * strengthGain) : 0.05
+      let displacement = rgbAmount * rgbCoefficient
+      let activeEnvelope = min(1.0, rgbEnvelope)
+      let roi = displacement * min(width, height) * intensity * activeEnvelope
       guard let rgbOutput = rgbKernel.apply(
         extent: extent,
         roiCallback: { _, rect in rect.insetBy(dx: -roi, dy: -roi) },
         arguments: [
           processed,
-          NSNumber(value: Double(event.directionX) * Double(event.envelope) * intensity),
-          NSNumber(value: Double(event.directionY) * Double(event.envelope) * intensity),
+          NSNumber(value: Double(event.directionX) * activeEnvelope * intensity),
+          NSNumber(value: Double(event.directionY) * activeEnvelope * intensity),
           NSNumber(value: 0.0), NSNumber(value: 0.0), NSNumber(value: 0.0), NSNumber(value: edgeMode),
           NSNumber(value: Double(extent.origin.x)), NSNumber(value: Double(extent.origin.y)),
           NSNumber(value: width), NSNumber(value: height), NSNumber(value: 2.0),
@@ -1179,9 +1459,16 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
       processed = rgbOutput.cropped(to: extent)
     }
     let blurAmount = max(0, min(1, moduleValue("blur", "blurAmount", 0) / 100))
-    let blurRadius = min(0.025, blurAmount * 0.006 * intensity * Double(event.envelope))
+    let blurCoefficient = algorithmVersion >= 3
+      ? min(0.025, 0.006 * (strengthProfile < 0.5 ? 0.5 : (strengthProfile < 1.5 ? 1.0
+        : (strengthProfile < 2.5 ? 2.0 : 4.0)))) : 0.006
+    let blurEnvelope = algorithmVersion >= 3
+      ? max(Double(event.envelope * event.eventStrength), Double(event.secondaryEnvelope))
+      : Double(event.envelope)
+    let blurRadius = min(0.025, blurAmount * blurCoefficient * intensity * blurEnvelope)
     let scanlineStrength = max(0, min(1, moduleValue("scanlines", "scanlineStrength", 8) / 100))
-    let noiseAmount = max(0, min(1, moduleValue("noise", "noiseAmount", 20) / 100))
+    let rawNoiseAmount = max(0, min(1, moduleValue("noise", "noiseAmount", 20) / 100))
+    let noiseAmount = rawNoiseAmount
     let noiseStreakAmount = max(0, min(1, moduleValue("noise", "noiseStreakAmount", 0) / 100))
     let quantization = max(0, min(1, moduleValue("quantize", "quantization", 0) / 100))
     let blockColorCorruption = moduleValue("block", "blockBehavior", 0) >= 1.5
@@ -1224,11 +1511,12 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
           NSNumber(value: timeSeconds), NSNumber(value: event.eventSeed),
           NSNumber(value: event.eventIndex),
           NSNumber(value: quantization),
-          NSNumber(value: intensity), NSNumber(value: event.envelope),
+          NSNumber(value: intensity), NSNumber(value: blurEnvelope),
           NSNumber(value: max(4, min(128, moduleValue("block", "blockSize", 32)))),
           NSNumber(value: max(0, min(1, moduleValue("block", "blockProbability", 25) / 100))),
           NSNumber(value: max(0, min(2, moduleValue("block", "blockBehavior", 0)))),
           NSNumber(value: max(0, min(2, moduleValue("block", "blockAspect", 0)))),
+          NSNumber(value: Double(algorithmVersion)), NSNumber(value: strengthProfile),
         ]
       ) else {
         throw NSError(
@@ -1250,7 +1538,69 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
         userInfo: [NSLocalizedDescriptionKey: "Composite Glitch mix could not render a video frame."]
       )
     }
-    return mixed.cropped(to: extent)
+    let mixedFrame = mixed.cropped(to: extent)
+    if renderMode >= 1.5 && proceduralAmount > 0 {
+      return try applyProceduralGlitch(
+        mixedFrame, timeSeconds: timeSeconds, activity: proceduralActivity,
+        eventSeed: Double(event.eventSeed), eventIndex: Double(event.eventIndex),
+        useModuleEvents: useProceduralModuleEvents,
+        streakActivity: streakActivity, barsActivity: barsActivity,
+        fragmentsActivity: fragmentsActivity,
+        streakKey: streakKey, barsKey: barsKey, fragmentsKey: fragmentsKey,
+        amount: proceduralAmount, preset: proceduralPreset,
+        blendMode: overlayBlendMode
+      )
+    }
+    return mixedFrame
+  }
+
+  private func applyProceduralGlitch(
+    _ source: CIImage,
+    timeSeconds: Double,
+    activity: Double,
+    eventSeed: Double,
+    eventIndex: Double,
+    useModuleEvents: Double,
+    streakActivity: Double,
+    barsActivity: Double,
+    fragmentsActivity: Double,
+    streakKey: Double,
+    barsKey: Double,
+    fragmentsKey: Double,
+    amount: Double,
+    preset: Double,
+    blendMode: Double
+  ) throws -> CIImage {
+    guard let kernel = Self.proceduralGlitchKernel else {
+      throw NSError(
+        domain: "CineRokFX003",
+        code: 7,
+        userInfo: [NSLocalizedDescriptionKey: "Procedural Glitch could not initialize its GPU compositor."]
+      )
+    }
+    let extent = source.extent
+    guard let output = kernel.apply(
+      extent: extent,
+      roiCallback: { _, rect in rect },
+      arguments: [
+        source, NSNumber(value: timeSeconds), NSNumber(value: activity),
+        NSNumber(value: eventSeed), NSNumber(value: eventIndex),
+        NSNumber(value: useModuleEvents), NSNumber(value: streakActivity),
+        NSNumber(value: barsActivity), NSNumber(value: fragmentsActivity),
+        NSNumber(value: streakKey), NSNumber(value: barsKey), NSNumber(value: fragmentsKey),
+        NSNumber(value: amount),
+        NSNumber(value: preset), NSNumber(value: blendMode),
+        NSNumber(value: Double(extent.origin.x)), NSNumber(value: Double(extent.origin.y)),
+        NSNumber(value: Double(extent.width)), NSNumber(value: Double(extent.height)),
+      ]
+    ) else {
+      throw NSError(
+        domain: "CineRokFX003",
+        code: 8,
+        userInfo: [NSLocalizedDescriptionKey: "Procedural Glitch failed to render this frame."]
+      )
+    }
+    return output.cropped(to: extent)
   }
 
   private func evaluateRGBMotion(

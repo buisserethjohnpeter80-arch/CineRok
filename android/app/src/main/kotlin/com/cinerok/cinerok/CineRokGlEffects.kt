@@ -282,9 +282,12 @@ internal class CineRokCompositeGlitchEffect(
     private val timeAt: (Map<*, *>, Long) -> Long,
     private val animationAt: (Map<*, *>, Long, FloatArray) -> Unit,
 ) : GlEffect {
-    private val animation = FloatArray(5)
+    private val animation = FloatArray(13)
     private val resolution = FloatArray(2)
     private val zeroScale = FloatArray(2)
+    private val proceduralOptions = FloatArray(4)
+    private val proceduralModuleEvents = FloatArray(4)
+    private val proceduralModuleKeys = FloatArray(3)
 
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = try {
         CineRokShaderProgram(
@@ -326,14 +329,42 @@ internal class CineRokCompositeGlitchEffect(
                 Log.e(TAG, "Glitch native engine is unavailable; bypassing this frame", error)
                 false
             }
-            program.setFloatUniform("uCompositeMode", 1f)
+            val algorithmVersion = (data["algorithmVersion"] as? Number)?.toInt() ?: 1
+            val renderMode = if (algorithmVersion >= 4) {
+                value("renderMode", 0f, 0f, 2f)
+            } else {
+                0f
+            }
+            program.setFloatUniform("uCompositeMode", if (renderMode in 0.5f..1.5f) 0f else 1f)
             program.setFloatUniform("uTimeSeconds", localTimeUs / 1_000_000f)
             program.setFloatUniform("uEventEnvelope", if (animationValid) animation[0] else 0f)
             program.setFloatUniform("uEventDirectionX", if (animationValid) animation[1] else 0f)
             program.setFloatUniform("uEventDirectionY", if (animationValid) animation[2] else 0f)
             program.setFloatUniform("uEventSeed", if (animationValid) animation[3] else 0f)
             program.setFloatUniform("uEventIndex", if (animationValid) animation[4] else 0f)
+            program.setFloatUniform("uEventStrength", if (animationValid) animation[5] else 1f)
+            program.setFloatUniform("uSecondaryEnvelope", if (animationValid) animation[6] else 0f)
+            proceduralModuleEvents[0] = if (algorithmVersion >= 5) 1f else 0f
+            proceduralModuleEvents[1] = if (animationValid) animation[7] else 0f
+            proceduralModuleEvents[2] = if (animationValid) animation[8] else 0f
+            proceduralModuleEvents[3] = if (animationValid) animation[9] else 0f
+            program.setFloatsUniform("uProceduralModuleEvents", proceduralModuleEvents)
+            proceduralModuleKeys[0] = if (animationValid) animation[10] else 0f
+            proceduralModuleKeys[1] = if (animationValid) animation[11] else 0f
+            proceduralModuleKeys[2] = if (animationValid) animation[12] else 0f
+            program.setFloatsUniform("uProceduralModuleKeys", proceduralModuleKeys)
             program.setFloatUniform("uGlitchIntensity", value("intensity", 65f) / 100f)
+            program.setFloatUniform("uTuningVersion", algorithmVersion.toFloat())
+            program.setFloatUniform("uStrengthProfile", value("strengthProfile", 1f, 0f, 3f))
+            proceduralOptions[0] = renderMode
+            proceduralOptions[1] = value("overlayBlendMode", 1f, 0f, 2f)
+            proceduralOptions[2] = if (algorithmVersion >= 4) {
+                moduleValue("proceduralGraphics", "proceduralAmount", 0f) / 100f
+            } else {
+                0f
+            }
+            proceduralOptions[3] = value("preset", 0f, 0f, 9f)
+            program.setFloatsUniform("uProceduralOptions", proceduralOptions)
             program.setFloatUniform("uHorizontalSlice", moduleValue("horizontalSlice", "sliceAmount", 55f) / 100f)
             program.setFloatUniform("uSliceDensity", moduleValue("horizontalSlice", "sliceDensity", 24f, 1f, 64f))
             program.setFloatUniform("uSliceProbability", moduleValue("horizontalSlice", "sliceProbability", 40f) / 100f)

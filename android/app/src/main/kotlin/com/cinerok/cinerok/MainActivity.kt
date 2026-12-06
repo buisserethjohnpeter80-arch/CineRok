@@ -64,7 +64,7 @@ class MainActivity : FlutterActivity() {
         override fun initialValue() = FloatArray(3)
     }
     private val textGlitchAnimationOutput = object : ThreadLocal<FloatArray>() {
-        override fun initialValue() = FloatArray(5)
+        override fun initialValue() = FloatArray(13)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -787,6 +787,7 @@ class MainActivity : FlutterActivity() {
             holdSeconds = parameter("hold", 60f, 0f, 500f) / 1000f,
             recoverySeconds = parameter("recovery", 100f, 1f, 1000f) / 1000f,
             randomness = parameter("randomness", 65f, 0f, 100f) / 100f,
+            algorithmVersion = (effectData["algorithmVersion"] as? Number)?.toInt() ?: 2,
             output = output,
         )
     }
@@ -835,6 +836,7 @@ class MainActivity : FlutterActivity() {
         holdSeconds: Float,
         recoverySeconds: Float,
         randomness: Float,
+        algorithmVersion: Int,
         output: FloatArray,
     )
 

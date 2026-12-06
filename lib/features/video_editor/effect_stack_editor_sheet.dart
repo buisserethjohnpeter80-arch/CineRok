@@ -362,7 +362,12 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
         'stretchAnchor',
         'stretchSoftness',
       ],
-      'block': ['blockSize', 'blockProbability', 'blockBehavior', 'blockAspect'],
+      'block': [
+        'blockSize',
+        'blockProbability',
+        'blockBehavior',
+        'blockAspect',
+      ],
       'quantize': ['quantization'],
       'noise': ['noiseAmount', 'noiseColorMode', 'noiseStreakAmount'],
       'scanlines': [
@@ -427,6 +432,7 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
           ),
         ),
         _parameterControl(effect, byKey['intensity']!),
+        _parameterControl(effect, byKey['strengthProfile']!),
         _parameterControl(effect, byKey['speed']!),
         _parameterControl(effect, byKey['animationMode']!),
         _parameterControl(effect, byKey['direction']!),
@@ -453,6 +459,11 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
         if (!_advancedGlitch)
           for (final key in basicKeys)
             if (byKey[key] != null) _parameterControl(effect, byKey[key]!),
+        if (preset.modules.contains('proceduralGraphics')) ...[
+          _parameterControl(effect, byKey['renderMode']!),
+          _parameterControl(effect, byKey['proceduralAmount']!),
+          _parameterControl(effect, byKey['overlayBlendMode']!),
+        ],
         if (_advancedGlitch)
           for (final key in advancedKeys)
             if (byKey[key] != null) _parameterControl(effect, byKey[key]!),
@@ -488,9 +499,9 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
     };
     _update(
       effect.copyWith(
-        algorithmVersion: 2,
+        algorithmVersion: CineRokEffectRegistry.digitalGlitch.algorithmVersion,
         presetId: preset.id,
-        presetVersion: 2,
+        presetVersion: 4,
         parameters: parameters,
         enabled: true,
       ),
@@ -853,8 +864,7 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
     if (glitchPreset != null) {
       defaults
         ..addAll(glitchPreset.defaults)
-        ..['preset'] =
-            DigitalGlitchPreset.all.indexOf(glitchPreset).toDouble()
+        ..['preset'] = DigitalGlitchPreset.all.indexOf(glitchPreset).toDouble()
         ..['animationMode'] = glitchPreset.animationMode.toDouble();
     }
     _update(
@@ -900,14 +910,14 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
         },
       );
     }
-    if (updated.effectId == 'FX003' && updated.presetVersion < 2) {
+    if (updated.effectId == 'FX003' && updated.presetVersion < 4) {
       final preset = DigitalGlitchPreset.fromIndex(
         updated.parameters['preset'],
       );
       updated = updated.copyWith(
         algorithmVersion: CineRokEffectRegistry.digitalGlitch.algorithmVersion,
         presetId: preset.id,
-        presetVersion: 2,
+        presetVersion: 4,
       );
     }
     if (definition != null &&

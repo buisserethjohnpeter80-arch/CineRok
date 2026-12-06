@@ -17,6 +17,14 @@ typedef struct CineRokGlitchAnimationState {
   float directionY;
   float eventSeed;
   float eventIndex;
+  float eventStrength;
+  float secondaryEnvelope;
+  float proceduralEnvelope0;
+  float proceduralEnvelope1;
+  float proceduralEnvelope2;
+  float proceduralSeed0;
+  float proceduralSeed1;
+  float proceduralSeed2;
 } CineRokGlitchAnimationState;
 
 void cinerokEvaluateRgbMotion(
@@ -53,6 +61,7 @@ void cinerokEvaluateGlitchAnimation(
     float holdSeconds,
     float recoverySeconds,
     float randomness,
+    int algorithmVersion,
     CineRokGlitchAnimationState* output);
 
 #ifdef __cplusplus

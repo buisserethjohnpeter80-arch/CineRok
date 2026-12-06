@@ -38,6 +38,7 @@ struct RGBMotionControls {
 };
 
 struct GlitchAnimationControls {
+  int algorithm_version = 2;
   int animation_mode = 1;  // 0 continuous, 1 burst, 2 impact
   float frequency_hz = 4.0f;
   float probability = 0.45f;
@@ -53,6 +54,29 @@ struct GlitchAnimationState {
   float direction_y;
   float event_seed;
   float event_index;
+  float event_strength;
+  float secondary_envelope;
+  float procedural_envelopes[3]{};
+  float procedural_seeds[3]{};
+};
+
+struct GlitchEvent {
+  uint32_t seed = 0;
+  double start_time = 0.0;
+  float duration = 0.0f;
+  float attack = 0.0f;
+  float hold = 0.0f;
+  float recovery = 0.0f;
+  float strength = 0.0f;
+  float position_x = 0.5f;
+  float position_y = 0.5f;
+  float width = 0.0f;
+  float height = 0.0f;
+  float velocity_x = 0.0f;
+  float velocity_y = 0.0f;
+  float direction = 0.0f;
+  int event_type = 0;
+  float envelope = 0.0f;
 };
 
 inline uint32_t hash32(uint32_t value) {
@@ -91,6 +115,157 @@ inline float glitchEnvelope(
   return 0.0f;
 }
 
+inline GlitchEvent evaluateProceduralGlitchEvent(
+    double timeSeconds,
+    uint32_t seed,
+    uint32_t moduleId,
+    float speed,
+    float frequencyHz,
+    float probability,
+    float attackSeconds,
+    float holdSeconds,
+    float recoverySeconds,
+    int animationMode) {
+  constexpr double kUint32Range = 4294967296.0;
+  if (!std::isfinite(timeSeconds)) timeSeconds = 0.0;
+  timeSeconds = std::max(0.0, timeSeconds);
+  speed = std::clamp(std::isfinite(speed) ? speed : 0.0f, 0.0f, 1.0f);
+  frequencyHz = std::clamp(
+      std::isfinite(frequencyHz) ? frequencyHz : 4.0f, 0.25f, 30.0f);
+  probability = std::clamp(
+      std::isfinite(probability) ? probability : 0.45f, 0.0f, 1.0f);
+  attackSeconds = std::clamp(
+      std::isfinite(attackSeconds) ? attackSeconds : 0.015f, 0.0f, 0.5f);
+  holdSeconds = std::clamp(
+      std::isfinite(holdSeconds) ? holdSeconds : 0.060f, 0.0f, 0.5f);
+  recoverySeconds = std::clamp(
+      std::isfinite(recoverySeconds) ? recoverySeconds : 0.100f, 0.001f, 1.0f);
+  animationMode = std::clamp(animationMode, 0, 2);
+
+  // A stopped timeline freezes a deterministic, visible procedural sample.
+  // Returning the exact event at t=0 used to freeze inside its attack (often
+  // fully invisible), which made Speed=0 look like the modules were broken.
+  if (speed <= 0.0001f) {
+    const uint32_t eventSeed = hash32(
+        seed ^ ((moduleId + 1U) * 0x85ebca6bU) ^ 0x243f6a88U);
+    GlitchEvent frozen{};
+    frozen.seed = eventSeed;
+    frozen.duration = 1.0f;
+    frozen.attack = 0.0f;
+    frozen.hold = 1.0f;
+    frozen.recovery = 0.0f;
+    frozen.strength = 1.0f;
+    frozen.position_x = random01(eventSeed ^ 0x7f4a7c15U);
+    frozen.position_y = random01(eventSeed ^ 0x632be59bU);
+    frozen.width = 0.05f + random01(eventSeed ^ 0x85157af5U) * 0.95f;
+    frozen.height = 0.001f + random01(eventSeed ^ 0x58f38dedU) * 0.029f;
+    frozen.direction = random01(eventSeed ^ 0x369dea0fU) * 6.28318530718f;
+    frozen.event_type = static_cast<int>(moduleId);
+    frozen.envelope = animationMode != 0 &&
+            random01(eventSeed ^ 0x68bc21ebU) >= probability
+        ? 0.0f
+        : 1.0f;
+    return frozen;
+  }
+
+  const double eventRate = frequencyHz * (speed <= 0.0001f ? 1.0 : speed);
+  const double period = 1.0 / eventRate;
+  const double eventTime = speed <= 0.0001f ? 0.0 : timeSeconds;
+  const int64_t currentSlot = static_cast<int64_t>(std::floor(eventTime / period));
+  if (animationMode == 0) {
+    const uint32_t eventSeed = hash32(
+        seed ^ static_cast<uint32_t>(currentSlot) * 0x9e3779b9U ^
+        ((moduleId + 1U) * 0x85ebca6bU));
+    const float age = static_cast<float>(std::fmod(eventTime, period));
+    const float duration = static_cast<float>(period);
+    const float attack = duration * 0.16f;
+    const float recovery = duration * 0.30f;
+    const float hold = std::max(0.0f, duration - attack - recovery);
+    const float envelope = glitchEnvelope(age, attack, hold, recovery);
+    return {
+        eventSeed, eventTime - age, duration, attack, hold, recovery,
+        1.0f,
+        random01(eventSeed ^ 0x7f4a7c15U),
+        random01(eventSeed ^ 0x632be59bU),
+        0.05f + random01(eventSeed ^ 0x85157af5U) * 0.95f,
+        0.001f + random01(eventSeed ^ 0x58f38dedU) * 0.029f,
+        0.2f + random01(eventSeed ^ 0x369dea0fU) * 2.8f,
+        0.2f + random01(eventSeed ^ 0xdb4f0b91U) * 2.8f,
+        random01(eventSeed ^ 0x243f6a88U) * 6.28318530718f,
+        static_cast<int>(moduleId), envelope,
+    };
+  }
+  const int candidateCount = std::clamp(
+      static_cast<int>(std::ceil(1.2 / period)) + 2, 2, 40);
+  GlitchEvent best{};
+  float bestScore = 0.0f;
+
+  for (int back = 0; back < candidateCount; ++back) {
+    const int64_t slot = currentSlot - back;
+    const uint32_t slotBits = static_cast<uint32_t>(slot);
+    const uint32_t eventSeed = hash32(
+        seed ^ (slotBits * 0x9e3779b9U) ^ ((moduleId + 1U) * 0x85ebca6bU));
+    const float trigger = random01(eventSeed ^ 0x68bc21ebU);
+    if (animationMode != 0 && trigger >= probability) continue;
+
+    const float durationChoice = random01(eventSeed ^ 0x02e5be93U);
+    float duration = 0.03f;
+    if (durationChoice < 0.35f) {
+      duration = 0.03f + random01(eventSeed ^ 0x967a889bU) * 0.05f;
+    } else if (durationChoice < 0.65f) {
+      duration = 0.08f + random01(eventSeed ^ 0xa511e9b3U) * 0.12f;
+    } else if (durationChoice < 0.88f) {
+      duration = 0.20f + random01(eventSeed ^ 0x1b873593U) * 0.25f;
+    } else {
+      duration = 0.45f + random01(eventSeed ^ 0x6d2b79f5U) * 0.75f;
+    }
+    const float offset = random01(eventSeed ^ 0x3c6ef372U)
+        * static_cast<float>(period) * 0.25f;
+    const double start = static_cast<double>(slot) * period + offset;
+    const float age = static_cast<float>(eventTime - start);
+    if (age < 0.0f || age >= duration) continue;
+
+    // Keep event durations in the requested artistic ranges while allowing
+    // independent, deterministic attack/recovery shapes per module event.
+    const float attack = std::min(duration * 0.22f,
+        std::max(0.005f, attackSeconds * (0.55f +
+            random01(eventSeed ^ 0x243f6a88U) * 1.2f)));
+    const float recovery = std::min(duration * 0.48f,
+        std::max(0.012f, recoverySeconds * (0.55f +
+            random01(eventSeed ^ 0xb7e15162U) * 1.1f)));
+    const float hold = std::max(0.0f, duration - attack - recovery);
+    float envelope = glitchEnvelope(age, attack, hold, recovery);
+    if (animationMode == 2) envelope = smoothCurve(envelope);
+    if (animationMode == 0) {
+      envelope = 0.25f + 0.75f * envelope;
+    }
+    const float strength = 0.70f + random01(eventSeed ^ 0x94d049bbU) * 0.60f;
+    const float score = envelope * strength;
+    if (score <= bestScore) continue;
+
+    const float angle = random01(eventSeed ^ 0x369dea0fU) * 6.28318530718f;
+    const float speedScale = 0.2f + random01(eventSeed ^ 0xdb4f0b91U) * 2.8f;
+    best.seed = eventSeed;
+    best.start_time = start;
+    best.duration = duration;
+    best.attack = attack;
+    best.hold = hold;
+    best.recovery = recovery;
+    best.strength = strength;
+    best.position_x = random01(eventSeed ^ 0x7f4a7c15U);
+    best.position_y = random01(eventSeed ^ 0x632be59bU);
+    best.width = 0.05f + random01(eventSeed ^ 0x85157af5U) * 0.95f;
+    best.height = 0.001f + random01(eventSeed ^ 0x58f38dedU) * 0.029f;
+    best.velocity_x = std::cos(angle) * speedScale;
+    best.velocity_y = std::sin(angle) * speedScale;
+    best.direction = angle;
+    best.event_type = static_cast<int>(moduleId);
+    best.envelope = std::clamp(envelope * strength, 0.0f, 1.0f);
+    bestScore = score;
+  }
+  return best;
+}
+
 inline GlitchAnimationState evaluateGlitchAnimation(
     double timeSeconds,
     float speed,
@@ -102,6 +277,7 @@ inline GlitchAnimationState evaluateGlitchAnimation(
   timeSeconds = std::max(0.0, timeSeconds);
   speed = std::clamp(std::isfinite(speed) ? speed : 0.0f, 0.0f, 1.0f);
   GlitchAnimationControls controls = input;
+  controls.algorithm_version = std::clamp(controls.algorithm_version, 2, 5);
   controls.animation_mode = std::clamp(controls.animation_mode, 0, 2);
   controls.frequency_hz = std::clamp(
       std::isfinite(controls.frequency_hz) ? controls.frequency_hz : 4.0f,
@@ -136,6 +312,8 @@ inline GlitchAnimationState evaluateGlitchAnimation(
   const float probabilitySample = random01(eventKey ^ 0x68bc21ebU);
   const float directionSample = random01(eventKey ^ 0x02e5be93U);
   const float seedSample = random01(eventKey ^ 0x967a889bU);
+  float eventStrength = 1.0f;
+  float secondaryEnvelope = 0.0f;
   float envelope = 1.0f;
 
   if (controls.animation_mode != 0) {
@@ -151,6 +329,11 @@ inline GlitchAnimationState evaluateGlitchAnimation(
       float attack = controls.attack_seconds;
       float hold = controls.hold_seconds;
       float recovery = controls.recovery_seconds;
+      if (controls.algorithm_version >= 3) {
+        attack *= 0.65f + random01(eventKey ^ 0x6d2b79f5U) * 0.70f;
+        hold *= 0.55f + random01(eventKey ^ 0x1b56c4e9U) * 1.10f;
+        recovery *= 0.75f + random01(eventKey ^ 0x3c6ef372U) * 1.00f;
+      }
       const float duration = attack + hold + recovery;
       const float eventPeriod = static_cast<float>(period);
       if (duration > eventPeriod && duration > 0.0f) {
@@ -161,6 +344,27 @@ inline GlitchAnimationState evaluateGlitchAnimation(
       }
       envelope = glitchEnvelope(
           static_cast<float>(phase * period), attack, hold, recovery);
+      if (controls.algorithm_version >= 3) {
+        eventStrength = 0.72f + random01(eventKey ^ 0xa511e9b3U) * 0.68f;
+        const float secondaryChance = random01(eventKey ^ 0x63d83595U);
+        if (secondaryChance < 0.34f) {
+          const double secondaryPhase = std::fmod(phase + 0.5, 1.0);
+          const float secondaryAge = static_cast<float>(secondaryPhase * period);
+          float secondaryAttack = attack * 0.45f;
+          float secondaryHold = hold * 0.30f;
+          float secondaryRecovery = recovery * 0.65f;
+          const float secondaryDuration =
+              secondaryAttack + secondaryHold + secondaryRecovery;
+          if (secondaryDuration > eventPeriod && secondaryDuration > 0.0f) {
+            const float secondaryScale = eventPeriod / secondaryDuration;
+            secondaryAttack *= secondaryScale;
+            secondaryHold *= secondaryScale;
+            secondaryRecovery *= secondaryScale;
+          }
+          secondaryEnvelope = glitchEnvelope(
+              secondaryAge, secondaryAttack, secondaryHold, secondaryRecovery) * 0.48f;
+        }
+      }
     }
     if (controls.animation_mode == 2) {
       envelope = smoothCurve(envelope);
@@ -172,18 +376,36 @@ inline GlitchAnimationState evaluateGlitchAnimation(
     const float to = random01((eventKey + 0x9e3779b9U) ^ 0x1b873593U);
     const float t = smoothCurve(static_cast<float>(phase));
     envelope = 0.25f + 0.75f * (from + (to - from) * t);
+    if (controls.algorithm_version >= 3) {
+      eventStrength = 0.72f + random01(eventKey ^ 0xa511e9b3U) * 0.68f;
+    }
   }
 
   const float directionalJitter =
       (directionSample * 2.0f - 1.0f) * controls.randomness * 0.75f;
   const double angle = directionalJitter * kPi;
-  return {
+  GlitchAnimationState state{
       std::clamp(envelope, 0.0f, 1.0f),
       static_cast<float>(std::cos(angle)),
       static_cast<float>(std::sin(angle)),
       seedSample * 65535.0f,
       static_cast<float>(eventIndex & 0x00ffffffU),
+      eventStrength,
+      secondaryEnvelope,
   };
+  if (controls.algorithm_version >= 5) {
+    for (uint32_t moduleId = 0; moduleId < 3; ++moduleId) {
+      const auto moduleEvent = evaluateProceduralGlitchEvent(
+          timeSeconds, seed, moduleId, speed, controls.frequency_hz,
+          controls.probability, controls.attack_seconds,
+          controls.hold_seconds, controls.recovery_seconds,
+          controls.animation_mode);
+      state.procedural_envelopes[moduleId] = moduleEvent.envelope;
+      state.procedural_seeds[moduleId] = random01(
+          moduleEvent.seed ^ ((moduleId + 1U) * 0x27d4eb2dU)) * 65535.0f;
+    }
+  }
+  return state;
 }
 
 inline RGBMotion evaluateRGBMotionV2(

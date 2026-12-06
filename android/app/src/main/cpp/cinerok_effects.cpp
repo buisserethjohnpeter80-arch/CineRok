@@ -109,9 +109,10 @@ Java_com_cinerok_cinerok_MainActivity_evaluateGlitchAnimationNativeInto(
     JNIEnv* env, jobject, jdouble time_seconds, jfloat speed, jint seed,
     jint animation_mode, jfloat frequency_hz, jfloat probability,
     jfloat attack_seconds, jfloat hold_seconds, jfloat recovery_seconds,
-    jfloat randomness, jfloatArray output) {
-  if (output == nullptr || env->GetArrayLength(output) < 5) return;
+    jfloat randomness, jint algorithm_version, jfloatArray output) {
+  if (output == nullptr || env->GetArrayLength(output) < 7) return;
   GlitchAnimationControls controls;
+  controls.algorithm_version = algorithm_version;
   controls.animation_mode = std::clamp(animation_mode, 0, 2);
   controls.frequency_hz = frequency_hz;
   controls.probability = probability;
@@ -123,7 +124,19 @@ Java_com_cinerok_cinerok_MainActivity_evaluateGlitchAnimationNativeInto(
       time_seconds, speed, static_cast<uint32_t>(std::max(seed, 0)), controls);
   const jfloat values[] = {
       state.envelope, state.direction_x, state.direction_y,
-      state.event_seed, state.event_index,
+      state.event_seed, state.event_index, state.event_strength,
+      state.secondary_envelope,
   };
-  env->SetFloatArrayRegion(output, 0, 5, values);
+  env->SetFloatArrayRegion(output, 0, 7, values);
+  if (env->GetArrayLength(output) >= 13 && algorithm_version >= 5) {
+    const jfloat proceduralValues[] = {
+        state.procedural_envelopes[0],
+        state.procedural_envelopes[1],
+        state.procedural_envelopes[2],
+        state.procedural_seeds[0],
+        state.procedural_seeds[1],
+        state.procedural_seeds[2],
+    };
+    env->SetFloatArrayRegion(output, 7, 6, proceduralValues);
+  }
 }

@@ -65,9 +65,11 @@ extern "C" void cinerokEvaluateGlitchAnimation(
     float holdSeconds,
     float recoverySeconds,
     float randomness,
+    int algorithmVersion,
     CineRokGlitchAnimationState* output) {
   if (output == nullptr) return;
   GlitchAnimationControls controls;
+  controls.algorithm_version = algorithmVersion;
   controls.animation_mode = animationMode;
   controls.frequency_hz = frequencyHz;
   controls.probability = probability;
@@ -82,4 +84,12 @@ extern "C" void cinerokEvaluateGlitchAnimation(
   output->directionY = state.direction_y;
   output->eventSeed = state.event_seed;
   output->eventIndex = state.event_index;
+  output->eventStrength = state.event_strength;
+  output->secondaryEnvelope = state.secondary_envelope;
+  output->proceduralEnvelope0 = state.procedural_envelopes[0];
+  output->proceduralEnvelope1 = state.procedural_envelopes[1];
+  output->proceduralEnvelope2 = state.procedural_envelopes[2];
+  output->proceduralSeed0 = state.procedural_seeds[0];
+  output->proceduralSeed1 = state.procedural_seeds[1];
+  output->proceduralSeed2 = state.procedural_seeds[2];
 }

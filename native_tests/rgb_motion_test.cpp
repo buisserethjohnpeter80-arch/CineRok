@@ -101,6 +101,17 @@ int main() {
   assert(eventA.direction_x == eventB.direction_x &&
          eventA.direction_y == eventB.direction_y);
   assert(eventA.envelope >= 0.0f && eventA.envelope <= 1.0f);
+  assert(eventA.event_strength == 1.0f);
+  assert(eventA.secondary_envelope == 0.0f);
+
+  glitchControls.algorithm_version = 3;
+  const auto tunedEventA = evaluateGlitchAnimation(1.234, 0.7f, 123U, glitchControls);
+  const auto tunedEventB = evaluateGlitchAnimation(1.234, 0.7f, 123U, glitchControls);
+  assert(tunedEventA.envelope == tunedEventB.envelope);
+  assert(tunedEventA.event_strength == tunedEventB.event_strength);
+  assert(tunedEventA.secondary_envelope == tunedEventB.secondary_envelope);
+  assert(tunedEventA.event_strength >= 0.72f && tunedEventA.event_strength <= 1.40f);
+  assert(tunedEventA.secondary_envelope >= 0.0f && tunedEventA.secondary_envelope <= 0.48f);
 
   glitchControls.animation_mode = 0;
   const auto stoppedA = evaluateGlitchAnimation(0.0, 0.0f, 99U, glitchControls);
@@ -115,4 +126,75 @@ int main() {
   assert(glitchEnvelope(-0.01f, 0.02f, 0.04f, 0.08f) == 0.0f);
   assert(glitchEnvelope(0.02f, 0.02f, 0.04f, 0.08f) == 1.0f);
   assert(glitchEnvelope(0.14f, 0.02f, 0.04f, 0.08f) == 0.0f);
+
+  GlitchAnimationControls proceduralControls;
+  proceduralControls.algorithm_version = 5;
+  proceduralControls.animation_mode = 1;
+  proceduralControls.frequency_hz = 8.0f;
+  proceduralControls.probability = 1.0f;
+  proceduralControls.attack_seconds = 0.02f;
+  proceduralControls.hold_seconds = 0.05f;
+  proceduralControls.recovery_seconds = 0.08f;
+  bool sawActiveProceduralEvent = false;
+  for (int frame = 0; frame < 600; ++frame) {
+    const double time = frame / 120.0;
+    const auto first = evaluateGlitchAnimation(
+        time, 0.8f, 812U, proceduralControls);
+    const auto seeked = evaluateGlitchAnimation(
+        time, 0.8f, 812U, proceduralControls);
+    for (int module = 0; module < 3; ++module) {
+      assert(first.procedural_envelopes[module] ==
+             seeked.procedural_envelopes[module]);
+      assert(first.procedural_envelopes[module] >= 0.0f &&
+             first.procedural_envelopes[module] <= 1.0f);
+      sawActiveProceduralEvent = sawActiveProceduralEvent ||
+          first.procedural_envelopes[module] > 0.0f;
+      assert(first.procedural_seeds[module] == seeked.procedural_seeds[module]);
+      assert(first.procedural_seeds[module] >= 0.0f &&
+             first.procedural_seeds[module] < 65535.0f);
+    }
+  }
+  assert(sawActiveProceduralEvent);
+
+  const auto frozenA = evaluateProceduralGlitchEvent(
+      0.0, 812U, 0U, 0.0f, 8.0f, 1.0f, 0.02f, 0.05f, 0.08f, 1);
+  const auto frozenB = evaluateProceduralGlitchEvent(
+      12.0, 812U, 0U, 0.0f, 8.0f, 1.0f, 0.02f, 0.05f, 0.08f, 1);
+  const auto frozenOtherModule = evaluateProceduralGlitchEvent(
+      0.0, 812U, 1U, 0.0f, 8.0f, 1.0f, 0.02f, 0.05f, 0.08f, 1);
+  assert(frozenA.envelope == 1.0f && frozenA.seed == frozenB.seed);
+  assert(frozenA.position_x == frozenB.position_x &&
+         frozenA.position_y == frozenB.position_y);
+  assert(frozenA.seed != frozenOtherModule.seed);
+  assert(frozenA.position_x != frozenOtherModule.position_x ||
+         frozenA.position_y != frozenOtherModule.position_y);
+
+  proceduralControls.probability = 0.0f;
+  const auto noProceduralEvents = evaluateGlitchAnimation(
+      1.25, 0.8f, 812U, proceduralControls);
+  for (float envelope : noProceduralEvents.procedural_envelopes) {
+    assert(envelope == 0.0f);
+  }
+  const auto frozenDisabled = evaluateProceduralGlitchEvent(
+      0.0, 812U, 0U, 0.0f, 8.0f, 0.0f, 0.02f, 0.05f, 0.08f, 1);
+  assert(frozenDisabled.envelope == 0.0f);
+
+  proceduralControls.probability = 1.0f;
+  for (int sample = 0; sample < 1200; ++sample) {
+    const auto event = evaluateProceduralGlitchEvent(
+        sample / 120.0, 812U, 2U, 0.8f, 8.0f, 1.0f,
+        0.02f, 0.05f, 0.08f, 1);
+    if (event.envelope <= 0.0f) continue;
+    assert(event.duration >= 0.03f && event.duration <= 1.20f);
+    assert(event.attack >= 0.0f && event.recovery > 0.0f);
+    assert(event.attack + event.hold + event.recovery <= event.duration + 0.0001f);
+  }
+
+  proceduralControls.algorithm_version = 4;
+  proceduralControls.probability = 1.0f;
+  const auto legacyProceduralState = evaluateGlitchAnimation(
+      1.25, 0.8f, 812U, proceduralControls);
+  for (float envelope : legacyProceduralState.procedural_envelopes) {
+    assert(envelope == 0.0f);
+  }
 }

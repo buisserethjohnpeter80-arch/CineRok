@@ -79,13 +79,13 @@ void main() {
       expect(effect.parameters['blueOffsetY'], 0);
     });
 
-    test('creates FX003 V2 with ten distinct factory presets', () {
+    test('creates FX003 V5 with ten distinct factory presets', () {
       final effect = CineRokEffectInstance.create(
         CineRokEffectRegistry.digitalGlitch,
         0,
       );
-      expect(effect.algorithmVersion, 2);
-      expect(effect.presetVersion, 2);
+      expect(effect.algorithmVersion, 5);
+      expect(effect.presetVersion, 4);
       expect(effect.presetId, 'cyber_glitch');
       expect(DigitalGlitchPreset.all, hasLength(10));
       expect(
@@ -102,7 +102,7 @@ void main() {
       );
     });
 
-    test('round-trips FX003 V2 and preserves legacy appearance metadata', () {
+    test('round-trips FX003 preset metadata', () {
       final current =
           CineRokEffectInstance.create(
             CineRokEffectRegistry.digitalGlitch,
@@ -136,6 +136,22 @@ void main() {
       expect(legacy.presetVersion, 1);
       expect(legacy.presetId, isNull);
       expect(legacy.parameters['intensity'], 42);
+    });
+
+    test('keeps old FX003 V2 stacks on the legacy renderer', () {
+      final legacy = CineRokEffectInstance.fromMap({
+        'effectId': 'FX003',
+        'algorithmVersion': 2,
+        'presetVersion': 2,
+        'parameters': {'intensity': 54},
+      });
+
+      expect(legacy.algorithmVersion, 2);
+      expect(legacy.parameters['strengthProfile'], 1);
+      expect(
+        legacy.toMap()['modules'],
+        unorderedEquals(DigitalGlitchPreset.legacyModulesById['cyber_glitch']!),
+      );
     });
 
     test(
@@ -245,12 +261,16 @@ void main() {
             'blurQuality',
             'spatialJitterAmount',
             'scanlineSpeed',
+            'renderMode',
+            'overlayBlendMode',
+            'proceduralAmount',
           ]),
         );
         expect(
           profiles.map((profile) => profile['id']),
           DigitalGlitchPreset.all.map((preset) => preset.id),
         );
+        expect(glitch['algorithmVersion'], 5);
         for (var index = 0; index < profiles.length; index++) {
           expect(profiles[index]['name'], DigitalGlitchPreset.all[index].name);
           expect(
@@ -310,6 +330,69 @@ void main() {
       expect(restored.parameters['greenOffsetY'], 20);
       expect(restored.parameters['blueOffsetX'], -70);
       expect(restored.parameters['maxDisplacementRatio'], 0.05);
+    });
+
+    test(
+      'FX003 V5 enables module events for Cyber Glitch and Glitch Impact',
+      () {
+        final effect = CineRokEffectInstance.create(
+          CineRokEffectRegistry.digitalGlitch,
+          0,
+        );
+
+        expect(effect.algorithmVersion, 5);
+        expect(effect.parameters['renderMode'], 2);
+        expect(effect.parameters['proceduralAmount'], 72);
+        expect(effect.toMap()['modules'], contains('proceduralGraphics'));
+        expect(
+          DigitalGlitchPreset.all
+              .where((preset) => preset.modules.contains('proceduralGraphics'))
+              .map((preset) => preset.id),
+          ['cyber_glitch', 'vhs_signal', 'glitch_impact', 'signal_failure'],
+        );
+      },
+    );
+
+    test('keeps an existing FX003 V4 project on its original modules', () {
+      final legacyV4 = CineRokEffectInstance.fromMap({
+        'instanceId': 'legacy-glitch-v4',
+        'effectId': 'FX003',
+        'algorithmVersion': 4,
+        'presetVersion': 3,
+        'presetId': 'glitch_impact',
+        'parameters': {'preset': 4, 'intensity': 88},
+      });
+
+      expect(legacyV4.algorithmVersion, 4);
+      expect(
+        legacyV4.toMap()['modules'],
+        isNot(contains('proceduralGraphics')),
+      );
+      expect(
+        DigitalGlitchPreset.version5ModulesById['glitch_impact'],
+        contains('proceduralGraphics'),
+      );
+    });
+
+    test('FX003 V3 serialization keeps its original distortion module set', () {
+      final effect = CineRokEffectInstance.fromMap({
+        'instanceId': 'legacy-glitch-v3',
+        'effectId': 'FX003',
+        'algorithmVersion': 3,
+        'presetVersion': 2,
+        'presetId': 'cyber_glitch',
+        'parameters': {'preset': 0, 'intensity': 76},
+      });
+
+      final modules = (effect.toMap()['modules'] as List).cast<String>();
+      expect(effect.algorithmVersion, 3);
+      expect(
+        modules,
+        unorderedEquals(
+          DigitalGlitchPreset.version3ModulesById['cyber_glitch']!,
+        ),
+      );
+      expect(modules, isNot(contains('proceduralGraphics')));
     });
 
     test('round-trips a transient FX-track animation offset', () {
