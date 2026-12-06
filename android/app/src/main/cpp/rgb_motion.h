@@ -316,7 +316,13 @@ inline GlitchAnimationState evaluateGlitchAnimation(
   float envelope = 1.0f;
 
   if (controls.animation_mode != 0) {
-    const bool active = probabilitySample < controls.probability;
+    // New V5 effects are usually first inspected while the playhead is parked
+    // at the clip start. Preserve the later probabilistic dark intervals, but
+    // make that first preview sample land inside a deterministic burst.
+    const bool initialPreviewEvent = controls.algorithm_version >= 5 &&
+        eventIndex == 0 && controls.probability > 0.0f;
+    const bool active = probabilitySample < controls.probability ||
+        initialPreviewEvent;
     if (!active) {
       envelope = 0.0f;
     } else if (speed <= 0.0001f) {
@@ -341,8 +347,13 @@ inline GlitchAnimationState evaluateGlitchAnimation(
         hold *= scale;
         recovery *= scale;
       }
-      envelope = glitchEnvelope(
-          static_cast<float>(phase * period), attack, hold, recovery);
+      float eventAge = static_cast<float>(phase * period);
+      if (initialPreviewEvent) {
+        // Start the first event at its stable hold midpoint so a paused
+        // playhead at t=0 shows the effect instead of an invisible attack.
+        eventAge += attack + hold * 0.5f;
+      }
+      envelope = glitchEnvelope(eventAge, attack, hold, recovery);
       if (controls.algorithm_version >= 3) {
         eventStrength = 0.72f + random01(eventKey ^ 0xa511e9b3U) * 0.68f;
         const float secondaryChance = random01(eventKey ^ 0x63d83595U);
