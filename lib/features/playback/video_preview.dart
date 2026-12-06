@@ -289,9 +289,15 @@ class _TextClipOverlay extends StatelessWidget {
       double value(String key, double fallback) => parameters[key] ?? fallback;
       switch (effect.effectId) {
         case 'FX001':
+          final effectTimeSeconds = math
+              .max(
+                0.0,
+                clipTimeSeconds - (effect.runtimeTimeOffsetUs ?? 0) / 1000000,
+              )
+              .toDouble();
           final motion = _textRgbMotion(
             mode: value('mode', 0).round().clamp(0, 7),
-            time: clipTimeSeconds,
+            time: effectTimeSeconds,
             intensity: value('intensity', 65) / 100,
             speed: value('speed', 0.5),
             direction: value('direction', 0),
@@ -365,7 +371,13 @@ class _TextClipOverlay extends StatelessWidget {
                 value('intensity', 35).clamp(0, 100).toDouble() / 100;
             final frequency = value('frequency', 8).clamp(1, 30).toDouble();
             final seed = value('seed', 1).round();
-            final step = (clipTimeSeconds * frequency).floor();
+            final effectTimeSeconds = math
+                .max(
+                  0.0,
+                  clipTimeSeconds - (effect.runtimeTimeOffsetUs ?? 0) / 1000000,
+                )
+                .toDouble();
+            final step = (effectTimeSeconds * frequency).floor();
             final shift =
                 (_textHash(seed ^ step ^ 9187) - 0.5) *
                 canvasSize.width *
@@ -387,10 +399,16 @@ class _TextClipOverlay extends StatelessWidget {
               ],
             );
           } else {
+            final effectTimeSeconds = math
+                .max(
+                  0.0,
+                  clipTimeSeconds - (effect.runtimeTimeOffsetUs ?? 0) / 1000000,
+                )
+                .toDouble();
             final preset = DigitalGlitchPreset.fromId(effect.presetId);
             final modules = preset.modules;
             final motion = _textGlitchMotion(
-              time: clipTimeSeconds,
+              time: effectTimeSeconds,
               speed: value('speed', 0.65),
               seed: value('seed', 1).round(),
               mode: value(
@@ -434,7 +452,7 @@ class _TextClipOverlay extends StatelessWidget {
                 motion.$3 * canvasSize.height * 0.02 * jitterAmount * envelope;
             final waveOffset = modules.contains('wave')
                 ? math.sin(
-                        clipTimeSeconds *
+                        effectTimeSeconds *
                             value('waveFrequency', 7).clamp(1, 40) *
                             2 *
                             math.pi,

@@ -893,13 +893,15 @@ private class TimelineTextOverlay(
         val glitchPresetVersion = (glitch?.get("presetVersion") as? Number)?.toInt() ?: 1
         val glitchMix = ((glitch?.get("mix") as? Number)?.toFloat() ?: 1f)
             .coerceIn(0f, 1f)
+        val glitchRuntimeOffsetUs =
+            (glitch?.get("runtimeTimeOffsetUs") as? Number)?.toLong() ?: 0L
+        val glitchLocalTimeUs = (localTimeUs - glitchRuntimeOffsetUs).coerceAtLeast(0L)
         val glitchMotion = glitchOutput.get()
         glitchMotion.fill(0f)
         if (glitch != null && glitchMix > 0f && glitchPresetVersion >= 2) {
-            val runtimeOffsetUs = (glitch["runtimeTimeOffsetUs"] as? Number)?.toLong() ?: 0L
             evaluateGlitch(
                 glitch,
-                (localTimeUs - runtimeOffsetUs).coerceAtLeast(0L),
+                glitchLocalTimeUs,
                 glitchMotion,
             )
         }
@@ -920,7 +922,7 @@ private class TimelineTextOverlay(
             val frequency = ((glitchParams["frequency"] as? Number)?.toFloat() ?: 8f)
                 .coerceIn(1f, 30f)
             val seed = (glitchParams["seed"] as? Number)?.toInt() ?: 1
-            val step = (localTimeUs / 1_000_000.0 * frequency).toInt()
+            val step = (glitchLocalTimeUs / 1_000_000.0 * frequency).toInt()
             (textRandom(seed xor step xor 9187) - 0.5f) *
                 canvas.width * 0.08f * intensity * glitchMix
         } else if (glitchModuleEnabled("horizontalSlice")) {
@@ -954,7 +956,7 @@ private class TimelineTextOverlay(
                 .coerceIn(0f, 100f) / 100f
             val frequency = ((glitchParams["waveFrequency"] as? Number)?.toFloat() ?: 7f)
                 .coerceIn(1f, 40f)
-            kotlin.math.sin(localTimeUs / 1_000_000.0 * frequency * 2.0 * Math.PI)
+            kotlin.math.sin(glitchLocalTimeUs / 1_000_000.0 * frequency * 2.0 * Math.PI)
                 .toFloat() * canvas.width * 0.015f * amount * glitchEnvelope
         } else {
             0f
@@ -977,7 +979,9 @@ private class TimelineTextOverlay(
         if (rgb != null) {
             val rgbParams = parameters["FX001"].orEmpty()
             val motion = motionOutput.get()
-            evaluateMotion(rgb, localTimeUs, motion)
+            val rgbRuntimeOffsetUs =
+                (rgb["runtimeTimeOffsetUs"] as? Number)?.toLong() ?: 0L
+            evaluateMotion(rgb, (localTimeUs - rgbRuntimeOffsetUs).coerceAtLeast(0L), motion)
             val mix = ((rgb["mix"] as? Number)?.toFloat() ?: 1f).coerceIn(0f, 1f)
             val presetVersion = (rgb["presetVersion"] as? Number)?.toInt() ?: 1
             val hasMotion = kotlin.math.abs(motion[0]) + kotlin.math.abs(motion[1]) > 0.0001f
