@@ -126,7 +126,6 @@ inline GlitchEvent evaluateProceduralGlitchEvent(
     float holdSeconds,
     float recoverySeconds,
     int animationMode) {
-  constexpr double kUint32Range = 4294967296.0;
   if (!std::isfinite(timeSeconds)) timeSeconds = 0.0;
   timeSeconds = std::max(0.0, timeSeconds);
   speed = std::clamp(std::isfinite(speed) ? speed : 0.0f, 0.0f, 1.0f);
