@@ -4,6 +4,10 @@ import androidx.media3.common.Effect
 import java.util.concurrent.atomic.AtomicReference
 
 internal object CineRokEffectFactory {
+    // Keep the known-good V2 path as the production default until V5 passes
+    // device-level preview and export validation.
+    private const val ENABLE_EXPERIMENTAL_FX003_V5 = false
+
     fun create(
         effectStack: List<*>,
         evaluateMotion: (Map<*, *>, Long, FloatArray) -> Unit,
@@ -66,12 +70,20 @@ internal object CineRokEffectFactory {
                     val presetVersion = (effectData["presetVersion"] as? Number)?.toInt() ?: 1
                     output.add(
                         if (presetVersion >= 2) {
-                            CineRokCompositeGlitchEffect(
-                                effectData = effectState,
-                                timeAt = ::effectLocalTimeUs,
-                                animationAt = animationAt,
-                                strictRendering = strictGlitchRendering,
-                            )
+                            if (ENABLE_EXPERIMENTAL_FX003_V5) {
+                                CineRokCompositeGlitchEffect(
+                                    effectData = effectState,
+                                    timeAt = ::effectLocalTimeUs,
+                                    animationAt = animationAt,
+                                    strictRendering = strictGlitchRendering,
+                                )
+                            } else {
+                                CineRokCompositeGlitchStableV2Effect(
+                                    effectData = effectState,
+                                    timeAt = ::effectLocalTimeUs,
+                                    animationAt = animationAt,
+                                )
+                            }
                         } else {
                             CineRokDigitalGlitchEffect(
                                 effectData = effectState,

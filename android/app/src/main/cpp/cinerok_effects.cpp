@@ -140,3 +140,28 @@ Java_com_cinerok_cinerok_MainActivity_evaluateGlitchAnimationNativeInto(
     env->SetFloatArrayRegion(output, 7, 6, proceduralValues);
   }
 }
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_cinerok_cinerok_MainActivity_evaluateGlitchAnimationStableV2NativeInto(
+    JNIEnv* env, jobject, jdouble time_seconds, jfloat speed, jint seed,
+    jint animation_mode, jfloat frequency_hz, jfloat probability,
+    jfloat attack_seconds, jfloat hold_seconds, jfloat recovery_seconds,
+    jfloat randomness, jfloatArray output) {
+  if (output == nullptr || env->GetArrayLength(output) < 5) return;
+  GlitchAnimationControls controls;
+  controls.algorithm_version = 2;
+  controls.animation_mode = std::clamp(animation_mode, 0, 2);
+  controls.frequency_hz = frequency_hz;
+  controls.probability = probability;
+  controls.attack_seconds = attack_seconds;
+  controls.hold_seconds = hold_seconds;
+  controls.recovery_seconds = recovery_seconds;
+  controls.randomness = randomness;
+  const auto state = evaluateGlitchAnimation(
+      time_seconds, speed, static_cast<uint32_t>(std::max(seed, 0)), controls);
+  const jfloat values[] = {
+      state.envelope, state.direction_x, state.direction_y,
+      state.event_seed, state.event_index,
+  };
+  env->SetFloatArrayRegion(output, 0, 5, values);
+}

@@ -281,6 +281,180 @@ internal class CineRokDigitalGlitchEffect(
 }
 
 @OptIn(UnstableApi::class)
+internal class CineRokCompositeGlitchStableV2Effect(
+    private val effectData: AtomicReference<Map<*, *>>,
+    private val timeAt: (Map<*, *>, Long) -> Long,
+    private val animationAt: (Map<*, *>, Long, FloatArray) -> Unit,
+) : GlEffect {
+    private val animation = FloatArray(5)
+    private val resolution = FloatArray(2)
+    private val zeroScale = FloatArray(2)
+
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = try {
+        Log.i(TAG, "Using compatibility renderer V2; procedural V5 renderer is disabled")
+        CineRokShaderProgram(
+            context,
+            useHdr,
+            R.raw.cinerok_composite_glitch_stable_v2_es2,
+            fallbackFragmentShaderId = R.raw.cinerok_passthrough_es2,
+            fallbackEffectName = "Composite Glitch V2",
+            effectRevision = { effectData.get().hashCode() },
+        ) { program, frameTimeUs, width, height ->
+            val data = effectData.get()
+            val parameters = data["parameters"] as? Map<*, *> ?: emptyMap<Any, Any>()
+            val modules = (data["modules"] as? List<*>)
+                ?.filterIsInstance<String>()
+                ?.toSet()
+            fun value(key: String, fallback: Float, min: Float = 0f, max: Float = 100f): Float {
+                val raw = (parameters[key] as? Number)?.toFloat() ?: fallback
+                return (if (raw.isFinite()) raw else fallback).coerceIn(min, max)
+            }
+            fun moduleValue(
+                module: String,
+                key: String,
+                fallback: Float,
+                min: Float = 0f,
+                max: Float = 100f,
+            ): Float = if (modules == null || module in modules) {
+                value(key, fallback, min, max)
+            } else {
+                0f
+            }
+
+            animation.fill(0f)
+            val localTimeUs = timeAt(data, frameTimeUs).coerceAtLeast(0L)
+            val animationValid = try {
+                animationAt(data, localTimeUs, animation)
+                animation.all { it.isFinite() }
+            } catch (error: Exception) {
+                Log.e(TAG, "V2 glitch animation evaluation failed; bypassing this frame", error)
+                false
+            } catch (error: LinkageError) {
+                Log.e(TAG, "V2 glitch native engine is unavailable; bypassing this frame", error)
+                false
+            }
+
+            program.setFloatUniform("uCompositeMode", 1f)
+            program.setFloatUniform("uTimeSeconds", localTimeUs / 1_000_000f)
+            program.setFloatUniform("uEventEnvelope", if (animationValid) animation[0] else 0f)
+            program.setFloatUniform("uEventDirectionX", if (animationValid) animation[1] else 0f)
+            program.setFloatUniform("uEventDirectionY", if (animationValid) animation[2] else 0f)
+            program.setFloatUniform("uEventSeed", if (animationValid) animation[3] else 0f)
+            program.setFloatUniform("uEventIndex", if (animationValid) animation[4] else 0f)
+            program.setFloatUniform("uGlitchIntensity", value("intensity", 65f) / 100f)
+            program.setFloatUniform(
+                "uHorizontalSlice",
+                moduleValue("horizontalSlice", "sliceAmount", 55f) / 100f,
+            )
+            program.setFloatUniform(
+                "uSliceDensity",
+                moduleValue("horizontalSlice", "sliceDensity", 24f, 1f, 64f),
+            )
+            program.setFloatUniform(
+                "uSliceProbability",
+                moduleValue("horizontalSlice", "sliceProbability", 40f) / 100f,
+            )
+            program.setFloatUniform(
+                "uVerticalSlice",
+                moduleValue("verticalSlice", "verticalSliceAmount", 20f) / 100f,
+            )
+            program.setFloatUniform("uStretchAmount", moduleValue("stretch", "stretchAmount", 0f) / 100f)
+            program.setFloatUniform(
+                "uStretchDirection",
+                moduleValue("stretch", "stretchDirection", 0f, 0f, 1f),
+            )
+            program.setFloatUniform(
+                "uStretchRegionCount",
+                moduleValue("stretch", "stretchRegionCount", 3f, 1f, 6f),
+            )
+            program.setFloatUniform(
+                "uStretchAnchor",
+                moduleValue("stretch", "stretchAnchor", 0f, 0f, 2f),
+            )
+            program.setFloatUniform(
+                "uStretchSoftness",
+                moduleValue("stretch", "stretchSoftness", 12f, 0f, 50f) / 100f,
+            )
+            program.setFloatUniform("uBlockSize", moduleValue("block", "blockSize", 32f, 4f, 128f))
+            program.setFloatUniform("uBlockAspect", moduleValue("block", "blockAspect", 0f, 0f, 2f))
+            program.setFloatUniform("uBlockProbability", moduleValue("block", "blockProbability", 25f) / 100f)
+            program.setFloatUniform("uBlockBehavior", moduleValue("block", "blockBehavior", 0f, 0f, 2f))
+            program.setFloatUniform("uNoiseAmount", moduleValue("noise", "noiseAmount", 20f) / 100f)
+            program.setFloatUniform(
+                "uNoiseStreakAmount",
+                moduleValue("noise", "noiseStreakAmount", 0f) / 100f,
+            )
+            program.setFloatUniform("uNoiseColorMode", moduleValue("noise", "noiseColorMode", 0f, 0f, 1f))
+            program.setFloatUniform(
+                "uScanlineStrength",
+                moduleValue("scanlines", "scanlineStrength", 8f) / 100f,
+            )
+            program.setFloatUniform(
+                "uScanlineDensity",
+                moduleValue("scanlines", "scanlineDensity", height * 0.5f, 1f, 1200f),
+            )
+            program.setFloatUniform(
+                "uScanlineThickness",
+                moduleValue("scanlines", "scanlineThickness", 18f, 1f, 50f) / 100f,
+            )
+            program.setFloatUniform("uScanlineSpeed", moduleValue("scanlines", "scanlineSpeed", 0f, 0f, 20f))
+            program.setFloatUniform("uBlurAmount", moduleValue("blur", "blurAmount", 0f) / 100f)
+            program.setFloatUniform("uBlurQuality", moduleValue("blur", "blurQuality", 1f, 0f, 2f))
+            program.setFloatUniform("uRgbOffset", moduleValue("rgb", "rgbAmount", 40f) / 100f)
+            program.setFloatUniform("uWaveAmount", moduleValue("wave", "waveAmount", 0f) / 100f)
+            program.setFloatUniform("uWaveFrequency", moduleValue("wave", "waveFrequency", 7f, 1f, 40f))
+            program.setFloatUniform("uQuantization", moduleValue("quantize", "quantization", 0f) / 100f)
+            program.setFloatUniform("uDirection", value("direction", 0f, 0f, 360f))
+            program.setFloatUniform(
+                "uSpatialJitterAmount",
+                moduleValue("spatialJitter", "spatialJitterAmount", 0f) / 100f,
+            )
+            resolution[0] = width.toFloat()
+            resolution[1] = height.toFloat()
+            program.setFloatsUniform("uResolution", resolution)
+            program.setFloatUniform(
+                "uMix",
+                if (animationValid) {
+                    ((data["mix"] as? Number)?.toFloat() ?: 1f).coerceIn(0f, 1f)
+                } else {
+                    0f
+                },
+            )
+            // This renderer deliberately pins V2 semantics. V5 profile and
+            // procedural settings are not passed to the known-good shader.
+            program.setFloatUniform("uAlgorithmVersion", 2f)
+            program.setFloatUniform("uPresetVersion", 2f)
+            program.setFloatUniform("uEdgeMode", value("edgeMode", 1f, 0f, 1f))
+            program.setFloatUniform("uMotionX", 0f)
+            program.setFloatUniform("uMotionY", 0f)
+            program.setFloatUniform("uRadial", 0f)
+            program.setFloatUniform("uRedOffset", 0f)
+            program.setFloatUniform("uBlueOffset", 0f)
+            program.setFloatUniform("uMaximumDisplacementRatio", 0.04f)
+            program.setFloatsUniform("uRedChannelScale", zeroScale)
+            program.setFloatsUniform("uGreenChannelScale", zeroScale)
+            program.setFloatsUniform("uBlueChannelScale", zeroScale)
+        }
+    } catch (error: Exception) {
+        logGlFailure(context, TAG, "stable V2 shader setup", error)
+        identityEffect.toGlShaderProgram(context, useHdr)
+    } catch (error: LinkageError) {
+        logGlFailure(context, TAG, "stable V2 renderer setup", error)
+        identityEffect.toGlShaderProgram(context, useHdr)
+    }
+
+    override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean = false
+
+    private companion object {
+        const val TAG = "CineRokCompositeGlitchV2"
+        val identityEffect = object : RgbMatrix {
+            override fun getMatrix(presentationTimeUs: Long, useHdr: Boolean): FloatArray =
+                floatArrayOf(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
 internal class CineRokCompositeGlitchEffect(
     private val effectData: AtomicReference<Map<*, *>>,
     private val timeAt: (Map<*, *>, Long) -> Long,

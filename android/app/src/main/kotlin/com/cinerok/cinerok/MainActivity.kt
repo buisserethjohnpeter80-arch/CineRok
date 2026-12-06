@@ -776,6 +776,22 @@ class MainActivity : FlutterActivity() {
             return (if (raw.isFinite()) raw else fallback).coerceIn(minimum, maximum)
         }
         output.fill(0f)
+        if (output.size == 5) {
+            evaluateGlitchAnimationStableV2NativeInto(
+                timeSeconds = frameTimeUs.coerceAtLeast(0L) / 1_000_000.0,
+                speed = parameter("speed", 0.65f, 0f, 1f),
+                seed = parameter("seed", 1f, 0f, 9999f).toInt(),
+                animationMode = parameter("animationMode", 1f, 0f, 2f).toInt(),
+                frequencyHz = parameter("burstFrequency", 4f, 0.25f, 30f),
+                probability = parameter("burstProbability", 45f, 0f, 100f) / 100f,
+                attackSeconds = parameter("attack", 15f, 0f, 500f) / 1000f,
+                holdSeconds = parameter("hold", 60f, 0f, 500f) / 1000f,
+                recoverySeconds = parameter("recovery", 100f, 1f, 1000f) / 1000f,
+                randomness = parameter("randomness", 65f, 0f, 100f) / 100f,
+                output = output,
+            )
+            return
+        }
         evaluateGlitchAnimationNativeInto(
             timeSeconds = frameTimeUs.coerceAtLeast(0L) / 1_000_000.0,
             speed = parameter("speed", 0.65f, 0f, 1f),
@@ -837,6 +853,20 @@ class MainActivity : FlutterActivity() {
         recoverySeconds: Float,
         randomness: Float,
         algorithmVersion: Int,
+        output: FloatArray,
+    )
+
+    private external fun evaluateGlitchAnimationStableV2NativeInto(
+        timeSeconds: Double,
+        speed: Float,
+        seed: Int,
+        animationMode: Int,
+        frequencyHz: Float,
+        probability: Float,
+        attackSeconds: Float,
+        holdSeconds: Float,
+        recoverySeconds: Float,
+        randomness: Float,
         output: FloatArray,
     )
 
