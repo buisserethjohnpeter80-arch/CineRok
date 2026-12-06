@@ -30,17 +30,20 @@ internal class CineRokRgbSplitEffect(
     private val redChannelScaleOutput = FloatArray(2)
     private val greenChannelScaleOutput = FloatArray(2)
     private val blueChannelScaleOutput = FloatArray(2)
+    private val motionAndAspectOutput = FloatArray(4)
+    private val frameOptionsOutput = FloatArray(4)
+    private val radialOptionsOutput = FloatArray(4)
+    private val displacementOptionsOutput = FloatArray(4)
 
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = try {
         CineRokShaderProgram(
             context,
             useHdr,
-            R.raw.cinerok_rgb_split_es2,
+            R.raw.cinerok_rgb_split_only_es2,
             fallbackFragmentShaderId = if (failOnRenderError) null else R.raw.cinerok_passthrough_es2,
             fallbackEffectName = "RGB Split",
         ) { program, timeUs, width, height ->
             val data = effectData.get()
-            program.setFloatUniform("uCompositeMode", 0f)
             val parameters = data["parameters"] as? Map<*, *> ?: emptyMap<Any, Any>()
             fun parameter(name: String, default: Float, minimum: Float, maximum: Float): Float {
                 val value = (parameters[name] as? Number)?.toFloat() ?: default
@@ -65,11 +68,9 @@ internal class CineRokRgbSplitEffect(
                     IllegalStateException("RGB Split could not calculate frame motion"),
                 )
             }
-            program.setFloatUniform("uMotionX", motion?.get(0) ?: 0f)
-            program.setFloatUniform("uMotionY", motion?.get(1) ?: 0f)
-            program.setFloatUniform("uRadial", motion?.get(2) ?: 0f)
-            program.setFloatUniform("uRedOffset", parameter("redOffset", 1.5f, 0f, 5f))
-            program.setFloatUniform("uBlueOffset", parameter("blueOffset", 1.5f, 0f, 5f))
+            val motionX = motion?.get(0) ?: 0f
+            val motionY = motion?.get(1) ?: 0f
+            val radial = motion?.get(2) ?: 0f
             val aspect = width.toFloat() / max(height, 1)
             val algorithmVersion = (data["algorithmVersion"] as? Number)?.toInt() ?: 1
             val presetVersion = (data["presetVersion"] as? Number)?.toInt() ?: 1
@@ -86,38 +87,41 @@ internal class CineRokRgbSplitEffect(
                 val legacyY = farthestY / max(aspect, 0.00001f)
                 kotlin.math.sqrt(farthestX * farthestX + legacyY * legacyY)
             }
-            program.setFloatUniform("uAspect", aspect)
             resolutionOutput[0] = width.toFloat()
             resolutionOutput[1] = height.toFloat()
             program.setFloatsUniform("uResolution", resolutionOutput)
-            program.setFloatUniform("uAlgorithmVersion", algorithmVersion.toFloat())
-            program.setFloatUniform("uPresetVersion", presetVersion.toFloat())
-            program.setFloatUniform("uRadialCenterX", centerX)
-            program.setFloatUniform("uRadialCenterY", centerY)
-            program.setFloatUniform("uRadialReference", radialReference.coerceAtLeast(0.00001f))
-            program.setFloatUniform("uFalloff", parameter("falloff", 1.5f, 0.1f, 4f))
             val edgeMode = if (algorithmVersion < 2) 0f else parameter("edgeMode", 1f, 0f, 1f)
-            program.setFloatUniform("uEdgeMode", edgeMode)
-            program.setFloatUniform(
-                "uMaximumDisplacementRatio",
-                parameter("maxDisplacementRatio", 0.04f, 0.005f, 0.08f),
-            )
+            val mix = ((data["mix"] as? Number)?.toFloat() ?: 1f).coerceIn(0f, 1f)
+            motionAndAspectOutput[0] = motionX
+            motionAndAspectOutput[1] = motionY
+            motionAndAspectOutput[2] = radial
+            motionAndAspectOutput[3] = aspect
+            frameOptionsOutput[0] = if (motion == null) 0f else mix
+            frameOptionsOutput[1] = algorithmVersion.toFloat()
+            frameOptionsOutput[2] = presetVersion.toFloat()
+            frameOptionsOutput[3] = edgeMode
+            radialOptionsOutput[0] = centerX
+            radialOptionsOutput[1] = centerY
+            radialOptionsOutput[2] = radialReference.coerceAtLeast(0.00001f)
+            radialOptionsOutput[3] = parameter("falloff", 1.5f, 0.1f, 4f)
+            displacementOptionsOutput[0] =
+                parameter("maxDisplacementRatio", 0.04f, 0.005f, 0.08f)
+            displacementOptionsOutput[1] = parameter("redOffset", 1.5f, 0f, 5f)
+            displacementOptionsOutput[2] = parameter("blueOffset", 1.5f, 0f, 5f)
+            displacementOptionsOutput[3] = 0f
             redChannelScaleOutput[0] = parameter("redOffsetX", 100f, -200f, 200f) / 100f
             redChannelScaleOutput[1] = parameter("redOffsetY", 0f, -200f, 200f) / 100f
             greenChannelScaleOutput[0] = parameter("greenOffsetX", 0f, -200f, 200f) / 100f
             greenChannelScaleOutput[1] = parameter("greenOffsetY", 0f, -200f, 200f) / 100f
             blueChannelScaleOutput[0] = parameter("blueOffsetX", -100f, -200f, 200f) / 100f
             blueChannelScaleOutput[1] = parameter("blueOffsetY", 0f, -200f, 200f) / 100f
+            program.setFloatsUniform("uMotionAndAspect", motionAndAspectOutput)
+            program.setFloatsUniform("uFrameOptions", frameOptionsOutput)
+            program.setFloatsUniform("uRadialOptions", radialOptionsOutput)
+            program.setFloatsUniform("uDisplacementOptions", displacementOptionsOutput)
             program.setFloatsUniform("uRedChannelScale", redChannelScaleOutput)
             program.setFloatsUniform("uGreenChannelScale", greenChannelScaleOutput)
             program.setFloatsUniform("uBlueChannelScale", blueChannelScaleOutput)
-            if (presetVersion >= 2) {
-                program.setFloatUniform("uRedOffset", 0f)
-                program.setFloatUniform("uBlueOffset", 0f)
-            }
-            // A failed native motion calculation must leave the source frame visible.
-            val mix = ((data["mix"] as? Number)?.toFloat() ?: 1f).coerceIn(0f, 1f)
-            program.setFloatUniform("uMix", if (motion == null) 0f else mix)
         }
     } catch (error: VideoFrameProcessingException) {
         if (failOnRenderError) throw error
@@ -281,20 +285,21 @@ internal class CineRokCompositeGlitchEffect(
     private val effectData: AtomicReference<Map<*, *>>,
     private val timeAt: (Map<*, *>, Long) -> Long,
     private val animationAt: (Map<*, *>, Long, FloatArray) -> Unit,
+    private val strictRendering: Boolean,
 ) : GlEffect {
     private val animation = FloatArray(13)
-    private val resolution = FloatArray(2)
-    private val zeroScale = FloatArray(2)
-    private val proceduralOptions = FloatArray(4)
-    private val proceduralModuleEvents = FloatArray(4)
-    private val proceduralModuleKeys = FloatArray(3)
+    private val packedUniforms = Array(PACKED_UNIFORM_COUNT) { FloatArray(4) }
 
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = try {
         CineRokShaderProgram(
             context,
             useHdr,
-            R.raw.cinerok_rgb_split_es2,
-            fallbackFragmentShaderId = R.raw.cinerok_passthrough_es2,
+            R.raw.cinerok_composite_glitch_es2,
+            fallbackFragmentShaderId = if (strictRendering) {
+                null
+            } else {
+                R.raw.cinerok_passthrough_es2
+            },
             fallbackEffectName = "Composite Glitch",
         ) { program, frameTimeUs, width, height ->
             val data = effectData.get()
@@ -335,96 +340,181 @@ internal class CineRokCompositeGlitchEffect(
             } else {
                 0f
             }
-            program.setFloatUniform("uCompositeMode", if (renderMode in 0.5f..1.5f) 0f else 1f)
-            program.setFloatUniform("uTimeSeconds", localTimeUs / 1_000_000f)
-            program.setFloatUniform("uEventEnvelope", if (animationValid) animation[0] else 0f)
-            program.setFloatUniform("uEventDirectionX", if (animationValid) animation[1] else 0f)
-            program.setFloatUniform("uEventDirectionY", if (animationValid) animation[2] else 0f)
-            program.setFloatUniform("uEventSeed", if (animationValid) animation[3] else 0f)
-            program.setFloatUniform("uEventIndex", if (animationValid) animation[4] else 0f)
-            program.setFloatUniform("uEventStrength", if (animationValid) animation[5] else 1f)
-            program.setFloatUniform("uSecondaryEnvelope", if (animationValid) animation[6] else 0f)
-            proceduralModuleEvents[0] = if (algorithmVersion >= 5) 1f else 0f
-            proceduralModuleEvents[1] = if (animationValid) animation[7] else 0f
-            proceduralModuleEvents[2] = if (animationValid) animation[8] else 0f
-            proceduralModuleEvents[3] = if (animationValid) animation[9] else 0f
-            program.setFloatsUniform("uProceduralModuleEvents", proceduralModuleEvents)
-            proceduralModuleKeys[0] = if (animationValid) animation[10] else 0f
-            proceduralModuleKeys[1] = if (animationValid) animation[11] else 0f
-            proceduralModuleKeys[2] = if (animationValid) animation[12] else 0f
-            program.setFloatsUniform("uProceduralModuleKeys", proceduralModuleKeys)
-            program.setFloatUniform("uGlitchIntensity", value("intensity", 65f) / 100f)
-            program.setFloatUniform("uTuningVersion", algorithmVersion.toFloat())
-            program.setFloatUniform("uStrengthProfile", value("strengthProfile", 1f, 0f, 3f))
-            proceduralOptions[0] = renderMode
-            proceduralOptions[1] = value("overlayBlendMode", 1f, 0f, 2f)
-            proceduralOptions[2] = if (algorithmVersion >= 4) {
-                moduleValue("proceduralGraphics", "proceduralAmount", 0f) / 100f
-            } else {
-                0f
-            }
-            proceduralOptions[3] = value("preset", 0f, 0f, 9f)
-            program.setFloatsUniform("uProceduralOptions", proceduralOptions)
-            program.setFloatUniform("uHorizontalSlice", moduleValue("horizontalSlice", "sliceAmount", 55f) / 100f)
-            program.setFloatUniform("uSliceDensity", moduleValue("horizontalSlice", "sliceDensity", 24f, 1f, 64f))
-            program.setFloatUniform("uSliceProbability", moduleValue("horizontalSlice", "sliceProbability", 40f) / 100f)
-            program.setFloatUniform("uVerticalSlice", moduleValue("verticalSlice", "verticalSliceAmount", 20f) / 100f)
-            program.setFloatUniform("uStretchAmount", moduleValue("stretch", "stretchAmount", 0f) / 100f)
-            program.setFloatUniform("uStretchDirection", moduleValue("stretch", "stretchDirection", 0f, 0f, 1f))
-            program.setFloatUniform("uStretchRegionCount", moduleValue("stretch", "stretchRegionCount", 3f, 1f, 6f))
-            program.setFloatUniform("uStretchAnchor", moduleValue("stretch", "stretchAnchor", 0f, 0f, 2f))
-            program.setFloatUniform("uStretchSoftness", moduleValue("stretch", "stretchSoftness", 12f, 0f, 50f) / 100f)
-            program.setFloatUniform("uBlockSize", moduleValue("block", "blockSize", 32f, 4f, 128f))
-            program.setFloatUniform("uBlockAspect", moduleValue("block", "blockAspect", 0f, 0f, 2f))
-            program.setFloatUniform("uBlockProbability", moduleValue("block", "blockProbability", 25f) / 100f)
-            program.setFloatUniform("uBlockBehavior", moduleValue("block", "blockBehavior", 0f, 0f, 2f))
-            program.setFloatUniform("uNoiseAmount", moduleValue("noise", "noiseAmount", 20f) / 100f)
-            program.setFloatUniform("uNoiseStreakAmount", moduleValue("noise", "noiseStreakAmount", 0f) / 100f)
-            program.setFloatUniform("uNoiseColorMode", moduleValue("noise", "noiseColorMode", 0f, 0f, 1f))
-            program.setFloatUniform("uScanlineStrength", moduleValue("scanlines", "scanlineStrength", 8f) / 100f)
-            program.setFloatUniform("uScanlineDensity", moduleValue("scanlines", "scanlineDensity", height * 0.5f, 1f, 1200f))
-            program.setFloatUniform("uScanlineThickness", moduleValue("scanlines", "scanlineThickness", 18f, 1f, 50f) / 100f)
-            program.setFloatUniform("uScanlineSpeed", moduleValue("scanlines", "scanlineSpeed", 0f, 0f, 20f))
-            program.setFloatUniform("uBlurAmount", moduleValue("blur", "blurAmount", 0f) / 100f)
-            program.setFloatUniform("uBlurQuality", moduleValue("blur", "blurQuality", 1f, 0f, 2f))
-            program.setFloatUniform("uRgbOffset", moduleValue("rgb", "rgbAmount", 40f) / 100f)
-            program.setFloatUniform("uWaveAmount", moduleValue("wave", "waveAmount", 0f) / 100f)
-            program.setFloatUniform("uWaveFrequency", moduleValue("wave", "waveFrequency", 7f, 1f, 40f))
-            program.setFloatUniform("uQuantization", moduleValue("quantize", "quantization", 0f) / 100f)
-            program.setFloatUniform("uDirection", value("direction", 0f, 0f, 360f))
-            program.setFloatUniform("uSpatialJitterAmount", moduleValue("spatialJitter", "spatialJitterAmount", 0f) / 100f)
-            resolution[0] = width.toFloat()
-            resolution[1] = height.toFloat()
-            program.setFloatsUniform("uResolution", resolution)
-            program.setFloatUniform("uMix", if (animationValid) {
+            packedUniforms.forEach { it.fill(0f) }
+            setPacked("uResolution", width.toFloat(), height.toFloat())
+            setPacked("uMix", if (animationValid) {
                 ((data["mix"] as? Number)?.toFloat() ?: 1f).coerceIn(0f, 1f)
             } else 0f)
-            // FX001's native RGB channel sampling is shared by this composite pass.
-            program.setFloatUniform("uAlgorithmVersion", 2f)
-            program.setFloatUniform("uPresetVersion", 2f)
-            program.setFloatUniform("uEdgeMode", value("edgeMode", 1f, 0f, 1f))
-            program.setFloatUniform("uMotionX", 0f)
-            program.setFloatUniform("uMotionY", 0f)
-            program.setFloatUniform("uRadial", 0f)
-            program.setFloatUniform("uRedOffset", 0f)
-            program.setFloatUniform("uBlueOffset", 0f)
-            program.setFloatUniform("uMaximumDisplacementRatio", 0.04f)
-            program.setFloatsUniform("uRedChannelScale", zeroScale)
-            program.setFloatsUniform("uGreenChannelScale", zeroScale)
-            program.setFloatsUniform("uBlueChannelScale", zeroScale)
+            setPacked("uEdgeMode", value("edgeMode", 1f, 0f, 1f))
+            setPacked("uCompositeMode", if (renderMode in 0.5f..1.5f) 0f else 1f)
+            setPacked("uTimeSeconds", localTimeUs / 1_000_000f)
+            setPacked("uGlitchIntensity", value("intensity", 65f) / 100f)
+            setPacked("uEventEnvelope", if (animationValid) animation[0] else 0f)
+            setPacked("uEventDirectionX", if (animationValid) animation[1] else 0f)
+            setPacked("uEventDirectionY", if (animationValid) animation[2] else 0f)
+            setPacked("uEventSeed", if (animationValid) animation[3] else 0f)
+            setPacked("uEventIndex", if (animationValid) animation[4] else 0f)
+            setPacked("uEventStrength", if (animationValid) animation[5] else 1f)
+            setPacked("uSecondaryEnvelope", if (animationValid) animation[6] else 0f)
+            setPacked("uTuningVersion", algorithmVersion.toFloat())
+            setPacked("uStrengthProfile", value("strengthProfile", 1f, 0f, 3f))
+            setPacked("uHorizontalSlice", moduleValue("horizontalSlice", "sliceAmount", 55f) / 100f)
+            setPacked("uSliceDensity", moduleValue("horizontalSlice", "sliceDensity", 24f, 1f, 64f))
+            setPacked("uSliceProbability", moduleValue("horizontalSlice", "sliceProbability", 40f) / 100f)
+            setPacked("uVerticalSlice", moduleValue("verticalSlice", "verticalSliceAmount", 20f) / 100f)
+            setPacked("uStretchAmount", moduleValue("stretch", "stretchAmount", 0f) / 100f)
+            setPacked("uStretchDirection", moduleValue("stretch", "stretchDirection", 0f, 0f, 1f))
+            setPacked("uStretchRegionCount", moduleValue("stretch", "stretchRegionCount", 3f, 1f, 6f))
+            setPacked("uStretchAnchor", moduleValue("stretch", "stretchAnchor", 0f, 0f, 2f))
+            setPacked("uStretchSoftness", moduleValue("stretch", "stretchSoftness", 12f, 0f, 50f) / 100f)
+            setPacked("uBlockSize", moduleValue("block", "blockSize", 32f, 4f, 128f))
+            setPacked("uBlockAspect", moduleValue("block", "blockAspect", 0f, 0f, 2f))
+            setPacked("uBlockProbability", moduleValue("block", "blockProbability", 25f) / 100f)
+            setPacked("uBlockBehavior", moduleValue("block", "blockBehavior", 0f, 0f, 2f))
+            setPacked("uNoiseAmount", moduleValue("noise", "noiseAmount", 20f) / 100f)
+            setPacked("uNoiseStreakAmount", moduleValue("noise", "noiseStreakAmount", 0f) / 100f)
+            setPacked("uNoiseColorMode", moduleValue("noise", "noiseColorMode", 0f, 0f, 1f))
+            setPacked("uScanlineStrength", moduleValue("scanlines", "scanlineStrength", 8f) / 100f)
+            setPacked("uScanlineDensity", moduleValue("scanlines", "scanlineDensity", height * 0.5f, 1f, 1200f))
+            setPacked("uScanlineThickness", moduleValue("scanlines", "scanlineThickness", 18f, 1f, 50f) / 100f)
+            setPacked("uScanlineSpeed", moduleValue("scanlines", "scanlineSpeed", 0f, 0f, 20f))
+            setPacked("uBlurAmount", moduleValue("blur", "blurAmount", 0f) / 100f)
+            setPacked("uBlurQuality", moduleValue("blur", "blurQuality", 1f, 0f, 2f))
+            setPacked("uRgbOffset", moduleValue("rgb", "rgbAmount", 40f) / 100f)
+            setPacked("uWaveAmount", moduleValue("wave", "waveAmount", 0f) / 100f)
+            setPacked("uWaveFrequency", moduleValue("wave", "waveFrequency", 7f, 1f, 40f))
+            setPacked("uQuantization", moduleValue("quantize", "quantization", 0f) / 100f)
+            setPacked("uDirection", value("direction", 0f, 0f, 360f))
+            setPacked("uSpatialJitterAmount", moduleValue("spatialJitter", "spatialJitterAmount", 0f) / 100f)
+            setPacked(
+                "uProceduralOptions",
+                renderMode,
+                value("overlayBlendMode", 1f, 0f, 2f),
+                if (algorithmVersion >= 4) {
+                    moduleValue("proceduralGraphics", "proceduralAmount", 0f) / 100f
+                } else {
+                    0f
+                },
+                value("preset", 0f, 0f, 9f),
+            )
+            setPacked(
+                "uProceduralModuleEvents",
+                if (algorithmVersion >= 5) 1f else 0f,
+                if (animationValid) animation[7] else 0f,
+                if (animationValid) animation[8] else 0f,
+                if (animationValid) animation[9] else 0f,
+            )
+            setPacked(
+                "uProceduralModuleKeys",
+                if (animationValid) animation[10] else 0f,
+                if (animationValid) animation[11] else 0f,
+                if (animationValid) animation[12] else 0f,
+            )
+            packedUniforms.forEachIndexed { index, vector ->
+                program.setFloatsUniform("uGlitchParams$index", vector)
+            }
         }
     } catch (error: Exception) {
+        if (strictRendering) {
+            throw VideoFrameProcessingException(error)
+        }
         Log.e(TAG, "Composite Glitch shader setup failed; showing original frames", error)
         identityEffect.toGlShaderProgram(context, useHdr)
     } catch (error: LinkageError) {
+        if (strictRendering) {
+            throw VideoFrameProcessingException(error)
+        }
         Log.e(TAG, "Composite Glitch renderer is unavailable; showing original frames", error)
         identityEffect.toGlShaderProgram(context, useHdr)
+    }
+
+    private fun setPacked(name: String, value: Float) {
+        val component = PACKED_UNIFORM_OFFSETS[name]
+            ?: error("Unknown Composite Glitch uniform: $name")
+        packedUniforms[component / 4][component % 4] = value
+    }
+
+    private fun setPacked(name: String, x: Float, y: Float) {
+        val component = PACKED_UNIFORM_OFFSETS[name]
+            ?: error("Unknown Composite Glitch uniform: $name")
+        setPackedComponent(component, x)
+        setPackedComponent(component + 1, y)
+    }
+
+    private fun setPacked(name: String, x: Float, y: Float, z: Float) {
+        val component = PACKED_UNIFORM_OFFSETS[name]
+            ?: error("Unknown Composite Glitch uniform: $name")
+        setPackedComponent(component, x)
+        setPackedComponent(component + 1, y)
+        setPackedComponent(component + 2, z)
+    }
+
+    private fun setPacked(name: String, x: Float, y: Float, z: Float, w: Float) {
+        val component = PACKED_UNIFORM_OFFSETS[name]
+            ?: error("Unknown Composite Glitch uniform: $name")
+        setPackedComponent(component, x)
+        setPackedComponent(component + 1, y)
+        setPackedComponent(component + 2, z)
+        setPackedComponent(component + 3, w)
+    }
+
+    private fun setPackedComponent(component: Int, value: Float) {
+        packedUniforms[component / 4][component % 4] = value
     }
 
     override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean = false
 
     private companion object {
         const val TAG = "CineRokCompositeGlitch"
+        const val PACKED_UNIFORM_COUNT = 14
+        val PACKED_UNIFORM_OFFSETS = mapOf(
+            "uResolution" to 0,
+            "uMix" to 2,
+            "uEdgeMode" to 3,
+            "uCompositeMode" to 4,
+            "uTimeSeconds" to 5,
+            "uGlitchIntensity" to 6,
+            "uEventEnvelope" to 7,
+            "uEventDirectionX" to 8,
+            "uEventDirectionY" to 9,
+            "uEventSeed" to 10,
+            "uEventIndex" to 11,
+            "uEventStrength" to 12,
+            "uSecondaryEnvelope" to 13,
+            "uTuningVersion" to 14,
+            "uStrengthProfile" to 15,
+            "uHorizontalSlice" to 16,
+            "uSliceDensity" to 17,
+            "uSliceProbability" to 18,
+            "uVerticalSlice" to 19,
+            "uStretchAmount" to 20,
+            "uStretchDirection" to 21,
+            "uStretchRegionCount" to 22,
+            "uStretchAnchor" to 23,
+            "uStretchSoftness" to 24,
+            "uBlockSize" to 25,
+            "uBlockAspect" to 26,
+            "uBlockProbability" to 27,
+            "uBlockBehavior" to 28,
+            "uNoiseAmount" to 29,
+            "uNoiseStreakAmount" to 30,
+            "uNoiseColorMode" to 31,
+            "uScanlineStrength" to 32,
+            "uScanlineDensity" to 33,
+            "uScanlineThickness" to 34,
+            "uScanlineSpeed" to 35,
+            "uBlurAmount" to 36,
+            "uBlurQuality" to 37,
+            "uRgbOffset" to 38,
+            "uWaveAmount" to 39,
+            "uWaveFrequency" to 40,
+            "uQuantization" to 41,
+            "uDirection" to 42,
+            "uSpatialJitterAmount" to 43,
+            "uProceduralOptions" to 44,
+            "uProceduralModuleEvents" to 48,
+            "uProceduralModuleKeys" to 52,
+        )
         val identityEffect = object : RgbMatrix {
             override fun getMatrix(presentationTimeUs: Long, useHdr: Boolean): FloatArray =
                 floatArrayOf(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)

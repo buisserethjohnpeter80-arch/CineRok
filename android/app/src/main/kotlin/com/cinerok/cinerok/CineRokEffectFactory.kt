@@ -13,6 +13,7 @@ internal object CineRokEffectFactory {
         effectTimeBaseUs: () -> Long = { 0L },
         effectTimeScale: () -> Double = { 1.0 },
         strictRgbRendering: Boolean = false,
+        strictGlitchRendering: Boolean = false,
     ): List<Effect> {
         val output = mutableListOf<Effect>()
         fun effectLocalTimeUs(effectData: Map<*, *>, frameTimeUs: Long): Long {
@@ -69,6 +70,7 @@ internal object CineRokEffectFactory {
                                 effectData = effectState,
                                 timeAt = ::effectLocalTimeUs,
                                 animationAt = animationAt,
+                                strictRendering = strictGlitchRendering,
                             )
                         } else {
                             CineRokDigitalGlitchEffect(

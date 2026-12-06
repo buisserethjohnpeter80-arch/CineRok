@@ -210,6 +210,8 @@ private class CineRokEffectPreviewPlatformView(
                 runtimeParameters = effectParameterStates,
                 effectTimeOffsetUs = { sourceInUs.get() },
                 effectTimeScale = { 1.0 / clipSpeed.get() },
+                strictRgbRendering = true,
+                strictGlitchRendering = true,
             ),
         )
         // Keep the platform view's output dimensions unchanged. Lower the
