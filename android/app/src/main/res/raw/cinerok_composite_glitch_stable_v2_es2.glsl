@@ -112,7 +112,9 @@ void main() {
         + uTimeSeconds * 4.0 + eventKey) * uWaveAmount * 0.025 * event;
     uv += vec2(wave, wave * glitchDirection.y * 0.25);
 
-    float stretchFactor = 1.0 + clamp(uStretchAmount, 0.0, 1.0) * 5.0;
+    // V2 keeps its original result at strength 1. Enhanced profiles can send
+    // up to 2.8, yielding a bounded 15x pixel stretch without invalid UVs.
+    float stretchFactor = 1.0 + clamp(uStretchAmount, 0.0, 2.8) * 5.0;
     for (int region = 0; region < 6; region++) {
       float regionIndex = float(region);
       float regionKey = eventKey + regionIndex * 43.0;
@@ -271,7 +273,7 @@ void main() {
     center.rgb *= 1.0 - line * clamp(uScanlineStrength, 0.0, 1.0) * 0.16 * event;
     vec2 noiseCell = floor(postUV * uResolution * 0.35)
         + vec2(eventKey, floor(uTimeSeconds * 30.0));
-    float noiseAmount = clamp(uNoiseAmount, 0.0, 1.0) * 0.12 * event;
+    float noiseAmount = clamp(uNoiseAmount, 0.0, 2.0) * 0.12 * event;
     float monoNoise = (hash12(noiseCell) - 0.5) * noiseAmount;
     vec3 colorNoise = uNoiseColorMode < 0.5 ? vec3(monoNoise)
         : (vec3(hash12(noiseCell + 17.0), hash12(noiseCell + 43.0),
@@ -283,7 +285,7 @@ void main() {
     float streakMask = step(0.94, streakKey) * step(streakStart, postUV.x)
         * step(postUV.x, streakStart + streakLength);
     float streakNoise = (hash12(vec2(streakRow, eventKey + 271.0)) - 0.5)
-        * clamp(uNoiseStreakAmount, 0.0, 1.0) * 0.42 * streakMask * event;
+        * clamp(uNoiseStreakAmount, 0.0, 2.0) * 0.42 * streakMask * event;
     vec2 corruptionAspect = uBlockAspect < 0.5 ? vec2(1.0)
         : (uBlockAspect < 1.5 ? vec2(1.8, 1.0) : vec2(1.0, 1.8));
     float corruptionScale = min(uResolution.x, uResolution.y) / 1080.0;

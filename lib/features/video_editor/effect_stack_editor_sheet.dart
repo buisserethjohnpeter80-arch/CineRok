@@ -460,9 +460,25 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
           for (final key in basicKeys)
             if (byKey[key] != null) _parameterControl(effect, byKey[key]!),
         if (preset.modules.contains('proceduralGraphics')) ...[
-          _parameterControl(effect, byKey['renderMode']!),
-          _parameterControl(effect, byKey['proceduralAmount']!),
-          _parameterControl(effect, byKey['overlayBlendMode']!),
+          const ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.science_outlined, size: 18),
+            title: Text('Procedural Graphics (Experimental)'),
+            subtitle: Text(
+              'Inactive in the stable renderer; saved values are kept for V5.',
+            ),
+          ),
+          for (final key in const [
+            'renderMode',
+            'proceduralAmount',
+            'overlayBlendMode',
+          ])
+            IgnorePointer(
+              child: Opacity(
+                opacity: 0.45,
+                child: _parameterControl(effect, byKey[key]!),
+              ),
+            ),
         ],
         if (_advancedGlitch)
           for (final key in advancedKeys)
@@ -478,7 +494,7 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
           onChanged: (value) => _update(effect.copyWith(mix: value)),
         ),
         Text(
-          'Algorithm v${effect.algorithmVersion}',
+          'FX003 renderer: Stable V2 (V5 experimental)',
           style: const TextStyle(color: AppColors.secondaryText, fontSize: 11),
         ),
       ],
@@ -627,7 +643,11 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
       return ListTile(
         contentPadding: EdgeInsets.zero,
         title: Text(parameter.label),
-        subtitle: parameter.key == 'mode' && effect.effectId == 'FX001'
+        subtitle: parameter.key == 'strengthProfile' && effect.effectId == 'FX003'
+            ? const Text(
+                'Applied to Cyber Glitch and Glitch Impact in the stable renderer.',
+              )
+            : parameter.key == 'mode' && effect.effectId == 'FX001'
             ? Text(
                 RGBModePreset.fromIndex(value).motionClass ==
                         EffectMotionClass.dynamicEffect

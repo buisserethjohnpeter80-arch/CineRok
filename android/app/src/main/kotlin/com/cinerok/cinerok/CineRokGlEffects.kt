@@ -16,6 +16,7 @@ import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 @OptIn(UnstableApi::class)
@@ -320,6 +321,40 @@ internal class CineRokCompositeGlitchStableV2Effect(
             } else {
                 0f
             }
+            val presetIndex = value("preset", 0f, 0f, 9f).roundToInt()
+            val presetId = data["presetId"] as? String
+            val receivesStrengthProfile = presetId == "cyber_glitch" || presetId == "glitch_impact" ||
+                (presetId == null && (presetIndex == 0 || presetIndex == 4))
+            val strengthProfile = if (receivesStrengthProfile) {
+                value("strengthProfile", 1f, 0f, 3f).roundToInt()
+            } else {
+                1
+            }
+            fun strength(module: String): Float {
+                val profile = when (strengthProfile) {
+                    0 -> 0.5f
+                    2 -> 2f
+                    3 -> 3f
+                    else -> 1f
+                }
+                return when (module) {
+                    "rgb", "blur", "noise" -> when (strengthProfile) {
+                        0 -> 0.5f
+                        2 -> 1.5f
+                        3 -> 2f
+                        else -> 1f
+                    }
+                    "block" -> when (strengthProfile) {
+                        0 -> 0.75f
+                        2 -> 1.35f
+                        3 -> 1.7f
+                        else -> 1f
+                    }
+                    else -> profile
+                }
+            }
+            fun tuned(module: String, key: String, fallback: Float, min: Float = 0f, max: Float = 100f): Float =
+                moduleValue(module, key, fallback, min, max) * strength(module)
 
             animation.fill(0f)
             val localTimeUs = timeAt(data, frameTimeUs).coerceAtLeast(0L)
@@ -344,7 +379,7 @@ internal class CineRokCompositeGlitchStableV2Effect(
             program.setFloatUniform("uGlitchIntensity", value("intensity", 65f) / 100f)
             program.setFloatUniform(
                 "uHorizontalSlice",
-                moduleValue("horizontalSlice", "sliceAmount", 55f) / 100f,
+                tuned("horizontalSlice", "sliceAmount", 55f) / 100f,
             )
             program.setFloatUniform(
                 "uSliceDensity",
@@ -356,9 +391,9 @@ internal class CineRokCompositeGlitchStableV2Effect(
             )
             program.setFloatUniform(
                 "uVerticalSlice",
-                moduleValue("verticalSlice", "verticalSliceAmount", 20f) / 100f,
+                tuned("verticalSlice", "verticalSliceAmount", 20f) / 100f,
             )
-            program.setFloatUniform("uStretchAmount", moduleValue("stretch", "stretchAmount", 0f) / 100f)
+            program.setFloatUniform("uStretchAmount", tuned("stretch", "stretchAmount", 0f) / 100f)
             program.setFloatUniform(
                 "uStretchDirection",
                 moduleValue("stretch", "stretchDirection", 0f, 0f, 1f),
@@ -375,14 +410,22 @@ internal class CineRokCompositeGlitchStableV2Effect(
                 "uStretchSoftness",
                 moduleValue("stretch", "stretchSoftness", 12f, 0f, 50f) / 100f,
             )
-            program.setFloatUniform("uBlockSize", moduleValue("block", "blockSize", 32f, 4f, 128f))
+            program.setFloatUniform(
+                "uBlockSize",
+                (moduleValue("block", "blockSize", 32f, 4f, 128f) * strength("block"))
+                    .coerceIn(4f, 128f),
+            )
             program.setFloatUniform("uBlockAspect", moduleValue("block", "blockAspect", 0f, 0f, 2f))
-            program.setFloatUniform("uBlockProbability", moduleValue("block", "blockProbability", 25f) / 100f)
+            program.setFloatUniform(
+                "uBlockProbability",
+                (moduleValue("block", "blockProbability", 25f) * strength("block"))
+                    .coerceIn(0f, 100f) / 100f,
+            )
             program.setFloatUniform("uBlockBehavior", moduleValue("block", "blockBehavior", 0f, 0f, 2f))
-            program.setFloatUniform("uNoiseAmount", moduleValue("noise", "noiseAmount", 20f) / 100f)
+            program.setFloatUniform("uNoiseAmount", tuned("noise", "noiseAmount", 20f) / 100f)
             program.setFloatUniform(
                 "uNoiseStreakAmount",
-                moduleValue("noise", "noiseStreakAmount", 0f) / 100f,
+                tuned("noise", "noiseStreakAmount", 0f) / 100f,
             )
             program.setFloatUniform("uNoiseColorMode", moduleValue("noise", "noiseColorMode", 0f, 0f, 1f))
             program.setFloatUniform(
@@ -398,16 +441,16 @@ internal class CineRokCompositeGlitchStableV2Effect(
                 moduleValue("scanlines", "scanlineThickness", 18f, 1f, 50f) / 100f,
             )
             program.setFloatUniform("uScanlineSpeed", moduleValue("scanlines", "scanlineSpeed", 0f, 0f, 20f))
-            program.setFloatUniform("uBlurAmount", moduleValue("blur", "blurAmount", 0f) / 100f)
+            program.setFloatUniform("uBlurAmount", tuned("blur", "blurAmount", 0f) / 100f)
             program.setFloatUniform("uBlurQuality", moduleValue("blur", "blurQuality", 1f, 0f, 2f))
-            program.setFloatUniform("uRgbOffset", moduleValue("rgb", "rgbAmount", 40f) / 100f)
-            program.setFloatUniform("uWaveAmount", moduleValue("wave", "waveAmount", 0f) / 100f)
+            program.setFloatUniform("uRgbOffset", tuned("rgb", "rgbAmount", 40f) / 100f)
+            program.setFloatUniform("uWaveAmount", tuned("wave", "waveAmount", 0f) / 100f)
             program.setFloatUniform("uWaveFrequency", moduleValue("wave", "waveFrequency", 7f, 1f, 40f))
             program.setFloatUniform("uQuantization", moduleValue("quantize", "quantization", 0f) / 100f)
             program.setFloatUniform("uDirection", value("direction", 0f, 0f, 360f))
             program.setFloatUniform(
                 "uSpatialJitterAmount",
-                moduleValue("spatialJitter", "spatialJitterAmount", 0f) / 100f,
+                tuned("spatialJitter", "spatialJitterAmount", 0f) / 100f,
             )
             resolution[0] = width.toFloat()
             resolution[1] = height.toFloat()
