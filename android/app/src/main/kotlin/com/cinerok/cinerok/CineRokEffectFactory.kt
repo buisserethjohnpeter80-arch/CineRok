@@ -18,6 +18,7 @@ internal object CineRokEffectFactory {
         effectTimeScale: () -> Double = { 1.0 },
         strictRgbRendering: Boolean = false,
         strictGlitchRendering: Boolean = false,
+        strictStreakRendering: Boolean = false,
     ): List<Effect> {
         val output = mutableListOf<Effect>()
         fun effectLocalTimeUs(effectData: Map<*, *>, frameTimeUs: Long): Long {
@@ -68,6 +69,27 @@ internal object CineRokEffectFactory {
                         evaluateGlitchAnimation(currentData, frameTimeUs, output)
                     }
                     val presetVersion = (effectData["presetVersion"] as? Number)?.toInt() ?: 1
+                    val parameters = effectData["parameters"] as? Map<*, *> ?: emptyMap<Any, Any>()
+                    val modules = (effectData["modules"] as? List<*>)
+                        ?.filterIsInstance<String>()
+                        ?.toSet()
+                    val presetId = effectData["presetId"] as? String
+                    val presetIndex = (parameters["preset"] as? Number)?.toInt() ?: 0
+                    val effectAlgorithmVersion =
+                        (effectData["algorithmVersion"] as? Number)?.toInt() ?: 0
+                    val streakEnabled = (parameters["digitalStreakEnabled"] as? Number)
+                        ?.toFloat()?.let { it >= 0.5f } == true
+                    val streakVersion = (parameters["digitalStreakVersion"] as? Number)
+                        ?.toInt() ?: 0
+                    val isCyberGlitch = presetId == "cyber_glitch" ||
+                        (presetId == null && presetIndex == 0)
+                    val canRenderStreak = !ENABLE_EXPERIMENTAL_FX003_V5 &&
+                        presetVersion >= 2 && effectAlgorithmVersion >= 5 &&
+                        isCyberGlitch && (modules == null || "proceduralGraphics" in modules) &&
+                        streakEnabled && streakVersion >= 1
+                    val renderMode = (parameters["renderMode"] as? Number)?.toFloat() ?: 0f
+                    val renderStreak = canRenderStreak && renderMode >= 0.5f
+                    val graphicOverlayOnly = renderStreak && renderMode < 1.5f
                     output.add(
                         if (presetVersion >= 2) {
                             if (ENABLE_EXPERIMENTAL_FX003_V5) {
@@ -82,6 +104,7 @@ internal object CineRokEffectFactory {
                                     effectData = effectState,
                                     timeAt = ::effectLocalTimeUs,
                                     animationAt = animationAt,
+                                    bypassPixelDistortion = graphicOverlayOnly,
                                 )
                             }
                         } else {
@@ -91,6 +114,16 @@ internal object CineRokEffectFactory {
                             )
                         },
                     )
+                    if (renderStreak) {
+                        output.add(
+                            CineRokDigitalStreakEffect(
+                                effectData = effectState,
+                                timeAt = ::effectLocalTimeUs,
+                                animationAt = animationAt,
+                                strictRendering = strictStreakRendering,
+                            ),
+                        )
+                    }
                 }
             }
         }
@@ -112,7 +145,19 @@ internal object CineRokEffectFactory {
             .filter { it["enabled"] as? Boolean != false }
             .joinToString("|") { effectData ->
                 val effectId = effectData["effectId"] as? String ?: ""
-                "${runtimeKey(effectData)}:$effectId:${effectData["position"]}"
+                val parameters = effectData["parameters"] as? Map<*, *> ?: emptyMap<Any, Any>()
+                val streakEnabled = (parameters["digitalStreakEnabled"] as? Number)
+                    ?.toFloat()?.let { it >= 0.5f } == true
+                val streakVersion = (parameters["digitalStreakVersion"] as? Number)
+                    ?.toInt() ?: 0
+                val streakModule = if (effectId == "FX003" && streakEnabled && streakVersion >= 1) {
+                    ":streak:${effectData["presetId"]}:${parameters["preset"]}:" +
+                        "${parameters["digitalStreakVersion"]}:" +
+                        "${parameters["digitalStreakEnabled"]}:${parameters["renderMode"]}"
+                } else {
+                    ""
+                }
+                "${runtimeKey(effectData)}:$effectId:${effectData["position"]}$streakModule"
             }
 
     private fun runtimeKey(effectData: Map<*, *>): String =

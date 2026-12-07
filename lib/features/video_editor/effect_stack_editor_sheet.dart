@@ -465,20 +465,52 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
             leading: Icon(Icons.science_outlined, size: 18),
             title: Text('Procedural Graphics (Experimental)'),
             subtitle: Text(
-              'Inactive in the stable renderer; saved values are kept for V5.',
+              'V5 controls remain inactive. Digital Streak below is a separate opt-in module.',
             ),
           ),
-          for (final key in const [
-            'renderMode',
-            'proceduralAmount',
-            'overlayBlendMode',
-          ])
-            IgnorePointer(
-              child: Opacity(
-                opacity: 0.45,
-                child: _parameterControl(effect, byKey[key]!),
-              ),
+        ],
+        if (preset.id == 'cyber_glitch' &&
+            effect.algorithmVersion >= 5 &&
+            effect.presetVersion >= 2) ...[
+          const ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.waves_outlined, size: 18),
+            title: Text('Digital Streak Generator'),
+            subtitle: Text(
+              'Optional GPU overlay. Existing projects stay off until enabled.',
             ),
+          ),
+          _parameterControl(effect, byKey['digitalStreakEnabled']!),
+          if ((effect.parameters['digitalStreakEnabled'] ?? 0) >= 0.5) ...[
+            _parameterControl(effect, byKey['renderMode']!),
+            if ((effect.parameters['renderMode'] ?? 0) < 0.5)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 8),
+                child: Text(
+                  'Digital Streak is hidden in Distortion Only. Choose Graphic Overlay or Composite to see it.',
+                  style: TextStyle(
+                    color: AppColors.secondaryText,
+                    fontSize: 12,
+                  ),
+                ),
+              ),
+            for (final key in const [
+              'digitalStreakAmount',
+              'digitalStreakDensity',
+              'digitalStreakGlow',
+            ])
+              _parameterControl(effect, byKey[key]!),
+            if (_advancedGlitch)
+              for (final key in const [
+                'digitalStreakLength',
+                'digitalStreakThickness',
+                'digitalStreakLifetime',
+                'digitalStreakPalette',
+                'digitalStreakDirectionVariation',
+                'overlayBlendMode',
+              ])
+                _parameterControl(effect, byKey[key]!),
+          ],
         ],
         if (_advancedGlitch)
           for (final key in advancedKeys)
@@ -670,6 +702,22 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
             if (next == null) return;
             if (effect.effectId == 'FX001' && parameter.key == 'mode') {
               _updateRgbMode(effect, next);
+              return;
+            }
+            if (effect.effectId == 'FX003' &&
+                parameter.key == 'digitalStreakEnabled') {
+              final enableStreak = next >= 0.5;
+              _update(
+                effect.copyWith(
+                  parameters: {
+                    ...effect.parameters,
+                    parameter.key: next,
+                    'digitalStreakVersion': enableStreak
+                        ? 1.0
+                        : (effect.parameters['digitalStreakVersion'] ?? 1.0),
+                  },
+                ),
+              );
               return;
             }
             _update(

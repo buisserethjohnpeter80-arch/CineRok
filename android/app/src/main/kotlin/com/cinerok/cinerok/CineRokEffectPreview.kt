@@ -221,6 +221,7 @@ private class CineRokEffectPreviewPlatformView(
                 effectTimeOffsetUs = { sourceInUs.get() },
                 effectTimeScale = { 1.0 / clipSpeed.get() },
                 strictRgbRendering = true,
+                strictStreakRendering = false,
                 // A preview shader failure must not kill the Media3 player.
                 // FX003 keeps a passthrough fallback so the source video can
                 // continue playing while the renderer reports the GL failure.

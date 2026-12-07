@@ -286,6 +286,7 @@ internal class CineRokCompositeGlitchStableV2Effect(
     private val effectData: AtomicReference<Map<*, *>>,
     private val timeAt: (Map<*, *>, Long) -> Long,
     private val animationAt: (Map<*, *>, Long, FloatArray) -> Unit,
+    private val bypassPixelDistortion: Boolean = false,
 ) : GlEffect {
     private val animation = FloatArray(5)
     private val resolution = FloatArray(2)
@@ -330,6 +331,10 @@ internal class CineRokCompositeGlitchStableV2Effect(
             } else {
                 1
             }
+            val directionDegrees = value("direction", 0f, 0f, 360f)
+            val normalizedDirection = directionDegrees % 360f
+            val directionalSlicesEnabled = receivesStrengthProfile &&
+                (strengthProfile != 1 || normalizedDirection > 0.0001f)
             fun strength(module: String): Float {
                 val profile = when (strengthProfile) {
                     0 -> 0.5f
@@ -457,7 +462,7 @@ internal class CineRokCompositeGlitchStableV2Effect(
             program.setFloatUniform("uWaveAmount", tuned("wave", "waveAmount", 0f) / 100f)
             program.setFloatUniform("uWaveFrequency", moduleValue("wave", "waveFrequency", 7f, 1f, 40f))
             program.setFloatUniform("uQuantization", moduleValue("quantize", "quantization", 0f) / 100f)
-            program.setFloatUniform("uDirection", value("direction", 0f, 0f, 360f))
+            program.setFloatUniform("uDirection", directionDegrees)
             program.setFloatUniform(
                 "uSpatialJitterAmount",
                 tuned("spatialJitter", "spatialJitterAmount", 0f) / 100f,
@@ -467,7 +472,9 @@ internal class CineRokCompositeGlitchStableV2Effect(
             program.setFloatsUniform("uResolution", resolution)
             program.setFloatUniform(
                 "uMix",
-                if (animationValid) {
+                if (bypassPixelDistortion) {
+                    0f
+                } else if (animationValid) {
                     ((data["mix"] as? Number)?.toFloat() ?: 1f).coerceIn(0f, 1f)
                 } else {
                     0f
@@ -478,7 +485,10 @@ internal class CineRokCompositeGlitchStableV2Effect(
             program.setFloatUniform("uAlgorithmVersion", 2f)
             program.setFloatUniform("uPresetVersion", 2f)
             program.setFloatUniform("uEdgeMode", value("edgeMode", 1f, 0f, 1f))
-            program.setFloatUniform("uMotionX", 0f)
+            // Reuse the existing motion uniforms as an opt-in marker for V2
+            // directional slice axes. Zero preserves the legacy V2 result.
+            val directionalSliceMarker = if (directionalSlicesEnabled) 1f else 0f
+            program.setFloatUniform("uMotionX", directionalSliceMarker)
             program.setFloatUniform("uMotionY", 0f)
             program.setFloatUniform("uRadial", 0f)
             program.setFloatUniform("uRedOffset", 0f)
@@ -560,6 +570,110 @@ internal class CineRokCompositeGlitchStableV2Effect(
         val EVENT_INDEX_HASH = 0x9e3779b9L.toInt()
         val TIME_BUCKET_HASH = 0x85ebca6bL.toInt()
         const val HASH_UNIT_SCALE = 1f / 16777216f
+        val identityEffect = object : RgbMatrix {
+            override fun getMatrix(presentationTimeUs: Long, useHdr: Boolean): FloatArray =
+                floatArrayOf(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
+internal class CineRokDigitalStreakEffect(
+    private val effectData: AtomicReference<Map<*, *>>,
+    private val timeAt: (Map<*, *>, Long) -> Long,
+    private val animationAt: (Map<*, *>, Long, FloatArray) -> Unit,
+    private val strictRendering: Boolean,
+) : GlEffect {
+    private val animation = FloatArray(13)
+    private val resolution = FloatArray(2)
+    private val animationFailureLogged = AtomicBoolean(false)
+
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = try {
+        CineRokShaderProgram(
+            context,
+            useHdr,
+            R.raw.cinerok_digital_streak_es2,
+            fallbackFragmentShaderId = if (strictRendering) {
+                null
+            } else {
+                R.raw.cinerok_passthrough_es2
+            },
+            fallbackEffectName = "Digital Streak",
+            effectRevision = { effectData.get().hashCode() },
+        ) { program, frameTimeUs, width, height ->
+            val data = effectData.get()
+            val parameters = data["parameters"] as? Map<*, *> ?: emptyMap<Any, Any>()
+            fun value(key: String, fallback: Float, min: Float, max: Float): Float {
+                val raw = (parameters[key] as? Number)?.toFloat() ?: fallback
+                return (if (raw.isFinite()) raw else fallback).coerceIn(min, max)
+            }
+
+            val localTimeUs = timeAt(data, frameTimeUs).coerceAtLeast(0L)
+            animation.fill(0f)
+            val animationValid = try {
+                animationAt(data, localTimeUs, animation)
+                animation.all { it.isFinite() }
+            } catch (error: Exception) {
+                logAnimationFailure(error)
+                false
+            } catch (error: LinkageError) {
+                logAnimationFailure(error)
+                false
+            }
+            if (!animationValid && strictRendering) {
+                throw VideoFrameProcessingException(
+                    IllegalStateException("Digital Streak could not evaluate its timeline event"),
+                )
+            }
+
+            resolution[0] = width.toFloat()
+            resolution[1] = height.toFloat()
+            program.setFloatsUniform("uResolution", resolution)
+            program.setFloatUniform("uTimeSeconds", localTimeUs / 1_000_000f)
+            program.setFloatUniform("uMix", ((data["mix"] as? Number)?.toFloat() ?: 1f).coerceIn(0f, 1f))
+            program.setFloatUniform("uIntensity", value("intensity", 65f, 0f, 100f) / 100f)
+            program.setFloatUniform("uStreakAmount", value("digitalStreakAmount", 55f, 0f, 100f) / 100f)
+            program.setFloatUniform("uStreakDensity", value("digitalStreakDensity", 2f, 0f, 4f))
+            program.setFloatUniform("uStreakLength", value("digitalStreakLength", 34f, 3f, 65f) / 100f)
+            program.setFloatUniform("uStreakThickness", value("digitalStreakThickness", 2f, 1f, 8f))
+            program.setFloatUniform("uStreakLifetime", value("digitalStreakLifetime", 420f, 80f, 900f) / 1000f)
+            program.setFloatUniform("uStreakGlow", value("digitalStreakGlow", 35f, 0f, 100f) / 100f)
+            program.setFloatUniform("uDirection", value("direction", 0f, 0f, 360f))
+            program.setFloatUniform("uDirectionVariation", value("digitalStreakDirectionVariation", 15f, 0f, 100f) / 100f)
+            program.setFloatUniform("uSpeed", value("speed", 0.65f, 0f, 1f))
+            program.setFloatUniform("uPalette", value("digitalStreakPalette", 0f, 0f, 3f))
+            program.setFloatUniform("uBlendMode", value("overlayBlendMode", 1f, 0f, 2f))
+            program.setFloatUniform("uAnimationMode", value("animationMode", 1f, 0f, 2f))
+            program.setFloatUniform("uSeed", value("seed", 1f, 0f, 9999f))
+            program.setFloatUniform("uEventEnvelope", if (animationValid) animation[7].coerceIn(0f, 1f) else 1f)
+            program.setFloatUniform("uEventSeed", if (animationValid) animation[10] else value("seed", 1f, 0f, 9999f))
+            program.setFloatUniform("uEventIndex", if (animationValid) animation[4] else 0f)
+            program.setFloatUniform("uEventStrength", if (animationValid) animation[5].coerceIn(0f, 2f) else 1f)
+        }
+    } catch (error: VideoFrameProcessingException) {
+        if (strictRendering) throw error
+        Log.e(TAG, "Digital Streak shader setup failed; preserving the prior FX003 frame", error)
+        identityEffect.toGlShaderProgram(context, useHdr)
+    } catch (error: RuntimeException) {
+        if (strictRendering) throw error
+        Log.e(TAG, "Digital Streak setup failed; preserving the prior FX003 frame", error)
+        identityEffect.toGlShaderProgram(context, useHdr)
+    } catch (error: GlUtil.GlException) {
+        if (strictRendering) throw error
+        Log.e(TAG, "Digital Streak GL setup failed; preserving the prior FX003 frame", error)
+        identityEffect.toGlShaderProgram(context, useHdr)
+    }
+
+    private fun logAnimationFailure(error: Throwable) {
+        if (animationFailureLogged.compareAndSet(false, true)) {
+            Log.e(TAG, "Digital Streak timeline evaluation failed", error)
+        }
+    }
+
+    override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean = false
+
+    private companion object {
+        const val TAG = "CineRokDigitalStreak"
         val identityEffect = object : RgbMatrix {
             override fun getMatrix(presentationTimeUs: Long, useHdr: Boolean): FloatArray =
                 floatArrayOf(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)

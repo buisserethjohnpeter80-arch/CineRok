@@ -264,6 +264,15 @@ void main() {
             'renderMode',
             'overlayBlendMode',
             'proceduralAmount',
+            'digitalStreakEnabled',
+            'digitalStreakAmount',
+            'digitalStreakDensity',
+            'digitalStreakLength',
+            'digitalStreakThickness',
+            'digitalStreakLifetime',
+            'digitalStreakGlow',
+            'digitalStreakPalette',
+            'digitalStreakDirectionVariation',
           ]),
         );
         expect(
@@ -352,6 +361,43 @@ void main() {
         );
       },
     );
+
+    test('Digital Streak stays opt-in and its version persists', () {
+      final existingProject = CineRokEffectInstance.fromMap({
+        'instanceId': 'pre-streak-project',
+        'effectId': 'FX003',
+        'algorithmVersion': 5,
+        'presetVersion': 4,
+        'presetId': 'cyber_glitch',
+        'parameters': {
+          'preset': 0,
+          'renderMode': 2,
+          'proceduralAmount': 72,
+        },
+      });
+
+      expect(existingProject.parameters['digitalStreakEnabled'], 0);
+      expect(existingProject.parameters['digitalStreakAmount'], 55);
+      expect(existingProject.parameters['proceduralAmount'], 72);
+      expect(
+        existingProject.parameters.containsKey('digitalStreakVersion'),
+        isFalse,
+      );
+
+      final enabled = existingProject.copyWith(
+        parameters: {
+          ...existingProject.parameters,
+          'digitalStreakEnabled': 1.0,
+          'digitalStreakVersion': 1.0,
+        },
+      );
+      final restored = CineRokEffectInstance.fromMap(enabled.toMap());
+
+      expect(restored.parameters['digitalStreakEnabled'], 1);
+      expect(restored.parameters['digitalStreakVersion'], 1);
+      expect(restored.parameters['digitalStreakAmount'], 55);
+      expect(restored.parameters['proceduralAmount'], 72);
+    });
 
     test('keeps an existing FX003 V4 project on its original modules', () {
       final legacyV4 = CineRokEffectInstance.fromMap({

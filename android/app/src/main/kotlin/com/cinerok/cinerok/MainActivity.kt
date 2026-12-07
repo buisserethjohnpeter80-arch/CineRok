@@ -405,6 +405,7 @@ class MainActivity : FlutterActivity() {
                                 evaluateGlitchAnimationForEffect(effectData, timeUs, output)
                             },
                             strictRgbRendering = true,
+                            strictStreakRendering = true,
                         ),
                     )
                     if (isVisualTrack) {
@@ -446,6 +447,7 @@ class MainActivity : FlutterActivity() {
                                 effectTimeOffsetUs = { localStartUs },
                                 effectTimeBaseUs = { effectLocalStartUs },
                                 strictRgbRendering = true,
+                                strictStreakRendering = true,
                             )) {
                                 val glEffect = effect as? GlEffect ?: continue
                                 effects.add(

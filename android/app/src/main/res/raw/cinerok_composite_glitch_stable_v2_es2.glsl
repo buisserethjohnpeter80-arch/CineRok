@@ -106,7 +106,15 @@ void main() {
     float columnActive = step(1.0 - clamp(uSliceProbability * 0.65, 0.0, 1.0), columnRandom);
     float verticalShift = (columnRandom * 2.0 - 1.0) * uVerticalSlice
         * 0.035 * event * columnActive;
-    uv += vec2(sliceShift, verticalShift);
+    // Stable V2 keeps its legacy X/Y axes unless Kotlin explicitly enables
+    // directional slices for Cyber Glitch or Glitch Impact. The shared
+    // direction also incorporates the deterministic per-event variation.
+    if (abs(uMotionX) > 0.5) {
+      vec2 perpendicularDirection = vec2(-glitchDirection.y, glitchDirection.x);
+      uv += glitchDirection * sliceShift + perpendicularDirection * verticalShift;
+    } else {
+      uv += vec2(sliceShift, verticalShift);
+    }
 
     float wave = sin(uv.y * max(1.0, uWaveFrequency) * 6.2831853
         + uTimeSeconds * 4.0 + eventKey) * uWaveAmount * 0.025 * event;
