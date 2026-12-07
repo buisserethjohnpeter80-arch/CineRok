@@ -358,6 +358,7 @@ internal class CineRokCompositeGlitchStableV2Effect(
 
             animation.fill(0f)
             val localTimeUs = timeAt(data, frameTimeUs).coerceAtLeast(0L)
+            val animationSpeed = value("speed", 0.65f, 0f, 1f)
             val animationValid = try {
                 animationAt(data, localTimeUs, animation)
                 animation.all { it.isFinite() }
@@ -412,8 +413,17 @@ internal class CineRokCompositeGlitchStableV2Effect(
             )
             program.setFloatUniform(
                 "uBlockSize",
-                (moduleValue("block", "blockSize", 32f, 4f, 128f) * strength("block"))
-                    .coerceIn(4f, 128f),
+                (
+                    moduleValue("block", "blockSize", 32f, 4f, 128f) * strength("block") *
+                        dynamicBlockScale(
+                            strengthProfile = strengthProfile,
+                            enabled = receivesStrengthProfile && animationValid,
+                            localTimeUs = localTimeUs,
+                            speed = animationSpeed,
+                            eventSeed = animation[3],
+                            eventIndex = animation[4],
+                        )
+                    ).coerceIn(4f, 128f),
             )
             program.setFloatUniform("uBlockAspect", moduleValue("block", "blockAspect", 0f, 0f, 2f))
             program.setFloatUniform(
@@ -488,8 +498,68 @@ internal class CineRokCompositeGlitchStableV2Effect(
 
     override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean = false
 
+    private fun dynamicBlockScale(
+        strengthProfile: Int,
+        enabled: Boolean,
+        localTimeUs: Long,
+        speed: Float,
+        eventSeed: Float,
+        eventIndex: Float,
+    ): Float {
+        // Normal keeps the exact V2 block dimensions. Selecting another
+        // profile opts the two enhanced presets into deterministic variation.
+        if (!enabled || strengthProfile == 1 || speed <= 0f) return 1f
+
+        val scaledTime = localTimeUs / 1_000_000.0 * speed.toDouble() * BLOCK_SCALE_FREQUENCY_HZ
+        val timeBucket = scaledTime.toLong().toInt()
+        val eventSeedBits = if (eventSeed.isFinite()) eventSeed.toInt() else 0
+        val eventIndexBits = if (eventIndex.isFinite()) eventIndex.toInt() else 0
+        val randomBits = hash32(
+            eventSeedBits xor
+                (eventIndexBits * EVENT_INDEX_HASH) xor
+                (timeBucket * TIME_BUCKET_HASH),
+        )
+        val unit = (randomBits ushr 8) * HASH_UNIT_SCALE
+        val minimum: Float
+        val maximum: Float
+        when (strengthProfile) {
+            0 -> {
+                minimum = 0.92f
+                maximum = 1.08f
+            }
+            2 -> {
+                minimum = 0.82f
+                maximum = 1.25f
+            }
+            3 -> {
+                minimum = 0.68f
+                maximum = 1.42f
+            }
+            else -> {
+                minimum = 1f
+                maximum = 1f
+            }
+        }
+        return minimum + (maximum - minimum) * unit
+    }
+
+    private fun hash32(value: Int): Int {
+        var result = value
+        result = result xor (result ushr 16)
+        result *= HASH_MULTIPLIER_1
+        result = result xor (result ushr 15)
+        result *= HASH_MULTIPLIER_2
+        return result xor (result ushr 16)
+    }
+
     private companion object {
         const val TAG = "CineRokCompositeGlitchV2"
+        const val BLOCK_SCALE_FREQUENCY_HZ = 1.3
+        const val HASH_MULTIPLIER_1 = 0x7feb352d
+        val HASH_MULTIPLIER_2 = 0x846ca68bL.toInt()
+        val EVENT_INDEX_HASH = 0x9e3779b9L.toInt()
+        val TIME_BUCKET_HASH = 0x85ebca6bL.toInt()
+        const val HASH_UNIT_SCALE = 1f / 16777216f
         val identityEffect = object : RgbMatrix {
             override fun getMatrix(presentationTimeUs: Long, useHdr: Boolean): FloatArray =
                 floatArrayOf(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
