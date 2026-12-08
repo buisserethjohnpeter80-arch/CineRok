@@ -8,12 +8,106 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('CineRok effect registry', () {
-    test('contains the first three stable effect IDs', () {
+    test('keeps existing effect IDs and registers independent FX012', () {
       expect(CineRokEffectRegistry.all.map((effect) => effect.id), [
         'FX001',
         'FX002',
         'FX003',
+        'FX012',
       ]);
+    });
+
+    test('defines the independent 13-preset lens collection by stable IDs', () {
+      expect(LensDistortionPreset.all, hasLength(13));
+      expect(LensDistortionPreset.all.map((preset) => preset.id), [
+        for (var id = 1; id <= 13; id++) 'LD${id.toString().padLeft(3, '0')}',
+      ]);
+      expect(LensDistortionPreset.implemented.map((preset) => preset.name), [
+        'Bulge',
+        'Pinch',
+      ]);
+      expect(
+        LensDistortionPreset.all
+            .where(
+              (preset) => preset.motionClass == EffectMotionClass.dynamicEffect,
+            )
+            .map((preset) => preset.id),
+        ['LD009', 'LD010', 'LD011', 'LD012', 'LD013'],
+      );
+    });
+
+    test('creates and round-trips FX012 with clamped finite parameters', () {
+      final created = CineRokEffectInstance.create(
+        CineRokEffectRegistry.lensDistortion,
+        2,
+      );
+      expect(created.effectId, 'FX012');
+      expect(created.algorithmVersion, 1);
+      expect(created.presetId, 'LD002');
+      expect(created.parameters['mode'], 0);
+      expect(created.parameters['radius'], 75);
+      expect(created.parameters['edgeMode'], 1);
+      expect(created.parameters['zoomCompensation'], 1);
+
+      final edited = created.copyWith(
+        presetId: 'LD003',
+        parameters: {
+          ...created.parameters,
+          'mode': 1,
+          'intensity': 125,
+          'radius': 2,
+          'centerX': 37.5,
+          'falloff': 8,
+          'zoomCompensation': 9,
+          'edgeMode': 9,
+        },
+        mix: 0.35,
+      );
+      final restored = CineRokEffectInstance.fromMap(edited.toMap());
+      expect(restored.presetId, 'LD003');
+      expect(restored.parameters['mode'], 1);
+      expect(restored.parameters['intensity'], 100);
+      expect(restored.parameters['radius'], 5);
+      expect(restored.parameters['centerX'], 37.5);
+      expect(restored.parameters['falloff'], 5);
+      expect(restored.parameters['zoomCompensation'], 3);
+      expect(restored.parameters['edgeMode'], 3);
+      expect(restored.mix, 0.35);
+      expect(restored.position, 2);
+    });
+
+    test('replaces non-finite FX012 values with safe defaults', () {
+      final effect = CineRokEffectInstance.fromMap({
+        'effectId': 'FX012',
+        'parameters': {
+          'mode': double.nan,
+          'intensity': double.infinity,
+          'radius': double.negativeInfinity,
+          'centerX': double.nan,
+          'falloff': double.infinity,
+          'zoomCompensation': double.nan,
+          'edgeMode': double.infinity,
+        },
+      });
+      expect(effect.presetId, 'LD002');
+      expect(effect.parameters['mode'], 0);
+      expect(effect.parameters['intensity'], 60);
+      expect(effect.parameters['radius'], 75);
+      expect(effect.parameters['centerX'], 50);
+      expect(effect.parameters['falloff'], 2);
+      expect(effect.parameters['zoomCompensation'], 1);
+      expect(effect.parameters['edgeMode'], 1);
+    });
+
+    test('keeps preset identity consistent with the serialized lens mode', () {
+      final pinch = CineRokEffectInstance.fromMap({
+        'effectId': 'FX012',
+        'algorithmVersion': 1,
+        'presetId': 'LD002',
+        'parameters': {'mode': 1},
+      });
+      expect(pinch.presetId, 'LD003');
+      expect(pinch.parameters['mode'], 1);
     });
 
     test('classifies RGB presets as static or time-driven', () {
@@ -295,6 +389,36 @@ void main() {
             DigitalGlitchPreset.all[index].defaults,
           );
         }
+
+        final lens = (manifest['presets'] as List<dynamic>)
+            .cast<Map<String, dynamic>>()
+            .singleWhere((preset) => preset['id'] == 'FX012');
+        final lensPresets = (lens['presetCollection'] as List<dynamic>)
+            .cast<Map<String, dynamic>>();
+        expect(
+          lensPresets.map((preset) => preset['id']),
+          LensDistortionPreset.all.map((preset) => preset.id),
+        );
+        expect(
+          lensPresets
+              .where((preset) => preset['implemented'] == true)
+              .map((preset) => preset['id']),
+          ['LD002', 'LD003'],
+        );
+        expect(lens['algorithmVersion'], 1);
+        expect(
+          (lens['parameters'] as Map<String, dynamic>).keys,
+          containsAll([
+            'mode',
+            'intensity',
+            'radius',
+            'centerX',
+            'centerY',
+            'falloff',
+            'zoomCompensation',
+            'edgeMode',
+          ]),
+        );
       },
     );
 
@@ -369,11 +493,7 @@ void main() {
         'algorithmVersion': 5,
         'presetVersion': 4,
         'presetId': 'cyber_glitch',
-        'parameters': {
-          'preset': 0,
-          'renderMode': 2,
-          'proceduralAmount': 72,
-        },
+        'parameters': {'preset': 0, 'renderMode': 2, 'proceduralAmount': 72},
       });
 
       expect(existingProject.parameters['digitalStreakEnabled'], 0);

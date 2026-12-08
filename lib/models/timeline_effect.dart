@@ -629,6 +629,115 @@ class DigitalGlitchPreset {
       all[(value ?? 0).round().clamp(0, all.length - 1)];
 }
 
+/// The independent FX012 preset catalog. Only Bulge and Pinch are enabled in
+/// the first GPU stage; keeping the remaining IDs here reserves the requested
+/// preset collection without exposing modes that do not render yet.
+class LensDistortionPreset {
+  const LensDistortionPreset({
+    required this.id,
+    required this.name,
+    required this.motionClass,
+    this.shaderMode,
+    this.defaults = const {},
+  });
+
+  final String id;
+  final String name;
+  final EffectMotionClass motionClass;
+  final int? shaderMode;
+  final Map<String, double> defaults;
+
+  bool get isImplemented => shaderMode != null;
+
+  static const all = <LensDistortionPreset>[
+    LensDistortionPreset(
+      id: 'LD001',
+      name: 'Fisheye',
+      motionClass: EffectMotionClass.staticEffect,
+    ),
+    LensDistortionPreset(
+      id: 'LD002',
+      name: 'Bulge',
+      motionClass: EffectMotionClass.staticEffect,
+      shaderMode: 0,
+      defaults: {'mode': 0, 'intensity': 60, 'radius': 75, 'falloff': 2},
+    ),
+    LensDistortionPreset(
+      id: 'LD003',
+      name: 'Pinch',
+      motionClass: EffectMotionClass.staticEffect,
+      shaderMode: 1,
+      defaults: {'mode': 1, 'intensity': 60, 'radius': 75, 'falloff': 2},
+    ),
+    LensDistortionPreset(
+      id: 'LD004',
+      name: 'Vortex',
+      motionClass: EffectMotionClass.staticEffect,
+    ),
+    LensDistortionPreset(
+      id: 'LD005',
+      name: 'Barrel',
+      motionClass: EffectMotionClass.staticEffect,
+    ),
+    LensDistortionPreset(
+      id: 'LD006',
+      name: 'Pincushion',
+      motionClass: EffectMotionClass.staticEffect,
+    ),
+    LensDistortionPreset(
+      id: 'LD007',
+      name: 'Sphere',
+      motionClass: EffectMotionClass.staticEffect,
+    ),
+    LensDistortionPreset(
+      id: 'LD008',
+      name: 'Anamorphic',
+      motionClass: EffectMotionClass.staticEffect,
+    ),
+    LensDistortionPreset(
+      id: 'LD009',
+      name: 'Breathing Lens',
+      motionClass: EffectMotionClass.dynamicEffect,
+    ),
+    LensDistortionPreset(
+      id: 'LD010',
+      name: 'Fisheye Pulse',
+      motionClass: EffectMotionClass.dynamicEffect,
+    ),
+    LensDistortionPreset(
+      id: 'LD011',
+      name: 'Vortex Spin',
+      motionClass: EffectMotionClass.dynamicEffect,
+    ),
+    LensDistortionPreset(
+      id: 'LD012',
+      name: 'Elastic Lens',
+      motionClass: EffectMotionClass.dynamicEffect,
+    ),
+    LensDistortionPreset(
+      id: 'LD013',
+      name: 'Bulge Impact',
+      motionClass: EffectMotionClass.dynamicEffect,
+    ),
+  ];
+
+  static List<LensDistortionPreset> get implemented =>
+      all.where((preset) => preset.isImplemented).toList(growable: false);
+
+  static LensDistortionPreset fromId(String? id) => all.firstWhere(
+    (preset) => preset.id == id,
+    orElse: () => implemented.first,
+  );
+
+  static LensDistortionPreset fromMode(double? value) {
+    final mode = (value ?? 0).round();
+    return implemented.firstWhere(
+      (preset) => preset.shaderMode == mode,
+      orElse: () => implemented.first,
+    );
+  }
+}
+
 class EffectParameterDefinition {
   const EffectParameterDefinition({
     required this.key,
@@ -1437,6 +1546,79 @@ class CineRokEffectRegistry {
     ],
   );
 
+  static const lensDistortion = EffectDefinition(
+    id: 'FX012',
+    name: 'Lens Distortion',
+    category: 'Distortion',
+    algorithmVersion: 1,
+    parameters: [
+      EffectParameterDefinition(
+        key: 'mode',
+        label: 'Preset',
+        minimum: 0,
+        maximum: 1,
+        defaultValue: 0,
+        kind: EffectParameterKind.choice,
+        choices: ['Bulge', 'Pinch'],
+      ),
+      EffectParameterDefinition(
+        key: 'intensity',
+        label: 'Intensity',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 60,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'radius',
+        label: 'Radius',
+        minimum: 5,
+        maximum: 200,
+        defaultValue: 75,
+        unit: '% of short side',
+      ),
+      EffectParameterDefinition(
+        key: 'centerX',
+        label: 'Center X',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 50,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'centerY',
+        label: 'Center Y',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 50,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'falloff',
+        label: 'Falloff',
+        minimum: 0.5,
+        maximum: 5,
+        defaultValue: 2,
+      ),
+      EffectParameterDefinition(
+        key: 'zoomCompensation',
+        label: 'Zoom Compensation',
+        minimum: 0.5,
+        maximum: 3,
+        defaultValue: 1,
+      ),
+      EffectParameterDefinition(
+        key: 'edgeMode',
+        label: 'Edge Mode',
+        minimum: 0,
+        maximum: 3,
+        defaultValue: 1,
+        kind: EffectParameterKind.choice,
+        choices: ['Clamp', 'Mirror', 'Repeat', 'Transparent'],
+      ),
+    ],
+  );
+
   static const neonGlitchParameters = <String, double>{
     'intensity': 82,
     'frequency': 10,
@@ -1448,7 +1630,7 @@ class CineRokEffectRegistry {
     'seed': 27,
   };
 
-  static const all = [rgbSplit, gaussianBlur, digitalGlitch];
+  static const all = [rgbSplit, gaussianBlur, digitalGlitch, lensDistortion];
 
   static EffectDefinition? byId(String id) =>
       all.where((effect) => effect.id == id).firstOrNull;
@@ -1571,6 +1753,18 @@ class CineRokEffectInstance {
         position: position,
       );
     }
+    if (definition.id == 'FX012') {
+      final preset = LensDistortionPreset.implemented.first;
+      return CineRokEffectInstance(
+        instanceId: '${definition.id}_${DateTime.now().microsecondsSinceEpoch}',
+        effectId: definition.id,
+        algorithmVersion: definition.algorithmVersion,
+        presetId: preset.id,
+        presetVersion: 1,
+        parameters: {...definition.defaultParameters, ...preset.defaults},
+        position: position,
+      );
+    }
     return CineRokEffectInstance(
       instanceId: '${definition.id}_${DateTime.now().microsecondsSinceEpoch}',
       effectId: definition.id,
@@ -1617,6 +1811,9 @@ class CineRokEffectInstance {
     final inferredPreset = id == 'FX001'
         ? RGBModePreset.all[mode.clamp(0, RGBModePreset.all.length - 1)]
         : null;
+    final lensPreset = id == 'FX012'
+        ? LensDistortionPreset.fromMode(parameters['mode'])
+        : null;
     final glitchPreset = id == 'FX003'
         ? DigitalGlitchPreset.fromIndex(parameters['preset'])
         : null;
@@ -1625,7 +1822,9 @@ class CineRokEffectInstance {
           ? map['instanceId']! as String
           : '${id}_legacy',
       effectId: id,
-      presetId: map['presetId'] is String
+      presetId: id == 'FX012'
+          ? lensPreset?.id
+          : map['presetId'] is String
           ? map['presetId']! as String
           : inferredPreset?.id ??
                 (presetVersionFor(map) >= 2 ? glitchPreset?.id : null),

@@ -72,6 +72,7 @@ private class CineRokEffectPreviewPlatformView(
     private var hasSynced = false
     private var hasRenderedFirstFrame = false
     private var previewError: String? = null
+    private var previewWarning: String? = null
     private var lastSyncArgs: Map<*, *> = emptyMap<Any, Any>()
     private val videoSizeListener = object : Player.Listener {
         override fun onRenderedFirstFrame() {
@@ -124,6 +125,7 @@ private class CineRokEffectPreviewPlatformView(
                 mapOf(
                     "ready" to hasRenderedFirstFrame,
                     "error" to previewError,
+                    "warning" to previewWarning,
                 ),
             )
             "sync" -> {
@@ -132,7 +134,12 @@ private class CineRokEffectPreviewPlatformView(
             }
             "updateEffects" -> {
                 val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
+                val previousStructure = CineRokEffectFactory.structureSignature(effectsJson)
                 effectsJson = args["effects"] as? List<*> ?: emptyList<Any>()
+                if (previousStructure != CineRokEffectFactory.structureSignature(effectsJson)) {
+                    previewWarning = null
+                    channel.invokeMethod("effectRenderWarning", null)
+                }
                 if (desiredEffectGraphSignature() == appliedEffectGraphSignature) {
                     CineRokEffectFactory.updateRuntimeParameters(
                         effectsJson,
@@ -226,6 +233,19 @@ private class CineRokEffectPreviewPlatformView(
                 // FX003 keeps a passthrough fallback so the source video can
                 // continue playing while the renderer reports the GL failure.
                 strictGlitchRendering = false,
+                strictLensRendering = false,
+                onLensRenderWarning = { warning ->
+                    playerView.post {
+                        previewWarning = warning
+                        channel.invokeMethod("effectRenderWarning", warning)
+                    }
+                },
+                onLensRenderRecovered = {
+                    playerView.post {
+                        previewWarning = null
+                        channel.invokeMethod("effectRenderWarning", null)
+                    }
+                },
             ),
         )
         // Keep the platform view's output dimensions unchanged. Lower the

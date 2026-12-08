@@ -19,6 +19,9 @@ internal object CineRokEffectFactory {
         strictRgbRendering: Boolean = false,
         strictGlitchRendering: Boolean = false,
         strictStreakRendering: Boolean = false,
+        strictLensRendering: Boolean = false,
+        onLensRenderWarning: (String) -> Unit = {},
+        onLensRenderRecovered: () -> Unit = {},
     ): List<Effect> {
         val output = mutableListOf<Effect>()
         fun effectLocalTimeUs(effectData: Map<*, *>, frameTimeUs: Long): Long {
@@ -124,6 +127,16 @@ internal object CineRokEffectFactory {
                             ),
                         )
                     }
+                }
+                "FX012" -> {
+                    output.add(
+                        CineRokLensDistortionEffect(
+                            effectData = effectState,
+                            failOnRenderError = strictLensRendering,
+                            onRenderWarning = onLensRenderWarning,
+                            onRenderRecovered = onLensRenderRecovered,
+                        ),
+                    )
                 }
             }
         }

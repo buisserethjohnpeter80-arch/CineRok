@@ -135,6 +135,37 @@
         "noise": { "default": 20.0, "min": 0.0, "max": 100.0, "unit": "%" },
         "seed": { "default": 1, "min": 0, "max": 9999, "unit": "" }
       }
+    },
+    {
+      "id": "FX012",
+      "name": "Lens Distortion",
+      "category": "Distortion",
+      "algorithmVersion": 1,
+      "presetCollection": [
+        { "id": "LD001", "name": "Fisheye", "motion": "static", "implemented": false },
+        { "id": "LD002", "name": "Bulge", "motion": "static", "implemented": true, "mode": 0, "defaults": { "intensity": 60, "radius": 75, "falloff": 2 } },
+        { "id": "LD003", "name": "Pinch", "motion": "static", "implemented": true, "mode": 1, "defaults": { "intensity": 60, "radius": 75, "falloff": 2 } },
+        { "id": "LD004", "name": "Vortex", "motion": "static", "implemented": false },
+        { "id": "LD005", "name": "Barrel", "motion": "static", "implemented": false },
+        { "id": "LD006", "name": "Pincushion", "motion": "static", "implemented": false },
+        { "id": "LD007", "name": "Sphere", "motion": "static", "implemented": false },
+        { "id": "LD008", "name": "Anamorphic", "motion": "static", "implemented": false },
+        { "id": "LD009", "name": "Breathing Lens", "motion": "dynamic", "implemented": false },
+        { "id": "LD010", "name": "Fisheye Pulse", "motion": "dynamic", "implemented": false },
+        { "id": "LD011", "name": "Vortex Spin", "motion": "dynamic", "implemented": false },
+        { "id": "LD012", "name": "Elastic Lens", "motion": "dynamic", "implemented": false },
+        { "id": "LD013", "name": "Bulge Impact", "motion": "dynamic", "implemented": false }
+      ],
+      "parameters": {
+        "mode": { "default": 0, "min": 0, "max": 1, "options": ["Bulge", "Pinch"] },
+        "intensity": { "default": 60, "min": 0, "max": 100, "unit": "%" },
+        "radius": { "default": 75, "min": 5, "max": 200, "unit": "% of short side" },
+        "centerX": { "default": 50, "min": 0, "max": 100, "unit": "%" },
+        "centerY": { "default": 50, "min": 0, "max": 100, "unit": "%" },
+        "falloff": { "default": 2, "min": 0.5, "max": 5 },
+        "zoomCompensation": { "default": 1, "min": 0.5, "max": 3 },
+        "edgeMode": { "default": 1, "min": 0, "max": 3, "options": ["Clamp", "Mirror", "Repeat", "Transparent"] }
+      }
     }
   ]
 }

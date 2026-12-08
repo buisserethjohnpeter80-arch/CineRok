@@ -40,6 +40,7 @@ class _EffectVideoPreviewState extends State<EffectVideoPreview>
   bool _isActive = false;
   bool _hasRenderedFirstFrame = false;
   String? _previewError;
+  String? _effectWarning;
   int? _lastSourcePositionUs;
   int? _lastSeekRevision;
   bool? _lastPlaying;
@@ -62,6 +63,7 @@ class _EffectVideoPreviewState extends State<EffectVideoPreview>
       _channel = null;
       _hasRenderedFirstFrame = false;
       _previewError = null;
+      _effectWarning = null;
       _lastSourcePositionUs = null;
       _lastSeekRevision = null;
       _lastPlaying = null;
@@ -131,6 +133,9 @@ class _EffectVideoPreviewState extends State<EffectVideoPreview>
   @override
   Widget build(BuildContext context) {
     final params = _creationParams;
+    final isVideo = widget.clip.type == ClipType.video;
+    final previewError = _previewError;
+    final effectWarning = _effectWarning;
     final platformView = Platform.isAndroid
         ? AndroidView(
             key: ValueKey(widget.clip.id),
@@ -148,26 +153,65 @@ class _EffectVideoPreviewState extends State<EffectVideoPreview>
             onPlatformViewCreated: _onPlatformViewCreated,
           )
         : const SizedBox.shrink();
-    if (widget.clip.type != ClipType.video) return platformView;
     return Stack(
       fit: StackFit.expand,
       children: [
         platformView,
-        if (!_hasRenderedFirstFrame && _previewError == null)
+        if (isVideo && !_hasRenderedFirstFrame && previewError == null)
           const Center(
             child: CircularProgressIndicator(
               strokeWidth: 2,
               color: Colors.deepOrange,
             ),
           ),
-        if (_previewError case final error?)
+        if (isVideo && previewError != null)
           Center(
             child: Padding(
               padding: const EdgeInsets.all(16),
               child: Text(
-                error,
+                previewError,
                 textAlign: TextAlign.center,
                 style: const TextStyle(color: Colors.white70, fontSize: 12),
+              ),
+            ),
+          ),
+        if (effectWarning case final warning?)
+          Positioned(
+            left: 8,
+            right: 8,
+            bottom: 8,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: Colors.black87,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: Colors.deepOrangeAccent),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 7,
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.warning_amber_rounded,
+                      size: 16,
+                      color: Colors.deepOrangeAccent,
+                    ),
+                    const SizedBox(width: 7),
+                    Expanded(
+                      child: Text(
+                        warning,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 10,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -213,6 +257,8 @@ class _EffectVideoPreviewState extends State<EffectVideoPreview>
             : error is String
             ? error
             : null;
+        final warning = state['warning'];
+        _effectWarning = warning is String ? warning : null;
       });
     } catch (_) {
       // First-frame and error callbacks continue to update the live state.
@@ -233,6 +279,11 @@ class _EffectVideoPreviewState extends State<EffectVideoPreview>
       setState(() {
         _previewError = message ?? 'Could not load this video preview.';
       });
+    } else if (call.method == 'effectRenderWarning') {
+      final warning = call.arguments is String
+          ? call.arguments as String
+          : null;
+      setState(() => _effectWarning = warning);
     }
   }
 

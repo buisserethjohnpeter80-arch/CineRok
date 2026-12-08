@@ -406,6 +406,7 @@ class MainActivity : FlutterActivity() {
                             },
                             strictRgbRendering = true,
                             strictStreakRendering = true,
+                            strictLensRendering = true,
                         ),
                     )
                     if (isVisualTrack) {
@@ -448,6 +449,7 @@ class MainActivity : FlutterActivity() {
                                 effectTimeBaseUs = { effectLocalStartUs },
                                 strictRgbRendering = true,
                                 strictStreakRendering = true,
+                                strictLensRendering = true,
                             )) {
                                 val glEffect = effect as? GlEffect ?: continue
                                 effects.add(

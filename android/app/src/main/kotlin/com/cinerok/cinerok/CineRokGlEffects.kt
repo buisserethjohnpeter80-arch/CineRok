@@ -223,6 +223,112 @@ internal class CineRokGaussianBlurEffect(
 }
 
 @OptIn(UnstableApi::class)
+internal class CineRokLensDistortionEffect(
+    private val effectData: AtomicReference<Map<*, *>>,
+    private val failOnRenderError: Boolean,
+    private val onRenderWarning: (String) -> Unit = {},
+    private val onRenderRecovered: () -> Unit = {},
+) : GlEffect {
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = try {
+        CineRokShaderProgram(
+            context,
+            useHdr,
+            R.raw.cinerok_lens_distortion_es2,
+            fallbackFragmentShaderId = if (failOnRenderError) {
+                null
+            } else {
+                R.raw.cinerok_passthrough_es2
+            },
+            fallbackEffectName = "Lens Distortion",
+            effectRevision = { effectData.get().hashCode() },
+            onFallbackError = ::reportRenderWarning,
+            onFallbackRecovered = onRenderRecovered,
+        ) { program, _, width, height ->
+            val data = effectData.get()
+            val parameters = data["parameters"] as? Map<*, *> ?: emptyMap<Any, Any>()
+            fun value(key: String, fallback: Float, minimum: Float, maximum: Float): Float {
+                val raw = (parameters[key] as? Number)?.toFloat() ?: fallback
+                return (if (raw.isFinite()) raw else fallback).coerceIn(minimum, maximum)
+            }
+
+            program.setFloatsUniform("uResolution", floatArrayOf(width.toFloat(), height.toFloat()))
+            program.setFloatsUniform(
+                "uCenter",
+                floatArrayOf(
+                    value("centerX", 50f, 0f, 100f) / 100f,
+                    value("centerY", 50f, 0f, 100f) / 100f,
+                ),
+            )
+            program.setFloatUniform(
+                "uRadius",
+                value("radius", 75f, 5f, 200f) / 100f,
+            )
+            // A 0.45 coefficient cap keeps the radial map monotonic even at
+            // the sharpest supported falloff, avoiding pixel foldover.
+            program.setFloatUniform(
+                "uStrength",
+                value("intensity", 60f, 0f, 100f) / 100f * MAX_SAFE_STRENGTH,
+            )
+            program.setFloatUniform("uFalloff", value("falloff", 2f, 0.5f, 5f))
+            program.setFloatUniform(
+                "uZoom",
+                value("zoomCompensation", 1f, 0.5f, 3f),
+            )
+            program.setFloatUniform("uMode", value("mode", 0f, 0f, 1f))
+            program.setFloatUniform("uEdgeMode", value("edgeMode", 1f, 0f, 3f))
+            program.setFloatUniform(
+                "uMix",
+                ((data["mix"] as? Number)?.toFloat() ?: 1f)
+                    .takeIf { it.isFinite() }
+                    ?.coerceIn(0f, 1f) ?: 1f,
+            )
+        }
+    } catch (error: Exception) {
+        logGlFailure(context, TAG, "shader setup", error)
+        if (failOnRenderError) {
+            throw VideoFrameProcessingException(error)
+        }
+        reportRenderWarning(error)
+        Log.e(TAG, "Lens Distortion setup failed; showing original frames", error)
+        identityEffect.toGlShaderProgram(context, useHdr)
+    } catch (error: LinkageError) {
+        logGlFailure(context, TAG, "renderer setup", error)
+        if (failOnRenderError) {
+            throw VideoFrameProcessingException(error)
+        }
+        reportRenderWarning(error)
+        Log.e(TAG, "Lens Distortion renderer unavailable; showing original frames", error)
+        identityEffect.toGlShaderProgram(context, useHdr)
+    }
+
+    private fun reportRenderWarning(error: Throwable) {
+        val detail = error.localizedMessage?.takeIf(String::isNotBlank)
+            ?: error.javaClass.simpleName
+        runCatching {
+            onRenderWarning("Lens Distortion preview is using the original frame after a GPU error: $detail")
+        }.onFailure { callbackError ->
+            Log.w(TAG, "Could not report the Lens Distortion preview warning", callbackError)
+        }
+    }
+
+    override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean = false
+
+    private companion object {
+        const val TAG = "CineRokLensDistortion"
+        const val MAX_SAFE_STRENGTH = 0.45f
+        val identityEffect = object : RgbMatrix {
+            override fun getMatrix(presentationTimeUs: Long, useHdr: Boolean): FloatArray =
+                floatArrayOf(
+                    1f, 0f, 0f, 0f,
+                    0f, 1f, 0f, 0f,
+                    0f, 0f, 1f, 0f,
+                    0f, 0f, 0f, 1f,
+                )
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
 internal class CineRokDigitalGlitchEffect(
     private val effectData: AtomicReference<Map<*, *>>,
     private val timeAt: (Map<*, *>, Long) -> Long,
@@ -950,6 +1056,8 @@ private class CineRokShaderProgram(
     fallbackFragmentShaderId: Int? = null,
     private val fallbackEffectName: String = "Custom effect",
     private val effectRevision: (() -> Int)? = null,
+    private val onFallbackError: ((Throwable) -> Unit)? = null,
+    private val onFallbackRecovered: (() -> Unit)? = null,
     private val bindEffectUniforms: (GlProgram, Long, Int, Int) -> Unit,
 ) : BaseGlShaderProgram(useHdr, 1) {
     private val program = createProgram(context, fragmentShaderId)
@@ -991,9 +1099,9 @@ private class CineRokShaderProgram(
 
     override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
         val revision = effectRevision?.invoke()
-        if (useFallbackAfterDrawFailure && effectRevision != null &&
+        val retryAfterParameterChange = useFallbackAfterDrawFailure && effectRevision != null &&
             revision != failedEffectRevision
-        ) {
+        if (retryAfterParameterChange) {
             useFallbackAfterDrawFailure = false
             failedEffectRevision = null
             Log.i(
@@ -1007,6 +1115,11 @@ private class CineRokShaderProgram(
         }
         try {
             drawFrameWith(program, inputTexId, presentationTimeUs, applyEffectUniforms = true)
+            if (retryAfterParameterChange) {
+                runCatching { onFallbackRecovered?.invoke() }.onFailure { callbackError ->
+                    Log.w("CineRokGlEffects", "Could not report $fallbackEffectName recovery", callbackError)
+                }
+            }
         } catch (error: GlUtil.GlException) {
             drawFallbackFrame(inputTexId, presentationTimeUs, error, revision)
         } catch (error: Exception) {
@@ -1031,6 +1144,9 @@ private class CineRokShaderProgram(
             failedEffectRevision = effectRevision
             if (cause != null) {
                 logGlFailure(context, "CineRokGlEffects", "$fallbackEffectName draw", cause)
+                runCatching { onFallbackError?.invoke(cause) }.onFailure { callbackError ->
+                    Log.w("CineRokGlEffects", "Could not report $fallbackEffectName failure", callbackError)
+                }
             } else {
                 Log.e(
                     "CineRokGlEffects",

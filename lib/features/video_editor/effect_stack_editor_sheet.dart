@@ -28,6 +28,7 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
   bool _isAdjusting = false;
   bool _advancedRgb = false;
   bool _advancedGlitch = false;
+  bool _advancedLens = false;
 
   @override
   void initState() {
@@ -295,6 +296,9 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
     if (effect.effectId == 'FX003') {
       return _digitalGlitchSettings(effect, definition);
     }
+    if (effect.effectId == 'FX012') {
+      return _lensDistortionSettings(effect, definition);
+    }
     final rgbMode = effect.effectId == 'FX001'
         ? RGBModePreset.fromIndex(effect.parameters['mode'])
         : null;
@@ -338,6 +342,61 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
         Text(
           'Algorithm v${effect.algorithmVersion}',
           style: const TextStyle(color: AppColors.secondaryText, fontSize: 11),
+        ),
+      ],
+    );
+  }
+
+  Widget _lensDistortionSettings(
+    CineRokEffectInstance effect,
+    EffectDefinition definition,
+  ) {
+    final byKey = {for (final item in definition.parameters) item.key: item};
+    return ListView(
+      children: [
+        _parameterControl(effect, byKey['mode']!),
+        _parameterControl(effect, byKey['intensity']!),
+        _parameterControl(effect, byKey['radius']!),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Row(
+            children: [
+              const Text('Controls'),
+              const Spacer(),
+              ChoiceChip(
+                label: const Text('Basic'),
+                selected: !_advancedLens,
+                onSelected: (_) => setState(() => _advancedLens = false),
+              ),
+              const SizedBox(width: 6),
+              ChoiceChip(
+                label: const Text('Advanced'),
+                selected: _advancedLens,
+                onSelected: (_) => setState(() => _advancedLens = true),
+              ),
+            ],
+          ),
+        ),
+        if (_advancedLens) ...[
+          _parameterControl(effect, byKey['centerX']!),
+          _parameterControl(effect, byKey['centerY']!),
+          _parameterControl(effect, byKey['falloff']!),
+          _parameterControl(effect, byKey['zoomCompensation']!),
+          _parameterControl(effect, byKey['edgeMode']!),
+        ],
+        _slider(
+          title: 'Mix',
+          value: effect.mix,
+          minimum: 0,
+          maximum: 1,
+          divisions: 100,
+          suffix: '%',
+          displayValue: '${(effect.mix * 100).round()}%',
+          onChanged: (value) => _update(effect.copyWith(mix: value)),
+        ),
+        const Text(
+          'Bulge and Pinch are available in this first rendering stage.',
+          style: TextStyle(color: AppColors.secondaryText, fontSize: 11),
         ),
       ],
     );
@@ -675,7 +734,8 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
       return ListTile(
         contentPadding: EdgeInsets.zero,
         title: Text(parameter.label),
-        subtitle: parameter.key == 'strengthProfile' && effect.effectId == 'FX003'
+        subtitle:
+            parameter.key == 'strengthProfile' && effect.effectId == 'FX003'
             ? const Text(
                 'Applied to Cyber Glitch and Glitch Impact in the stable renderer.',
               )
@@ -905,6 +965,7 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
     'FX001' => Icons.color_lens_outlined,
     'FX002' => Icons.blur_on_outlined,
     'FX003' => Icons.broken_image_outlined,
+    'FX012' => Icons.lens_blur_outlined,
     _ => Icons.auto_awesome_outlined,
   };
 
@@ -924,6 +985,9 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
               ? DigitalGlitchPreset.fromId(current.presetId)
               : DigitalGlitchPreset.fromIndex(current.parameters['preset']))
         : null;
+    final lensPreset = current.effectId == 'FX012'
+        ? LensDistortionPreset.fromMode(current.parameters['mode'])
+        : null;
     if (preset != null) {
       defaults
         ..addAll(preset.defaults)
@@ -935,11 +999,18 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
         ..['preset'] = DigitalGlitchPreset.all.indexOf(glitchPreset).toDouble()
         ..['animationMode'] = glitchPreset.animationMode.toDouble();
     }
+    if (lensPreset != null) defaults.addAll(lensPreset.defaults);
     _update(
       current.copyWith(
         algorithmVersion: definition.algorithmVersion,
-        presetId: preset?.id ?? glitchPreset?.id ?? current.presetId,
-        presetVersion: preset != null || glitchPreset != null
+        presetId:
+            preset?.id ??
+            glitchPreset?.id ??
+            lensPreset?.id ??
+            current.presetId,
+        presetVersion: lensPreset != null
+            ? 1
+            : preset != null || glitchPreset != null
             ? 2
             : current.presetVersion,
         parameters: defaults,
@@ -987,6 +1058,10 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
         presetId: preset.id,
         presetVersion: 4,
       );
+    }
+    if (updated.effectId == 'FX012') {
+      final preset = LensDistortionPreset.fromMode(updated.parameters['mode']);
+      updated = updated.copyWith(presetId: preset.id, presetVersion: 1);
     }
     if (definition != null &&
         updated.algorithmVersion < definition.algorithmVersion) {
