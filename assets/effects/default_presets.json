@@ -140,7 +140,7 @@
       "id": "FX012",
       "name": "Lens Distortion",
       "category": "Distortion",
-      "algorithmVersion": 1,
+      "algorithmVersion": 3,
       "presetCollection": [
         { "id": "LD001", "name": "Fisheye", "motion": "static", "implemented": false },
         { "id": "LD002", "name": "Bulge", "motion": "static", "implemented": true, "mode": 0, "defaults": { "intensity": 60, "radius": 75, "falloff": 2 } },
@@ -151,20 +151,35 @@
         { "id": "LD007", "name": "Sphere", "motion": "static", "implemented": false },
         { "id": "LD008", "name": "Anamorphic", "motion": "static", "implemented": false },
         { "id": "LD009", "name": "Breathing Lens", "motion": "dynamic", "implemented": false },
-        { "id": "LD010", "name": "Fisheye Pulse", "motion": "dynamic", "implemented": false },
-        { "id": "LD011", "name": "Vortex Spin", "motion": "dynamic", "implemented": false },
+        { "id": "LD010", "name": "Fisheye Pulse", "motion": "dynamic", "implemented": true, "mode": 2, "defaults": { "intensity": 80, "radius": 100, "frequency": 1.2, "speed": 1, "pulseMode": 0, "maxLensAngle": 1.1, "pulseSharpness": 2, "minimumDistortion": 0, "doublePulseStrength": 60, "attack": 0.15, "hold": 0.08, "recovery": 0.65, "damping": 3 } },
+        { "id": "LD011", "name": "Vortex Spin", "motion": "dynamic", "implemented": true, "mode": 3, "defaults": { "intensity": 70, "radius": 80, "twistAngle": 360, "frequency": 0.8, "speed": 1, "vortexMode": 0, "damping": 3, "attack": 0.15, "hold": 0.08, "recovery": 0.65 } },
         { "id": "LD012", "name": "Elastic Lens", "motion": "dynamic", "implemented": false },
         { "id": "LD013", "name": "Bulge Impact", "motion": "dynamic", "implemented": false }
       ],
       "parameters": {
-        "mode": { "default": 0, "min": 0, "max": 1, "options": ["Bulge", "Pinch"] },
+        "mode": { "default": 0, "min": 0, "max": 3, "options": ["Bulge", "Pinch", "Fisheye Pulse", "Vortex Spin"] },
         "intensity": { "default": 60, "min": 0, "max": 100, "unit": "%" },
         "radius": { "default": 75, "min": 5, "max": 200, "unit": "% of short side" },
         "centerX": { "default": 50, "min": 0, "max": 100, "unit": "%" },
         "centerY": { "default": 50, "min": 0, "max": 100, "unit": "%" },
         "falloff": { "default": 2, "min": 0.5, "max": 5 },
         "zoomCompensation": { "default": 1, "min": 0.5, "max": 3 },
-        "edgeMode": { "default": 1, "min": 0, "max": 3, "options": ["Clamp", "Mirror", "Repeat", "Transparent"] }
+        "edgeMode": { "default": 1, "min": 0, "max": 3, "options": ["Clamp", "Mirror", "Repeat", "Transparent"] },
+        "frequency": { "default": 1.0, "min": 0.1, "max": 6.0, "unit": "Hz" },
+        "speed": { "default": 1.0, "min": 0.0, "max": 4.0, "unit": "x" },
+        "vortexMode": { "default": 0, "min": 0, "max": 4, "options": ["Oscillating Spin", "Clockwise Pulse", "Counterclockwise Pulse", "Elastic Spin", "Spin Impact"] },
+        "pulseMode": { "default": 0, "min": 0, "max": 4, "options": ["Smooth Pulse", "Hard Pulse", "Double Pulse", "Elastic Pulse", "Impact Pulse"] },
+        "twistAngle": { "default": 360, "min": 0, "max": 1080, "unit": "degrees" },
+        "maxLensAngle": { "default": 1.1, "min": 0, "max": 1.35, "unit": "rad" },
+        "pulseSharpness": { "default": 2, "min": 1, "max": 8 },
+        "minimumDistortion": { "default": 0, "min": 0, "max": 100, "unit": "%" },
+        "doublePulseStrength": { "default": 60, "min": 0, "max": 100, "unit": "%" },
+        "damping": { "default": 3, "min": 0.5, "max": 10 },
+        "attack": { "default": 0.15, "min": 0.02, "max": 1, "unit": "s" },
+        "hold": { "default": 0.08, "min": 0, "max": 0.5, "unit": "s" },
+        "recovery": { "default": 0.65, "min": 0.05, "max": 2, "unit": "s" },
+        "direction": { "default": 0, "min": 0, "max": 1, "options": ["Clockwise", "Counterclockwise"] },
+        "easing": { "default": 4, "min": 0, "max": 4, "options": ["Linear", "Ease In", "Ease Out", "Ease In-Out", "Smooth"] }
       }
     }
   ]

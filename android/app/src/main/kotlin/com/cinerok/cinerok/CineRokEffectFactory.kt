@@ -133,6 +133,7 @@ internal object CineRokEffectFactory {
                         CineRokLensDistortionEffect(
                             effectData = effectState,
                             failOnRenderError = strictLensRendering,
+                            timeAt = ::effectLocalTimeUs,
                             onRenderWarning = onLensRenderWarning,
                             onRenderRecovered = onLensRenderRecovered,
                         ),

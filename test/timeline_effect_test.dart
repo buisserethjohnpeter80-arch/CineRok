@@ -25,6 +25,8 @@ void main() {
       expect(LensDistortionPreset.implemented.map((preset) => preset.name), [
         'Bulge',
         'Pinch',
+        'Fisheye Pulse',
+        'Vortex Spin',
       ]);
       expect(
         LensDistortionPreset.all
@@ -42,7 +44,7 @@ void main() {
         2,
       );
       expect(created.effectId, 'FX012');
-      expect(created.algorithmVersion, 1);
+      expect(created.algorithmVersion, 3);
       expect(created.presetId, 'LD002');
       expect(created.parameters['mode'], 0);
       expect(created.parameters['radius'], 75);
@@ -76,6 +78,87 @@ void main() {
       expect(restored.position, 2);
     });
 
+    test('registers separate dynamic lens presets with bounded defaults', () {
+      final fisheye = LensDistortionPreset.fromId('LD010');
+      final vortex = LensDistortionPreset.fromId('LD011');
+      expect(fisheye.shaderMode, 2);
+      expect(vortex.shaderMode, 3);
+      expect(fisheye.motionClass, EffectMotionClass.dynamicEffect);
+      expect(vortex.motionClass, EffectMotionClass.dynamicEffect);
+      expect(fisheye.defaults['maxLensAngle'], 1.1);
+      expect(fisheye.defaults['pulseMode'], 0);
+      expect(vortex.defaults['twistAngle'], 360);
+      expect(vortex.defaults['vortexMode'], 0);
+
+      final definition = CineRokEffectRegistry.lensDistortion;
+      expect(definition.parameters.first.maximum, 3);
+      expect(
+        definition.parameters.map((item) => item.key),
+        containsAll([
+          'frequency',
+          'speed',
+          'pulseMode',
+          'vortexMode',
+          'maxLensAngle',
+          'twistAngle',
+          'attack',
+          'hold',
+          'recovery',
+        ]),
+      );
+    });
+
+    test(
+      'persists LD010 and LD011 modes and animation controls independently',
+      () {
+        for (final preset in [
+          LensDistortionPreset.fromId('LD010'),
+          LensDistortionPreset.fromId('LD011'),
+        ]) {
+          final effect =
+              CineRokEffectInstance.create(
+                CineRokEffectRegistry.lensDistortion,
+                4,
+              ).copyWith(
+                presetId: preset.id,
+                presetVersion: 2,
+                parameters: {
+                  ...CineRokEffectRegistry.lensDistortion.defaultParameters,
+                  ...preset.defaults,
+                  'frequency': 2.4,
+                  'speed': 0,
+                  'centerX': 28,
+                  'centerY': 67,
+                },
+                mix: 0.42,
+              );
+          final restored = CineRokEffectInstance.fromMap(effect.toMap());
+          expect(restored.presetId, preset.id);
+          expect(restored.parameters['mode'], preset.shaderMode);
+          expect(restored.parameters['frequency'], 2.4);
+          expect(restored.parameters['speed'], 0);
+          expect(restored.parameters['centerX'], 28);
+          expect(restored.parameters['centerY'], 67);
+          expect(restored.mix, 0.42);
+          expect(restored.position, 4);
+        }
+      },
+    );
+
+    test('fills missing dynamic lens values from the selected preset', () {
+      for (final presetId in ['LD010', 'LD011']) {
+        final preset = LensDistortionPreset.fromId(presetId);
+        final restored = CineRokEffectInstance.fromMap({
+          'effectId': 'FX012',
+          'parameters': {'mode': preset.shaderMode},
+        });
+        expect(restored.presetId, presetId);
+        for (final entry in preset.defaults.entries) {
+          expect(restored.parameters[entry.key], entry.value);
+        }
+      }
+    });
+
     test('replaces non-finite FX012 values with safe defaults', () {
       final effect = CineRokEffectInstance.fromMap({
         'effectId': 'FX012',
@@ -87,6 +170,9 @@ void main() {
           'falloff': double.infinity,
           'zoomCompensation': double.nan,
           'edgeMode': double.infinity,
+          'maxLensAngle': double.infinity,
+          'twistAngle': double.nan,
+          'speed': double.infinity,
         },
       });
       expect(effect.presetId, 'LD002');
@@ -97,6 +183,9 @@ void main() {
       expect(effect.parameters['falloff'], 2);
       expect(effect.parameters['zoomCompensation'], 1);
       expect(effect.parameters['edgeMode'], 1);
+      expect(effect.parameters['maxLensAngle'], 1.1);
+      expect(effect.parameters['twistAngle'], 360);
+      expect(effect.parameters['speed'], 1);
     });
 
     test('keeps preset identity consistent with the serialized lens mode', () {
@@ -403,11 +492,32 @@ void main() {
           lensPresets
               .where((preset) => preset['implemented'] == true)
               .map((preset) => preset['id']),
-          ['LD002', 'LD003'],
+          ['LD002', 'LD003', 'LD010', 'LD011'],
         );
-        expect(lens['algorithmVersion'], 1);
+        for (final presetId in ['LD010', 'LD011']) {
+          final catalogEntry = lensPresets.singleWhere(
+            (preset) => preset['id'] == presetId,
+          );
+          final preset = LensDistortionPreset.fromId(presetId);
+          expect(catalogEntry['mode'], preset.shaderMode);
+          expect(
+            catalogEntry['defaults'],
+            Map.fromEntries(
+              preset.defaults.entries.where((entry) => entry.key != 'mode'),
+            ),
+          );
+        }
+        expect(lens['algorithmVersion'], 3);
+        final lensParameters = lens['parameters'] as Map<String, dynamic>;
+        expect(lensParameters['mode']['max'], 3);
+        expect(lensParameters['mode']['options'], [
+          'Bulge',
+          'Pinch',
+          'Fisheye Pulse',
+          'Vortex Spin',
+        ]);
         expect(
-          (lens['parameters'] as Map<String, dynamic>).keys,
+          lensParameters.keys,
           containsAll([
             'mode',
             'intensity',
@@ -417,6 +527,15 @@ void main() {
             'falloff',
             'zoomCompensation',
             'edgeMode',
+            'frequency',
+            'speed',
+            'pulseMode',
+            'vortexMode',
+            'maxLensAngle',
+            'twistAngle',
+            'attack',
+            'hold',
+            'recovery',
           ]),
         );
       },

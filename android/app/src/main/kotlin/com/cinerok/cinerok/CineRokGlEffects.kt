@@ -15,9 +15,15 @@ import androidx.media3.effect.RgbMatrix
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.floor
+import kotlin.math.sin
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
+import kotlin.math.tan
 
 @OptIn(UnstableApi::class)
 internal class CineRokRgbSplitEffect(
@@ -226,6 +232,7 @@ internal class CineRokGaussianBlurEffect(
 internal class CineRokLensDistortionEffect(
     private val effectData: AtomicReference<Map<*, *>>,
     private val failOnRenderError: Boolean,
+    private val timeAt: (Map<*, *>, Long) -> Long,
     private val onRenderWarning: (String) -> Unit = {},
     private val onRenderRecovered: () -> Unit = {},
 ) : GlEffect {
@@ -243,7 +250,7 @@ internal class CineRokLensDistortionEffect(
             effectRevision = { effectData.get().hashCode() },
             onFallbackError = ::reportRenderWarning,
             onFallbackRecovered = onRenderRecovered,
-        ) { program, _, width, height ->
+        ) { program, frameTimeUs, width, height ->
             val data = effectData.get()
             val parameters = data["parameters"] as? Map<*, *> ?: emptyMap<Any, Any>()
             fun value(key: String, fallback: Float, minimum: Float, maximum: Float): Float {
@@ -263,18 +270,32 @@ internal class CineRokLensDistortionEffect(
                 "uRadius",
                 value("radius", 75f, 5f, 200f) / 100f,
             )
-            // A 0.45 coefficient cap keeps the radial map monotonic even at
-            // the sharpest supported falloff, avoiding pixel foldover.
+            // V3 makes the deformation clearly visible across the slider while
+            // keeping V1/V2 projects on their recorded strength curves.
             program.setFloatUniform(
                 "uStrength",
-                value("intensity", 60f, 0f, 100f) / 100f * MAX_SAFE_STRENGTH,
+                lensStrength(data, value("intensity", 60f, 0f, 100f)),
             )
             program.setFloatUniform("uFalloff", value("falloff", 2f, 0.5f, 5f))
             program.setFloatUniform(
                 "uZoom",
                 value("zoomCompensation", 1f, 0.5f, 3f),
             )
-            program.setFloatUniform("uMode", value("mode", 0f, 0f, 1f))
+            val mode = value("mode", 0f, 0f, 3f)
+            val localTimeUs = timeAt(data, frameTimeUs).coerceAtLeast(0L)
+            val motionValue = CineRokLensMotion.evaluate(
+                mode = mode.roundToInt(),
+                parameters = parameters,
+                timeUs = localTimeUs,
+            )
+            program.setFloatUniform("uMode", mode)
+            program.setFloatUniform("uMotionValue", motionValue)
+            val fisheyeTanAngle = if (mode >= 2f && mode < 3f && motionValue > 0f) {
+                tan(motionValue.toDouble()).toFloat()
+            } else {
+                0f
+            }
+            program.setFloatUniform("uFisheyeTanAngle", fisheyeTanAngle)
             program.setFloatUniform("uEdgeMode", value("edgeMode", 1f, 0f, 3f))
             program.setFloatUniform(
                 "uMix",
@@ -311,11 +332,30 @@ internal class CineRokLensDistortionEffect(
         }
     }
 
+    private fun lensStrength(data: Map<*, *>, intensityPercent: Float): Float {
+        val intensity = (intensityPercent / 100f).coerceIn(0f, 1f)
+        val algorithmVersion = (data["algorithmVersion"] as? Number)?.toInt() ?: 1
+        if (algorithmVersion < 2) return intensity * LEGACY_MAX_SAFE_STRENGTH
+        if (algorithmVersion < 3) {
+            return Math.pow(intensity.toDouble(), V2_INTENSITY_RESPONSE_CURVE).toFloat() *
+                V2_MAX_SAFE_STRENGTH
+        }
+
+        // V3 uses a stronger nonlinear response so moderate slider values are
+        // visibly sculptural, while the minimum radial scale remains positive.
+        return Math.pow(intensity.toDouble(), V3_INTENSITY_RESPONSE_CURVE).toFloat() *
+            V3_MAX_SAFE_STRENGTH
+    }
+
     override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean = false
 
     private companion object {
         const val TAG = "CineRokLensDistortion"
-        const val MAX_SAFE_STRENGTH = 0.45f
+        const val LEGACY_MAX_SAFE_STRENGTH = 0.45f
+        const val V2_MAX_SAFE_STRENGTH = 0.50f
+        const val V2_INTENSITY_RESPONSE_CURVE = 0.75
+        const val V3_MAX_SAFE_STRENGTH = 0.85f
+        const val V3_INTENSITY_RESPONSE_CURVE = 0.68
         val identityEffect = object : RgbMatrix {
             override fun getMatrix(presentationTimeUs: Long, useHdr: Boolean): FloatArray =
                 floatArrayOf(
@@ -326,6 +366,128 @@ internal class CineRokLensDistortionEffect(
                 )
         }
     }
+}
+
+/**
+ * Frame-wide FX012 motion evaluation. It consumes effect-local timeline time,
+ * so preview, export, seeking and trimmed effect clips resolve the same state.
+ */
+internal object CineRokLensMotion {
+    private const val TAU = 2.0 * PI
+
+    fun evaluate(mode: Int, parameters: Map<*, *>, timeUs: Long): Float {
+        if (mode !in 2..3) return 0f
+
+        fun read(key: String, fallback: Double, minimum: Double, maximum: Double): Double {
+            val raw = (parameters[key] as? Number)?.toDouble() ?: fallback
+            return (if (raw.isFinite()) raw else fallback).coerceIn(minimum, maximum)
+        }
+
+        val intensity = read("intensity", if (mode == 2) 80.0 else 70.0, 0.0, 100.0) / 100.0
+        if (intensity <= 0.0) return 0f
+        val frequency = read("frequency", if (mode == 2) 1.2 else 0.8, 0.1, 6.0)
+        val speed = read("speed", 1.0, 0.0, 4.0)
+        val timeSeconds = timeUs.coerceAtLeast(0L) / 1_000_000.0
+        val cycles = timeSeconds * frequency * speed
+        val cycle = cycles - floor(cycles)
+        val phase = TAU * cycle
+
+        fun easing(t: Double): Double {
+            val x = t.coerceIn(0.0, 1.0)
+            return when (read("easing", 4.0, 0.0, 4.0).toInt()) {
+                0 -> x
+                1 -> x * x
+                2 -> 1.0 - (1.0 - x) * (1.0 - x)
+                3 -> x * x * (3.0 - 2.0 * x)
+                else -> x * x * x * (x * (x * 6.0 - 15.0) + 10.0)
+            }
+        }
+
+        fun eventEnvelope(): Double {
+            val period = 1.0 / (frequency * speed).coerceAtLeast(0.000001)
+            var attack = read("attack", 0.15, 0.02, 1.0)
+            var hold = read("hold", 0.08, 0.0, 0.5)
+            var recovery = read("recovery", 0.65, 0.05, 2.0)
+            val total = attack + hold + recovery
+            val allowed = period * 0.95
+            if (total > allowed) {
+                val scale = allowed / total
+                attack *= scale
+                hold *= scale
+                recovery *= scale
+            }
+            val age = cycle * period
+            return when {
+                age < attack -> easing(age / attack)
+                age < attack + hold -> 1.0
+                age < attack + hold + recovery ->
+                    1.0 - easing((age - attack - hold) / recovery)
+                else -> 0.0
+            }
+        }
+
+        if (mode == 3) {
+            val angleRadians = read("twistAngle", 360.0, 0.0, 1080.0) * PI / 180.0
+            val direction = if (read("direction", 0.0, 0.0, 1.0) >= 0.5) -1.0 else 1.0
+            val motionMode = read("vortexMode", 0.0, 0.0, 4.0).toInt()
+            val envelope = when (motionMode) {
+                0 -> {
+                    val wave = sin(phase)
+                    val easedMagnitude = easing(kotlin.math.abs(wave))
+                    kotlin.math.sign(wave) * easedMagnitude
+                }
+                1 -> easing(0.5 - 0.5 * cos(phase))
+                2 -> -easing(0.5 - 0.5 * cos(phase))
+                3 -> {
+                    val attack = sin(PI * cycle)
+                    sin(TAU * cycle) * exp(-read("damping", 3.0, 0.5, 10.0) * cycle) *
+                        attack * attack
+                }
+                else -> eventEnvelope()
+            }
+            val spinDirection = when (motionMode) {
+                1 -> 1.0
+                2 -> -1.0
+                else -> direction
+            }
+            return (angleRadians * intensity * envelope * spinDirection)
+                .toFloat().takeIf { it.isFinite() } ?: 0f
+        }
+
+        val pulseMode = read("pulseMode", 0.0, 0.0, 4.0).toInt()
+        val maxAngle = read("maxLensAngle", 1.1, 0.0, 1.35)
+        val sharpness = read("pulseSharpness", 2.0, 1.0, 8.0)
+        val minimum = read("minimumDistortion", 0.0, 0.0, 100.0) / 100.0
+        val envelope = when (pulseMode) {
+            0 -> (0.5 - 0.5 * cos(phase)).let { easing(it) }
+            1 -> (0.5 - 0.5 * cos(phase)).let { it.pow(sharpness) }
+            2 -> {
+                val halfCycle = cycle * 2.0
+                val local = halfCycle - floor(halfCycle)
+                val pulse = (0.5 - 0.5 * cos(TAU * local)).pow(sharpness)
+                pulse * if (cycle < 0.5) 1.0 else {
+                    read("doublePulseStrength", 60.0, 0.0, 100.0) / 100.0
+                }
+            }
+            3 -> {
+                val damp = read("damping", 3.0, 0.5, 10.0)
+                val terminal = sin(PI * cycle)
+                val signed = sin(phase) * exp(-damp * cycle) * terminal * terminal
+                val compression = (0.45 * (maxAngle / 1.35)).coerceIn(0.0, 0.45)
+                return (if (signed >= 0.0) {
+                    maxAngle * intensity * signed
+                } else {
+                    -compression * intensity * -signed
+                }).toFloat().takeIf { it.isFinite() } ?: 0f
+            }
+            else -> eventEnvelope()
+        }
+        val effective = minimum + (1.0 - minimum) * envelope
+        return (maxAngle * intensity * effective)
+            .toFloat().takeIf { it.isFinite() } ?: 0f
+    }
+
+    private fun Double.pow(exponent: Double): Double = Math.pow(this, exponent)
 }
 
 @OptIn(UnstableApi::class)

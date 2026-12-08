@@ -352,11 +352,28 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
     EffectDefinition definition,
   ) {
     final byKey = {for (final item in definition.parameters) item.key: item};
+    final preset = LensDistortionPreset.fromMode(effect.parameters['mode']);
+    final fisheyePulse = preset.id == 'LD010';
+    final vortexSpin = preset.id == 'LD011';
+    final pulseMode = (effect.parameters['pulseMode'] ?? 0).round();
+    final vortexMode = (effect.parameters['vortexMode'] ?? 0).round();
     return ListView(
       children: [
         _parameterControl(effect, byKey['mode']!),
         _parameterControl(effect, byKey['intensity']!),
         _parameterControl(effect, byKey['radius']!),
+        if (fisheyePulse) ...[
+          _parameterControl(effect, byKey['pulseMode']!),
+          _parameterControl(effect, byKey['frequency']!),
+          _parameterControl(effect, byKey['speed']!),
+          _parameterControl(effect, byKey['maxLensAngle']!),
+        ],
+        if (vortexSpin) ...[
+          _parameterControl(effect, byKey['vortexMode']!),
+          _parameterControl(effect, byKey['twistAngle']!),
+          _parameterControl(effect, byKey['frequency']!),
+          _parameterControl(effect, byKey['speed']!),
+        ],
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 6),
           child: Row(
@@ -380,7 +397,32 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
         if (_advancedLens) ...[
           _parameterControl(effect, byKey['centerX']!),
           _parameterControl(effect, byKey['centerY']!),
-          _parameterControl(effect, byKey['falloff']!),
+          if (!fisheyePulse) _parameterControl(effect, byKey['falloff']!),
+          if (fisheyePulse && pulseMode != 3)
+            _parameterControl(effect, byKey['minimumDistortion']!),
+          if (fisheyePulse &&
+              (pulseMode == 0 || pulseMode == 1 || pulseMode == 2))
+            _parameterControl(effect, byKey['pulseSharpness']!),
+          if (fisheyePulse && pulseMode == 2)
+            _parameterControl(effect, byKey['doublePulseStrength']!),
+          if (fisheyePulse && pulseMode == 3)
+            _parameterControl(effect, byKey['damping']!),
+          if (fisheyePulse && pulseMode == 4) ...[
+            _parameterControl(effect, byKey['attack']!),
+            _parameterControl(effect, byKey['hold']!),
+            _parameterControl(effect, byKey['recovery']!),
+          ],
+          if (vortexSpin) _parameterControl(effect, byKey['easing']!),
+          if (vortexSpin &&
+              (vortexMode == 0 || vortexMode == 3 || vortexMode == 4))
+            _parameterControl(effect, byKey['direction']!),
+          if (vortexSpin && vortexMode == 3)
+            _parameterControl(effect, byKey['damping']!),
+          if (vortexSpin && vortexMode == 4) ...[
+            _parameterControl(effect, byKey['attack']!),
+            _parameterControl(effect, byKey['hold']!),
+            _parameterControl(effect, byKey['recovery']!),
+          ],
           _parameterControl(effect, byKey['zoomCompensation']!),
           _parameterControl(effect, byKey['edgeMode']!),
         ],
@@ -394,10 +436,12 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
           displayValue: '${(effect.mix * 100).round()}%',
           onChanged: (value) => _update(effect.copyWith(mix: value)),
         ),
-        const Text(
-          'Bulge and Pinch are available in this first rendering stage.',
-          style: TextStyle(color: AppColors.secondaryText, fontSize: 11),
-        ),
+        Text(switch (preset.id) {
+          'LD010' => 'Fisheye Pulse uses a bounded radial lens map and clip-time animation.',
+          'LD011' =>
+            'Vortex Spin rotates source sampling around the selected center.',
+          _ => 'Bulge and Pinch keep their existing renderer and project appearance.',
+        }, style: TextStyle(color: AppColors.secondaryText, fontSize: 11)),
       ],
     );
   }
@@ -1009,7 +1053,9 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
             lensPreset?.id ??
             current.presetId,
         presetVersion: lensPreset != null
-            ? 1
+            ? (lensPreset.motionClass == EffectMotionClass.dynamicEffect
+                  ? 2
+                  : 1)
             : preset != null || glitchPreset != null
             ? 2
             : current.presetVersion,
@@ -1061,7 +1107,20 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
     }
     if (updated.effectId == 'FX012') {
       final preset = LensDistortionPreset.fromMode(updated.parameters['mode']);
-      updated = updated.copyWith(presetId: preset.id, presetVersion: 1);
+      final previous = _effects[index];
+      final previousMode = (previous.parameters['mode'] ?? 0).round();
+      final updatedMode = (updated.parameters['mode'] ?? 0).round();
+      final parameters = <String, double>{
+        ...updated.parameters,
+        if (previousMode != updatedMode) ...preset.defaults,
+      };
+      updated = updated.copyWith(
+        presetId: preset.id,
+        presetVersion: preset.motionClass == EffectMotionClass.dynamicEffect
+            ? 2
+            : 1,
+        parameters: parameters,
+      );
     }
     if (definition != null &&
         updated.algorithmVersion < definition.algorithmVersion) {

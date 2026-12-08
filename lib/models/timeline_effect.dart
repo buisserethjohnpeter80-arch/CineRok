@@ -629,9 +629,8 @@ class DigitalGlitchPreset {
       all[(value ?? 0).round().clamp(0, all.length - 1)];
 }
 
-/// The independent FX012 preset catalog. Only Bulge and Pinch are enabled in
-/// the first GPU stage; keeping the remaining IDs here reserves the requested
-/// preset collection without exposing modes that do not render yet.
+/// The independent FX012 preset catalog. Only presets with shader modes are
+/// exposed to the editor; reserved IDs remain stable for project compatibility.
 class LensDistortionPreset {
   const LensDistortionPreset({
     required this.id,
@@ -703,11 +702,42 @@ class LensDistortionPreset {
       id: 'LD010',
       name: 'Fisheye Pulse',
       motionClass: EffectMotionClass.dynamicEffect,
+      shaderMode: 2,
+      defaults: {
+        'mode': 2,
+        'intensity': 80,
+        'radius': 100,
+        'frequency': 1.2,
+        'speed': 1,
+        'pulseMode': 0,
+        'maxLensAngle': 1.1,
+        'pulseSharpness': 2,
+        'minimumDistortion': 0,
+        'doublePulseStrength': 60,
+        'attack': 0.15,
+        'hold': 0.08,
+        'recovery': 0.65,
+        'damping': 3,
+      },
     ),
     LensDistortionPreset(
       id: 'LD011',
       name: 'Vortex Spin',
       motionClass: EffectMotionClass.dynamicEffect,
+      shaderMode: 3,
+      defaults: {
+        'mode': 3,
+        'intensity': 70,
+        'radius': 80,
+        'twistAngle': 360,
+        'frequency': 0.8,
+        'speed': 1,
+        'vortexMode': 0,
+        'damping': 3,
+        'attack': 0.15,
+        'hold': 0.08,
+        'recovery': 0.65,
+      },
     ),
     LensDistortionPreset(
       id: 'LD012',
@@ -1550,16 +1580,16 @@ class CineRokEffectRegistry {
     id: 'FX012',
     name: 'Lens Distortion',
     category: 'Distortion',
-    algorithmVersion: 1,
+    algorithmVersion: 3,
     parameters: [
       EffectParameterDefinition(
         key: 'mode',
         label: 'Preset',
         minimum: 0,
-        maximum: 1,
+        maximum: 3,
         defaultValue: 0,
         kind: EffectParameterKind.choice,
-        choices: ['Bulge', 'Pinch'],
+        choices: ['Bulge', 'Pinch', 'Fisheye Pulse', 'Vortex Spin'],
       ),
       EffectParameterDefinition(
         key: 'intensity',
@@ -1615,6 +1645,140 @@ class CineRokEffectRegistry {
         defaultValue: 1,
         kind: EffectParameterKind.choice,
         choices: ['Clamp', 'Mirror', 'Repeat', 'Transparent'],
+      ),
+      EffectParameterDefinition(
+        key: 'frequency',
+        label: 'Frequency',
+        minimum: 0.1,
+        maximum: 6,
+        defaultValue: 1,
+        unit: ' Hz',
+      ),
+      EffectParameterDefinition(
+        key: 'speed',
+        label: 'Speed',
+        minimum: 0,
+        maximum: 4,
+        defaultValue: 1,
+        unit: 'x',
+      ),
+      EffectParameterDefinition(
+        key: 'vortexMode',
+        label: 'Spin Mode',
+        minimum: 0,
+        maximum: 4,
+        defaultValue: 0,
+        kind: EffectParameterKind.choice,
+        choices: [
+          'Oscillating Spin',
+          'Clockwise Pulse',
+          'Counterclockwise Pulse',
+          'Elastic Spin',
+          'Spin Impact',
+        ],
+      ),
+      EffectParameterDefinition(
+        key: 'pulseMode',
+        label: 'Pulse Mode',
+        minimum: 0,
+        maximum: 4,
+        defaultValue: 0,
+        kind: EffectParameterKind.choice,
+        choices: [
+          'Smooth Pulse',
+          'Hard Pulse',
+          'Double Pulse',
+          'Elastic Pulse',
+          'Impact Pulse',
+        ],
+      ),
+      EffectParameterDefinition(
+        key: 'twistAngle',
+        label: 'Twist Angle',
+        minimum: 0,
+        maximum: 1080,
+        defaultValue: 360,
+        unit: '°',
+      ),
+      EffectParameterDefinition(
+        key: 'maxLensAngle',
+        label: 'Maximum Lens Angle',
+        minimum: 0,
+        maximum: 1.35,
+        defaultValue: 1.1,
+        unit: ' rad',
+      ),
+      EffectParameterDefinition(
+        key: 'pulseSharpness',
+        label: 'Pulse Sharpness',
+        minimum: 1,
+        maximum: 8,
+        defaultValue: 2,
+      ),
+      EffectParameterDefinition(
+        key: 'minimumDistortion',
+        label: 'Minimum Distortion',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 0,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'doublePulseStrength',
+        label: 'Second Pulse Strength',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 60,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'damping',
+        label: 'Damping',
+        minimum: 0.5,
+        maximum: 10,
+        defaultValue: 3,
+      ),
+      EffectParameterDefinition(
+        key: 'attack',
+        label: 'Attack',
+        minimum: 0.02,
+        maximum: 1,
+        defaultValue: 0.15,
+        unit: ' s',
+      ),
+      EffectParameterDefinition(
+        key: 'hold',
+        label: 'Hold',
+        minimum: 0,
+        maximum: 0.5,
+        defaultValue: 0.08,
+        unit: ' s',
+      ),
+      EffectParameterDefinition(
+        key: 'recovery',
+        label: 'Recovery',
+        minimum: 0.05,
+        maximum: 2,
+        defaultValue: 0.65,
+        unit: ' s',
+      ),
+      EffectParameterDefinition(
+        key: 'direction',
+        label: 'Direction',
+        minimum: 0,
+        maximum: 1,
+        defaultValue: 0,
+        kind: EffectParameterKind.choice,
+        choices: ['Clockwise', 'Counterclockwise'],
+      ),
+      EffectParameterDefinition(
+        key: 'easing',
+        label: 'Easing',
+        minimum: 0,
+        maximum: 4,
+        defaultValue: 4,
+        kind: EffectParameterKind.choice,
+        choices: ['Linear', 'Ease In', 'Ease Out', 'Ease In-Out', 'Smooth'],
       ),
     ],
   );
@@ -1787,8 +1951,13 @@ class CineRokEffectInstance {
         }
       }
     }
+    final lensMode = ((savedParameters['mode'] ?? 0).round()).clamp(0, 3);
+    final lensPreset = id == 'FX012'
+        ? LensDistortionPreset.fromMode(lensMode.toDouble())
+        : null;
     final parameters = <String, double>{
       ...?definition?.defaultParameters,
+      if (lensPreset != null) ...lensPreset.defaults,
       ...savedParameters,
     };
     if (definition != null) {
@@ -1811,9 +1980,6 @@ class CineRokEffectInstance {
     final inferredPreset = id == 'FX001'
         ? RGBModePreset.all[mode.clamp(0, RGBModePreset.all.length - 1)]
         : null;
-    final lensPreset = id == 'FX012'
-        ? LensDistortionPreset.fromMode(parameters['mode'])
-        : null;
     final glitchPreset = id == 'FX003'
         ? DigitalGlitchPreset.fromIndex(parameters['preset'])
         : null;
@@ -1831,9 +1997,9 @@ class CineRokEffectInstance {
       // Existing projects keep their recorded renderer version. Choosing or
       // resetting a preset explicitly upgrades the effect to the current one.
       presetVersion: presetVersionFor(map),
-      // FX001 v1 projects retain the original motion and edge behavior until
+      // FX001, FX003 and FX012 keep their recorded renderer behavior until
       // the user edits the effect. Other effect schema upgrades stay automatic.
-      algorithmVersion: id == 'FX001' || id == 'FX003'
+      algorithmVersion: id == 'FX001' || id == 'FX003' || id == 'FX012'
           ? storedAlgorithmVersion
           : math
                 .max(storedAlgorithmVersion, definition?.algorithmVersion ?? 1)

@@ -13,6 +13,8 @@ uniform float uStrength;
 uniform float uFalloff;
 uniform float uZoom;
 uniform float uMode;
+uniform float uMotionValue;
+uniform float uFisheyeTanAngle;
 uniform float uEdgeMode;
 uniform float uMix;
 
@@ -38,11 +40,16 @@ vec2 resolveEdge(vec2 uv, out float valid) {
 void main() {
   vec2 uv = vTexSamplingCoord;
   float amount = clamp(uMix, 0.0, 1.0);
-  float strength = clamp(uStrength, 0.0, 0.45);
+  // The V3 mapping caps at 0.85. Bulge therefore never reverses the radial
+  // map (minimum scale 0.15), and existing V1/V2 strengths remain unchanged.
+  float strength = clamp(uStrength, 0.0, 0.85);
 
   // Zero amount and zero mix are exact pass-through cases. This also avoids
   // unnecessary radial math while the effect is disabled in the UI.
-  if (amount <= 0.000001 || strength <= 0.000001) {
+  float animatedStrength = abs(uMotionValue);
+  if (amount <= 0.000001 ||
+      (uMode < 1.5 && strength <= 0.000001) ||
+      (uMode >= 1.5 && animatedStrength <= 0.000001)) {
     gl_FragColor = texture2D(uTexSampler, uv);
     return;
   }
@@ -65,14 +72,50 @@ void main() {
   float envelope = 1.0 - smoothstep(0.0, 1.0, rho);
   float influence = pow(max(envelope, 0.0), clamp(uFalloff, 0.5, 5.0));
 
-  // This is inverse texture mapping: output pixels select source coordinates.
-  // Pulling the source radius inward creates a magnifying Bulge; pushing it
-  // outward creates the opposite Pinch. The bounded coefficient prevents
-  // radial reversal/foldover for the supported falloff range.
-  float scale = uMode < 0.5
-      ? 1.0 - strength * influence
-      : 1.0 + strength * influence;
-  vec2 sourcePosition = p * scale;
+  vec2 sourcePosition = p;
+  if (uMode < 1.5) {
+    // Keep the established Bulge/Pinch V1-V3 mapping unchanged.
+    float scale = uMode < 0.5
+        ? 1.0 - strength * influence
+        : 1.0 + strength * influence;
+    sourcePosition = p * scale;
+  } else if (uMode < 2.5) {
+    // Fisheye Pulse. Positive angles use a bounded tangent radial projection;
+    // negative values use a separate monotonic compression curve rather than
+    // relying on tan(-theta), which is symmetric and would not reverse it.
+    float theta = clamp(uMotionValue, -0.45, 1.35);
+    float mappedRadius;
+    if (theta >= 0.0) {
+      if (theta < 0.0001) {
+        mappedRadius = rho;
+      } else {
+        mappedRadius = tan(theta * rho) / max(uFisheyeTanAngle, 0.0001);
+      }
+    } else {
+      float compression = clamp(-theta, 0.0, 0.45);
+      mappedRadius = rho + compression * rho * (1.0 - rho);
+    }
+    // Fade the radial map back to identity with zero slope near the boundary.
+    // Both branches remain monotonic and meet exactly at rho=1.
+    float boundary = smoothstep(0.82, 1.0, rho);
+    mappedRadius = mix(mappedRadius, rho, boundary);
+    sourcePosition = p * (mappedRadius / max(rho, 0.00001));
+  } else {
+    // Vortex Spin uses inverse texture mapping. In bottom-left-origin GLSL
+    // coordinates a positive source-sample rotation produces clockwise visual
+    // movement in the output image.
+    float weight = pow(
+        max(1.0 - rho, 0.0),
+        clamp(uFalloff, 1.0, 5.0)
+    );
+    float twist = clamp(uMotionValue, -18.85, 18.85) * weight;
+    float c = cos(twist);
+    float s = sin(twist);
+    sourcePosition = vec2(
+        p.x * c - p.y * s,
+        p.x * s + p.y * c
+    );
+  }
   vec2 sampleUV = sourcePosition / aspect + clamp(uCenter, 0.0, 1.0);
   // Values above one crop inward to hide exposed borders; lower values widen
   // the visible sample area and rely on the chosen edge mode for new margins.
