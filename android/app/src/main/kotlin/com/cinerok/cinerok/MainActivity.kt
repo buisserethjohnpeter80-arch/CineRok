@@ -55,6 +55,7 @@ import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.VideoEncoderSettings
+import kotlin.math.roundToInt
 
 class MainActivity : FlutterActivity() {
     private val mediaChannel = "cinerok/media"
