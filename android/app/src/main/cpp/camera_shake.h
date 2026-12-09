@@ -835,7 +835,8 @@ inline CameraMotionState evaluateCameraMotionV2(
 
   if (p.animation_mode == static_cast<int>(CameraAnimationMode::Impact) && !frozen) {
     const double age = std::max(0.0, static_cast<double>(event.age));
-    const double frequency = std::min(baseFrequency, nyquistSafeFrequency);
+    const double frequency = std::min(
+        static_cast<double>(baseFrequency), nyquistSafeFrequency);
     const double primary = std::exp(-p.damping * age) *
         std::sin(kTwoPi * frequency * age +
                  cameraRandom01(event.seed ^ 0x243f6a88U) * 0.35);

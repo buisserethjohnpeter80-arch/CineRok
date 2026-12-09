@@ -416,11 +416,14 @@ int main() {
       1080, 1920, 1234567, 60.0};
   const auto v2First = cinerok::evaluateCameraMotion(shakeV2, contextA);
   const auto v2Repeat = cinerok::evaluateCameraMotion(shakeV2, contextA);
+  const auto v2Portrait = cinerok::evaluateCameraMotion(shakeV2, contextB);
   assert(v2First.translation_x == v2Repeat.translation_x);
   assert(v2First.translation_y == v2Repeat.translation_y);
   assert(v2First.rotation_radians == v2Repeat.rotation_radians);
   assert(v2First.final_scale == v2Repeat.final_scale);
   assert(v2First.effect_local_time_us == contextA.effect_local_time_us);
+  assert(v2Portrait.effect_local_time_us == contextB.effect_local_time_us);
+  assert(std::isfinite(v2Portrait.final_scale));
   assert(v2First.transform_matrix[8] == 1.0);
   assert(std::abs(v2First.translation_x) <= 0.35);
   assert(std::abs(v2First.translation_y) <= 0.35);
