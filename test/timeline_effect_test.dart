@@ -20,6 +20,7 @@ void main() {
 
     test('registers ten FX007 profiles and persists each preset selection', () {
       expect(CameraShakePreset.all, hasLength(10));
+      expect(CineRokEffectRegistry.cameraShake.algorithmVersion, 2);
       expect(CameraShakePreset.all.map((preset) => preset.name), [
         'Handheld',
         'Earthquake',
@@ -53,6 +54,27 @@ void main() {
         expect(restored.parameters['intensity'], preset.defaults['intensity']);
         expect(restored.position, 3);
       }
+    });
+
+    test('keeps legacy FX007 projects on V1 and new effects on V2', () {
+      final created = CineRokEffectInstance.create(
+        CineRokEffectRegistry.cameraShake,
+        0,
+      );
+      expect(created.algorithmVersion, 2);
+      final legacy = CineRokEffectInstance.fromMap({
+        'effectId': 'FX007',
+        'presetId': 'handheld',
+        'parameters': {'preset': 0},
+      });
+      expect(legacy.algorithmVersion, 1);
+      final upgraded = CineRokEffectInstance.fromMap({
+        ...created.toMap(),
+        'algorithmVersion': 2,
+      });
+      expect(upgraded.algorithmVersion, 2);
+      expect(upgraded.parameters['frequencyVariation'], 35);
+      expect(upgraded.parameters['animationCurve'], 4);
     });
 
     test(

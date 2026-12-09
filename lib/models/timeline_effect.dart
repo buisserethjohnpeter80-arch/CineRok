@@ -2063,7 +2063,7 @@ class CineRokEffectRegistry {
     id: 'FX007',
     name: 'Camera Shake',
     category: 'Motion',
-    algorithmVersion: 1,
+    algorithmVersion: 2,
     parameters: [
       EffectParameterDefinition(
         key: 'preset',
@@ -2114,10 +2114,10 @@ class CineRokEffectRegistry {
         key: 'autoZoom',
         label: 'Auto Zoom',
         minimum: 0,
-        maximum: 2,
+        maximum: 3,
         defaultValue: 1,
         kind: EffectParameterKind.choice,
-        choices: ['Off', 'Dynamic', 'Stable Crop'],
+        choices: ['Off', 'Dynamic Coverage', 'Stable Crop', 'Smooth Adaptive'],
       ),
       EffectParameterDefinition(
         key: 'horizontalAmount',
@@ -2223,6 +2223,112 @@ class CineRokEffectRegistry {
         defaultValue: 1,
         kind: EffectParameterKind.choice,
         choices: ['Clamp', 'Mirror', 'Transparent'],
+      ),
+      EffectParameterDefinition(
+        key: 'strengthProfile',
+        label: 'Strength Profile',
+        minimum: 0,
+        maximum: 3,
+        defaultValue: 1,
+        kind: EffectParameterKind.choice,
+        choices: ['Soft', 'Normal', 'Hard', 'Extreme'],
+      ),
+      EffectParameterDefinition(
+        key: 'frequencyVariation',
+        label: 'Frequency Variation',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 35,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'amplitudeVariation',
+        label: 'Amplitude Variation',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 25,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'directionVariation',
+        label: 'Direction Variation',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 30,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'motionPath',
+        label: 'Motion Path',
+        minimum: 0,
+        maximum: 6,
+        defaultValue: 0,
+        kind: EffectParameterKind.choice,
+        choices: [
+          'Preset',
+          'Horizontal',
+          'Vertical',
+          'Diagonal',
+          'Circular',
+          'Elliptical',
+          'Organic',
+        ],
+      ),
+      EffectParameterDefinition(
+        key: 'driftAmount',
+        label: 'Drift Amount',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 30,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'vibrationAmount',
+        label: 'Vibration Amount',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 25,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'channelVariation',
+        label: 'Channel Variation',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 25,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'impactRebound',
+        label: 'Impact Rebound',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 30,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'damping',
+        label: 'Damping',
+        minimum: 0.5,
+        maximum: 20,
+        defaultValue: 7,
+      ),
+      EffectParameterDefinition(
+        key: 'animationCurve',
+        label: 'Animation Curve',
+        minimum: 0,
+        maximum: 6,
+        defaultValue: 4,
+        kind: EffectParameterKind.choice,
+        choices: [
+          'Linear',
+          'Ease In',
+          'Ease Out',
+          'Ease In-Out',
+          'Smoothstep',
+          'Exponential Decay',
+          'Damped Bounce',
+        ],
       ),
     ],
   );
@@ -2469,9 +2575,10 @@ class CineRokEffectInstance {
       // Existing projects keep their recorded renderer version. Choosing or
       // resetting a preset explicitly upgrades the effect to the current one.
       presetVersion: presetVersionFor(map),
-      // FX001, FX003 and FX012 keep their recorded renderer behavior until
-      // the user edits the effect. Other effect schema upgrades stay automatic.
-      algorithmVersion: id == 'FX001' || id == 'FX003' || id == 'FX012'
+      // Versioned renderers keep the appearance recorded by existing projects.
+      // New FX007 instances use V2, but old versionless FX007 maps remain V1.
+      algorithmVersion:
+          id == 'FX001' || id == 'FX003' || id == 'FX012' || id == 'FX007'
           ? storedAlgorithmVersion
           : math
                 .max(storedAlgorithmVersion, definition?.algorithmVersion ?? 1)

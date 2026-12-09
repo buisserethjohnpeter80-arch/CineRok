@@ -180,9 +180,24 @@ Java_com_cinerok_cinerok_MainActivity_evaluateCameraShakeNativeInto(
   env->SetFloatArrayRegion(output, 0, 5, identity);
   if (controls_array == nullptr || env->GetArrayLength(controls_array) < 19) return;
 
-  std::array<jfloat, 19> values{};
-  env->GetFloatArrayRegion(controls_array, 0, static_cast<jsize>(values.size()),
-                           values.data());
+  // Preserve callers compiled against the V1 19-value contract. V2 fields are
+  // appended, so an older caller deterministically remains on V1 defaults.
+  std::array<jfloat, 31> values{};
+  values[19] = 1.0f;  // algorithm version
+  values[20] = 1.0f;  // normal strength profile
+  values[21] = 0.35f;
+  values[22] = 0.25f;
+  values[23] = 0.30f;
+  values[24] = 0.0f;  // preset motion path
+  values[25] = 0.30f;
+  values[26] = 0.25f;
+  values[27] = 0.25f;
+  values[28] = 0.30f;
+  values[29] = 7.0f;
+  values[30] = 4.0f;  // smoothstep curve
+  const jsize count = std::min(
+      env->GetArrayLength(controls_array), static_cast<jsize>(values.size()));
+  env->GetFloatArrayRegion(controls_array, 0, count, values.data());
   if (env->ExceptionCheck()) return;
   for (jfloat value : values) {
     if (!std::isfinite(value)) return;
@@ -211,18 +226,55 @@ Java_com_cinerok_cinerok_MainActivity_evaluateCameraShakeNativeInto(
       std::clamp(values[13], 0.0f, 9999.0f)));
   controls.animation_mode = asInt(14, 0, 2);
   controls.burst_probability = values[15];
-  controls.auto_zoom_mode = asInt(16, 0, 2);
+  controls.auto_zoom_mode = asInt(16, 0, 3);
   controls.edge_mode = asInt(17, 0, 2);
   controls.mix = values[18];
+  controls.algorithm_version = asInt(19, 1, 2);
+  controls.strength_profile = asInt(20, 0, 3);
+  controls.frequency_variation = values[21];
+  controls.amplitude_variation = values[22];
+  controls.direction_variation = values[23];
+  controls.motion_path = asInt(24, 0, 6);
+  controls.drift_amount = values[25];
+  controls.vibration_amount = values[26];
+  controls.channel_variation = values[27];
+  controls.impact_rebound = values[28];
+  controls.damping = values[29];
+  controls.animation_curve = asInt(30, 0, 6);
 
-  const auto frame = cinerok::evaluateCameraShake(
-      time_seconds, controls, std::max(1, width), std::max(1, height));
+  const double safeTime = std::isfinite(time_seconds)
+      ? std::clamp(time_seconds, 0.0, 1.0e9) : 0.0;
+  const cinerok::MotionEvaluationContext context{
+      std::max(1, width), std::max(1, height),
+      static_cast<int64_t>(safeTime * 1000000.0), 30.0};
+  const auto state = cinerok::evaluateCameraMotion(controls, context);
   const jfloat result[] = {
-      frame.translation_x,
-      frame.translation_y,
-      frame.rotation_radians,
-      frame.scale,
-      static_cast<jfloat>(frame.edge_mode),
+      static_cast<jfloat>(state.translation_x),
+      static_cast<jfloat>(state.translation_y),
+      static_cast<jfloat>(state.rotation_radians),
+      static_cast<jfloat>(state.final_scale),
+      static_cast<jfloat>(state.edge_mode),
   };
   env->SetFloatArrayRegion(output, 0, 5, result);
+  if (env->GetArrayLength(output) >= 21) {
+    const jfloat metadata[] = {
+        static_cast<jfloat>(state.artistic_scale),
+        static_cast<jfloat>(state.coverage_scale),
+        static_cast<jfloat>(state.anchor_x),
+        static_cast<jfloat>(state.anchor_y),
+        static_cast<jfloat>(state.effect_local_time_us / 1000000.0),
+        static_cast<jfloat>(state.coordinate_space),
+        static_cast<jfloat>(state.transform_order),
+        static_cast<jfloat>(state.transform_matrix[0]),
+        static_cast<jfloat>(state.transform_matrix[1]),
+        static_cast<jfloat>(state.transform_matrix[2]),
+        static_cast<jfloat>(state.transform_matrix[3]),
+        static_cast<jfloat>(state.transform_matrix[4]),
+        static_cast<jfloat>(state.transform_matrix[5]),
+        static_cast<jfloat>(state.transform_matrix[6]),
+        static_cast<jfloat>(state.transform_matrix[7]),
+        static_cast<jfloat>(state.transform_matrix[8]),
+    };
+    env->SetFloatArrayRegion(output, 5, 16, metadata);
+  }
 }

@@ -305,6 +305,7 @@ class _TextClipOverlay extends StatelessWidget {
               .toDouble();
           final motion = CameraShakeTransform.evaluate(
             parameters: parameters,
+            algorithmVersion: effect.algorithmVersion,
             timeSeconds: effectTimeSeconds,
             width: canvasSize.width.round().clamp(1, 1 << 20),
             height: canvasSize.height.round().clamp(1, 1 << 20),

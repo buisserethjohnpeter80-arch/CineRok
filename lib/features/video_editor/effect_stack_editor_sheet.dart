@@ -645,13 +645,29 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
     EffectDefinition definition,
   ) {
     final byKey = {for (final item in definition.parameters) item.key: item};
+    final version2 = effect.algorithmVersion >= 2;
+    final presetIndex = (effect.parameters['preset'] ?? 0).round().clamp(
+      0,
+      CameraShakePreset.all.length - 1,
+    );
+    final autoZoomDefinition = version2
+        ? byKey['autoZoom']!
+        : EffectParameterDefinition(
+            key: 'autoZoom',
+            label: 'Auto Zoom',
+            minimum: 0,
+            maximum: 2,
+            defaultValue: 1,
+            kind: EffectParameterKind.choice,
+            choices: byKey['autoZoom']!.choices.take(3).toList(),
+          );
     return ListView(
       children: [
         _parameterControl(effect, byKey['preset']!),
         _parameterControl(effect, byKey['intensity']!),
         _parameterControl(effect, byKey['speed']!),
         _parameterControl(effect, byKey['animationMode']!),
-        _parameterControl(effect, byKey['autoZoom']!),
+        _parameterControl(effect, autoZoomDefinition),
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 6),
           child: Row(
@@ -673,6 +689,26 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
           ),
         ),
         if (_advancedCameraShake) ...[
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Motion Engine'),
+            subtitle: Text(
+              version2
+                  ? 'V2 procedural motion'
+                  : 'V1 legacy motion; saved project appearance is preserved',
+            ),
+            trailing: DropdownButton<int>(
+              value: version2 ? 2 : 1,
+              items: const [
+                DropdownMenuItem(value: 1, child: Text('V1')),
+                DropdownMenuItem(value: 2, child: Text('V2')),
+              ],
+              onChanged: (next) {
+                if (next == null) return;
+                _update(effect.copyWith(algorithmVersion: next));
+              },
+            ),
+          ),
           _parameterControl(effect, byKey['horizontalAmount']!),
           _parameterControl(effect, byKey['verticalAmount']!),
           _parameterControl(effect, byKey['rotationAmount']!),
@@ -686,6 +722,33 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
           _parameterControl(effect, byKey['decay']!),
           _parameterControl(effect, byKey['seed']!),
           _parameterControl(effect, byKey['edgeMode']!),
+          if (version2) ...[
+            _parameterControl(effect, byKey['strengthProfile']!),
+            _parameterControl(effect, byKey['frequencyVariation']!),
+            _parameterControl(effect, byKey['amplitudeVariation']!),
+            _parameterControl(effect, byKey['directionVariation']!),
+            if (presetIndex != 2 && presetIndex != 3)
+              _parameterControl(effect, byKey['motionPath']!)
+            else
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Text(
+                  presetIndex == 2
+                      ? 'Horizontal Shake keeps movement on the X axis.'
+                      : 'Vertical Shake keeps movement on the Y axis.',
+                  style: const TextStyle(
+                    color: AppColors.secondaryText,
+                    fontSize: 12,
+                  ),
+                ),
+              ),
+            _parameterControl(effect, byKey['driftAmount']!),
+            _parameterControl(effect, byKey['vibrationAmount']!),
+            _parameterControl(effect, byKey['channelVariation']!),
+            _parameterControl(effect, byKey['impactRebound']!),
+            _parameterControl(effect, byKey['damping']!),
+            _parameterControl(effect, byKey['animationCurve']!),
+          ],
         ],
         _slider(
           title: 'Mix',
@@ -1205,7 +1268,8 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
       final preset = CameraShakePreset.fromIndex(updated.parameters['preset']);
       updated = updated.copyWith(presetId: preset.id, presetVersion: 1);
     }
-    if (definition != null &&
+    if (updated.effectId != 'FX007' &&
+        definition != null &&
         updated.algorithmVersion < definition.algorithmVersion) {
       updated = updated.copyWith(algorithmVersion: definition.algorithmVersion);
     }

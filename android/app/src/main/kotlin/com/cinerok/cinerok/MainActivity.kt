@@ -68,10 +68,10 @@ class MainActivity : FlutterActivity() {
         override fun initialValue() = FloatArray(13)
     }
     private val textCameraShakeControlsOutput = object : ThreadLocal<FloatArray>() {
-        override fun initialValue() = FloatArray(19)
+        override fun initialValue() = FloatArray(31)
     }
     private val textCameraShakeFrameOutput = object : ThreadLocal<FloatArray>() {
-        override fun initialValue() = FloatArray(5)
+        override fun initialValue() = FloatArray(21)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -842,12 +842,13 @@ class MainActivity : FlutterActivity() {
         controls: FloatArray,
         output: FloatArray,
     ) {
-        if (controls.size < 19 || output.size < 5) return
+        if (controls.size < 31 || output.size < 5) return
         val parameters = effectData["parameters"] as? Map<*, *> ?: emptyMap<Any, Any>()
         fun parameter(name: String, fallback: Float, minimum: Float, maximum: Float): Float {
             val raw = (parameters[name] as? Number)?.toFloat() ?: fallback
             return (if (raw.isFinite()) raw else fallback).coerceIn(minimum, maximum)
         }
+        controls.fill(0f)
         controls[0] = parameter("preset", 0f, 0f, 9f).roundToInt().toFloat()
         controls[1] = parameter("intensity", 65f, 0f, 100f) / 100f
         controls[2] = parameter("speed", 1f, 0f, 2f)
@@ -864,10 +865,23 @@ class MainActivity : FlutterActivity() {
         controls[13] = parameter("seed", 17f, 0f, 9999f).roundToInt().toFloat()
         controls[14] = parameter("animationMode", 0f, 0f, 2f).roundToInt().toFloat()
         controls[15] = parameter("burstProbability", 72f, 0f, 100f) / 100f
-        controls[16] = parameter("autoZoom", 1f, 0f, 2f).roundToInt().toFloat()
+        controls[16] = parameter("autoZoom", 1f, 0f, 3f).roundToInt().toFloat()
         controls[17] = parameter("edgeMode", 1f, 0f, 2f).roundToInt().toFloat()
         controls[18] = ((effectData["mix"] as? Number)?.toFloat() ?: 1f)
             .takeIf(Float::isFinite)?.coerceIn(0f, 1f) ?: 1f
+        controls[19] = ((effectData["algorithmVersion"] as? Number)?.toFloat() ?: 1f)
+            .takeIf(Float::isFinite)?.coerceIn(1f, 2f) ?: 1f
+        controls[20] = parameter("strengthProfile", 1f, 0f, 3f).roundToInt().toFloat()
+        controls[21] = parameter("frequencyVariation", 35f, 0f, 100f) / 100f
+        controls[22] = parameter("amplitudeVariation", 25f, 0f, 100f) / 100f
+        controls[23] = parameter("directionVariation", 30f, 0f, 100f) / 100f
+        controls[24] = parameter("motionPath", 0f, 0f, 6f).roundToInt().toFloat()
+        controls[25] = parameter("driftAmount", 30f, 0f, 100f) / 100f
+        controls[26] = parameter("vibrationAmount", 25f, 0f, 100f) / 100f
+        controls[27] = parameter("channelVariation", 25f, 0f, 100f) / 100f
+        controls[28] = parameter("impactRebound", 30f, 0f, 100f) / 100f
+        controls[29] = parameter("damping", 7f, 0.5f, 20f)
+        controls[30] = parameter("animationCurve", 4f, 0f, 6f).roundToInt().toFloat()
         output.fill(0f)
         evaluateCameraShakeNativeInto(
             frameTimeUs.coerceAtLeast(0L) / 1_000_000.0,

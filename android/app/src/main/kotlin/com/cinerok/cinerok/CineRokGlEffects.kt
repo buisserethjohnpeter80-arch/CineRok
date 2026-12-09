@@ -376,8 +376,8 @@ internal class CineRokCameraShakeEffect(
     private val strictRendering: Boolean,
 ) : GlEffect {
     private val failureLogged = AtomicBoolean(false)
-    private val controls = FloatArray(19)
-    private val motion = FloatArray(5)
+    private val controls = FloatArray(31)
+    private val motion = FloatArray(21)
     private val resolution = FloatArray(2)
     private val translation = FloatArray(2)
 

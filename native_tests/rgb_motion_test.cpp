@@ -377,4 +377,192 @@ int main() {
   assert(impactAfterRecovery.translation_x == 0.0f);
   assert(impactAfterRecovery.translation_y == 0.0f);
   assert(impactAfterRecovery.rotation_radians == 0.0f);
+
+  // The V1 route remains byte-for-byte the original evaluator. Saved V1
+  // projects continue through that path even when V2 is the new default.
+  cameraShake.animation_mode = static_cast<int>(cinerok::CameraAnimationMode::Continuous);
+  cameraShake.algorithm_version = 1;
+  for (double sampleTime : {0.0, 0.137, 1.234567, 30.25}) {
+    const auto directV1 = cinerok::evaluateCameraShakeV1(
+        sampleTime, cameraShake, 1080, 1920);
+    const auto dispatchedV1 = cinerok::evaluateCameraShake(
+        sampleTime, cameraShake, 1080, 1920);
+    assert(directV1.translation_x == dispatchedV1.translation_x);
+    assert(directV1.translation_y == dispatchedV1.translation_y);
+    assert(directV1.rotation_radians == dispatchedV1.rotation_radians);
+    assert(directV1.scale == dispatchedV1.scale);
+    assert(directV1.edge_mode == dispatchedV1.edge_mode);
+  }
+
+  cinerok::CameraShakeControls shakeV2 = cameraShake;
+  shakeV2.algorithm_version = 2;
+  shakeV2.intensity = 1.0f;
+  shakeV2.horizontal = 0.08f;
+  shakeV2.vertical = 0.06f;
+  shakeV2.rotation_degrees = 12.0f;
+  shakeV2.zoom = 0.15f;
+  shakeV2.frequency_hz = 4.0f;
+  shakeV2.randomness = 0.45f;
+  shakeV2.smoothness = 0.60f;
+  shakeV2.frequency_variation = 0.7f;
+  shakeV2.amplitude_variation = 0.8f;
+  shakeV2.direction_variation = 0.7f;
+  shakeV2.channel_variation = 0.6f;
+  shakeV2.motion_path = static_cast<int>(cinerok::CameraMotionPath::Organic);
+  shakeV2.auto_zoom_mode = static_cast<int>(cinerok::CameraAutoZoomMode::Off);
+  const cinerok::MotionEvaluationContext contextA{
+      1920, 1080, 1234567, 30.0};
+  const cinerok::MotionEvaluationContext contextB{
+      1080, 1920, 1234567, 60.0};
+  const auto v2First = cinerok::evaluateCameraMotion(shakeV2, contextA);
+  const auto v2Repeat = cinerok::evaluateCameraMotion(shakeV2, contextA);
+  assert(v2First.translation_x == v2Repeat.translation_x);
+  assert(v2First.translation_y == v2Repeat.translation_y);
+  assert(v2First.rotation_radians == v2Repeat.rotation_radians);
+  assert(v2First.final_scale == v2Repeat.final_scale);
+  assert(v2First.effect_local_time_us == contextA.effect_local_time_us);
+  assert(v2First.transform_matrix[8] == 1.0);
+  assert(std::abs(v2First.translation_x) <= 0.35);
+  assert(std::abs(v2First.translation_y) <= 0.35);
+  assert(std::abs(v2First.rotation_radians) <= 20.0 * 0.01745329251994329577 + 1e-9);
+
+  // Querying out of order must not change a timestamp's result.
+  const auto v2Later = cinerok::evaluateCameraMotion(
+      shakeV2, {contextA.width, contextA.height, 9876543, 30.0});
+  const auto v2Earlier = cinerok::evaluateCameraMotion(
+      shakeV2, {contextA.width, contextA.height, 234567, 30.0});
+  const auto v2EarlierAgain = cinerok::evaluateCameraMotion(
+      shakeV2, {contextA.width, contextA.height, 234567, 30.0});
+  assert(v2Earlier.translation_x == v2EarlierAgain.translation_x);
+  assert(v2Earlier.translation_y == v2EarlierAgain.translation_y);
+  assert(v2Earlier.rotation_radians == v2EarlierAgain.rotation_radians);
+  assert(std::isfinite(v2Later.final_scale));
+  assert(std::isfinite(cinerok::cameraModulatedPhase(
+      1.0, 4.0, 0.3, 0.8, 0.1)));
+  const double phaseBefore = cinerok::cameraModulatedPhase(
+      2.0 - 0.0001, 4.0, 0.3, 0.8, 0.1);
+  const double phaseAfter = cinerok::cameraModulatedPhase(
+      2.0 + 0.0001, 4.0, 0.3, 0.8, 0.1);
+  assert(std::abs(std::remainder(phaseAfter - phaseBefore, 6.283185307179586)) < 0.02);
+
+  // The axis presets constrain motion even when both amount controls are set.
+  shakeV2.preset = static_cast<int>(cinerok::CameraShakePreset::Horizontal);
+  shakeV2.motion_path = static_cast<int>(cinerok::CameraMotionPath::Circular);
+  shakeV2.animation_mode = static_cast<int>(cinerok::CameraAnimationMode::Continuous);
+  const auto horizontalV2 = cinerok::evaluateCameraShake(0.733, shakeV2, 1920, 1080);
+  assert(horizontalV2.translation_y == 0.0f);
+  shakeV2.preset = static_cast<int>(cinerok::CameraShakePreset::Vertical);
+  const auto verticalV2 = cinerok::evaluateCameraShake(0.733, shakeV2, 1920, 1080);
+  assert(verticalV2.translation_x == 0.0f);
+
+  // A circular path is defined in physical pixels for portrait and landscape.
+  shakeV2.preset = static_cast<int>(cinerok::CameraShakePreset::Handheld);
+  shakeV2.motion_path = static_cast<int>(cinerok::CameraMotionPath::Circular);
+  shakeV2.channel_variation = 0.0f;
+  const auto circular = cinerok::evaluateCameraShake(0.733, shakeV2, 1920, 1080);
+  const double circularRadius = std::hypot(
+      circular.translation_x * 1920.0, circular.translation_y * 1080.0);
+  assert(std::isfinite(circularRadius) && circularRadius > 0.0);
+
+  for (int preset = 0; preset < 10; ++preset) {
+    auto profile = shakeV2;
+    profile.preset = preset;
+    profile.motion_path = static_cast<int>(cinerok::CameraMotionPath::Preset);
+    const auto frame = cinerok::evaluateCameraShake(1.725, profile, 1080, 1920);
+    assert(std::isfinite(frame.translation_x) && std::isfinite(frame.translation_y));
+    assert(std::isfinite(frame.rotation_radians) && std::isfinite(frame.scale));
+    assert(std::abs(frame.translation_x) <= 0.35f);
+    assert(std::abs(frame.translation_y) <= 0.35f);
+  }
+
+  // Adaptive and stable coverage use an analytic angular maximum, including
+  // aspect ratios where the maximum occurs between the end rotations.
+  const float stableWide = cinerok::cameraStableCoverageScaleV2(
+      3840.0f, 1080.0f, 0.12f, 0.08f, 20.0f * 0.01745329251994329577f, 0.72f);
+  const auto assertV2CornersCovered = [](float width, float height,
+                                         float txFraction, float tyFraction,
+                                         float rotation, float scale) {
+    const float halfWidth = width * 0.5f;
+    const float halfHeight = height * 0.5f;
+    const float tx = txFraction * width;
+    const float ty = tyFraction * height;
+    const float c = std::cos(rotation);
+    const float s = std::sin(rotation);
+    for (int xSign : {-1, 1}) {
+      for (int ySign : {-1, 1}) {
+        const float x = xSign * halfWidth - tx;
+        const float y = ySign * halfHeight - ty;
+        assert(std::abs(c * x + s * y) <= halfWidth * scale + 0.1f);
+        assert(std::abs(-s * x + c * y) <= halfHeight * scale + 0.1f);
+      }
+    }
+  };
+  for (int angleIndex = -20; angleIndex <= 20; ++angleIndex) {
+    const float angle = static_cast<float>(angleIndex) *
+        20.0f * 0.01745329251994329577f / 20.0f;
+    assertV2CornersCovered(3840.0f, 1080.0f, 0.12f, 0.08f,
+                           angle, stableWide * 0.72f);
+  }
+
+  // Stable Crop bounds the selected circular path in physical pixels. This
+  // catches under-zoom on portrait clips with strong rebound and edge motion.
+  auto stableCircle = shakeV2;
+  stableCircle.algorithm_version = 2;
+  stableCircle.preset = static_cast<int>(cinerok::CameraShakePreset::Handheld);
+  stableCircle.animation_mode =
+      static_cast<int>(cinerok::CameraAnimationMode::Impact);
+  stableCircle.motion_path = static_cast<int>(cinerok::CameraMotionPath::Circular);
+  stableCircle.strength_profile =
+      static_cast<int>(cinerok::CameraStrengthProfile::Extreme);
+  stableCircle.intensity = 1.0f;
+  stableCircle.mix = 1.0f;
+  stableCircle.horizontal = 0.15f;
+  stableCircle.vertical = 0.15f;
+  stableCircle.rotation_degrees = 20.0f;
+  stableCircle.zoom = 0.40f;
+  stableCircle.frequency_hz = 6.0f;
+  stableCircle.amplitude_variation = 1.0f;
+  stableCircle.channel_variation = 1.0f;
+  stableCircle.impact_rebound = 1.0f;
+  for (int frame = 0; frame <= 600; ++frame) {
+    const double time = frame / 60.0;
+    stableCircle.auto_zoom_mode =
+        static_cast<int>(cinerok::CameraAutoZoomMode::Dynamic);
+    const auto dynamicCoverage =
+        cinerok::evaluateCameraShake(time, stableCircle, 1080, 1920);
+    stableCircle.auto_zoom_mode =
+        static_cast<int>(cinerok::CameraAutoZoomMode::StableCrop);
+    const auto stableCoverage =
+        cinerok::evaluateCameraShake(time, stableCircle, 1080, 1920);
+    assert(stableCoverage.scale + 1e-5f >= dynamicCoverage.scale);
+  }
+
+  shakeV2.animation_mode = static_cast<int>(cinerok::CameraAnimationMode::Impact);
+  shakeV2.frequency_hz = 0.1f;
+  shakeV2.attack_seconds = 0.02f;
+  shakeV2.hold_seconds = 0.04f;
+  shakeV2.decay_seconds = 0.25f;
+  shakeV2.auto_zoom_mode = static_cast<int>(cinerok::CameraAutoZoomMode::Dynamic);
+  const auto impactStart = cinerok::evaluateCameraShake(0.0, shakeV2, 1080, 1920);
+  const auto impactMid = cinerok::evaluateCameraShake(0.1, shakeV2, 1080, 1920);
+  const auto impactRecovered = cinerok::evaluateCameraShake(1.0, shakeV2, 1080, 1920);
+  assert(std::isfinite(impactStart.scale) && std::isfinite(impactMid.scale));
+  assert(impactMid.translation_x != 0.0f || impactMid.translation_y != 0.0f ||
+         impactMid.rotation_radians != 0.0f);
+  assert(impactRecovered.translation_x == 0.0f &&
+         impactRecovered.translation_y == 0.0f &&
+         impactRecovered.rotation_radians == 0.0f && impactRecovered.scale == 1.0f);
+
+  shakeV2.animation_mode = static_cast<int>(cinerok::CameraAnimationMode::Continuous);
+  shakeV2.speed = 0.0f;
+  const auto frozenV2A = cinerok::evaluateCameraShake(0.0, shakeV2, 1080, 1920);
+  const auto frozenV2B = cinerok::evaluateCameraShake(20.0, shakeV2, 1080, 1920);
+  assert(frozenV2A.translation_x == frozenV2B.translation_x);
+  assert(frozenV2A.translation_y == frozenV2B.translation_y);
+  assert(frozenV2A.rotation_radians == frozenV2B.rotation_radians);
+  shakeV2.speed = 1.0f;
+  shakeV2.intensity = 0.0f;
+  const auto identityV2 = cinerok::evaluateCameraShake(1.0, shakeV2, 1080, 1920);
+  assert(identityV2.translation_x == 0.0f && identityV2.translation_y == 0.0f);
+  assert(identityV2.rotation_radians == 0.0f && identityV2.scale == 1.0f);
 }
