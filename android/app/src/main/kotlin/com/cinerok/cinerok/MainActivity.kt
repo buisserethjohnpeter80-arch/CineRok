@@ -66,6 +66,12 @@ class MainActivity : FlutterActivity() {
     private val textGlitchAnimationOutput = object : ThreadLocal<FloatArray>() {
         override fun initialValue() = FloatArray(13)
     }
+    private val textCameraShakeControlsOutput = object : ThreadLocal<FloatArray>() {
+        override fun initialValue() = FloatArray(19)
+    }
+    private val textCameraShakeFrameOutput = object : ThreadLocal<FloatArray>() {
+        override fun initialValue() = FloatArray(5)
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -404,9 +410,15 @@ class MainActivity : FlutterActivity() {
                             evaluateGlitchAnimation = { effectData, timeUs, output ->
                                 evaluateGlitchAnimationForEffect(effectData, timeUs, output)
                             },
+                            evaluateCameraShake = { effectData, timeUs, width, height, controls, output ->
+                                evaluateCameraShakeForEffect(
+                                    effectData, timeUs, width, height, controls, output,
+                                )
+                            },
                             strictRgbRendering = true,
                             strictStreakRendering = true,
                             strictLensRendering = true,
+                            strictCameraShakeRendering = true,
                         ),
                     )
                     if (isVisualTrack) {
@@ -445,11 +457,17 @@ class MainActivity : FlutterActivity() {
                                 evaluateGlitchAnimation = { effectData, timeUs, output ->
                                     evaluateGlitchAnimationForEffect(effectData, timeUs, output)
                                 },
+                                evaluateCameraShake = { effectData, timeUs, width, height, controls, output ->
+                                    evaluateCameraShakeForEffect(
+                                        effectData, timeUs, width, height, controls, output,
+                                    )
+                                },
                                 effectTimeOffsetUs = { localStartUs },
                                 effectTimeBaseUs = { effectLocalStartUs },
                                 strictRgbRendering = true,
                                 strictStreakRendering = true,
                                 strictLensRendering = true,
+                                strictCameraShakeRendering = true,
                             )) {
                                 val glEffect = effect as? GlEffect ?: continue
                                 effects.add(
@@ -506,6 +524,9 @@ class MainActivity : FlutterActivity() {
                                         motionOutput = textRgbMotionOutput,
                                         evaluateGlitch = this::evaluateGlitchAnimationForEffect,
                                         glitchOutput = textGlitchAnimationOutput,
+                                        evaluateCameraShake = this::evaluateCameraShakeForEffect,
+                                        cameraShakeControls = textCameraShakeControlsOutput,
+                                        cameraShakeOutput = textCameraShakeFrameOutput,
                                     ),
                                 ),
                             ),
@@ -812,6 +833,50 @@ class MainActivity : FlutterActivity() {
         )
     }
 
+    internal fun evaluateCameraShakeForEffect(
+        effectData: Map<*, *>,
+        frameTimeUs: Long,
+        width: Int,
+        height: Int,
+        controls: FloatArray,
+        output: FloatArray,
+    ) {
+        if (controls.size < 19 || output.size < 5) return
+        val parameters = effectData["parameters"] as? Map<*, *> ?: emptyMap<Any, Any>()
+        fun parameter(name: String, fallback: Float, minimum: Float, maximum: Float): Float {
+            val raw = (parameters[name] as? Number)?.toFloat() ?: fallback
+            return (if (raw.isFinite()) raw else fallback).coerceIn(minimum, maximum)
+        }
+        controls[0] = parameter("preset", 0f, 0f, 9f).roundToInt().toFloat()
+        controls[1] = parameter("intensity", 65f, 0f, 100f) / 100f
+        controls[2] = parameter("speed", 1f, 0f, 2f)
+        controls[3] = parameter("horizontalAmount", 0.8f, 0f, 15f) / 100f
+        controls[4] = parameter("verticalAmount", 0.6f, 0f, 15f) / 100f
+        controls[5] = parameter("rotationAmount", 0.6f, 0f, 20f)
+        controls[6] = parameter("zoomAmount", 0f, 0f, 40f) / 100f
+        controls[7] = parameter("frequency", 1.5f, 0.1f, 20f)
+        controls[8] = parameter("randomness", 50f, 0f, 100f) / 100f
+        controls[9] = parameter("smoothness", 50f, 0f, 100f) / 100f
+        controls[10] = parameter("attack", 15f, 0f, 500f) / 1000f
+        controls[11] = parameter("hold", 60f, 0f, 2000f) / 1000f
+        controls[12] = parameter("decay", 220f, 20f, 2000f) / 1000f
+        controls[13] = parameter("seed", 17f, 0f, 9999f).roundToInt().toFloat()
+        controls[14] = parameter("animationMode", 0f, 0f, 2f).roundToInt().toFloat()
+        controls[15] = parameter("burstProbability", 72f, 0f, 100f) / 100f
+        controls[16] = parameter("autoZoom", 1f, 0f, 2f).roundToInt().toFloat()
+        controls[17] = parameter("edgeMode", 1f, 0f, 2f).roundToInt().toFloat()
+        controls[18] = ((effectData["mix"] as? Number)?.toFloat() ?: 1f)
+            .takeIf(Float::isFinite)?.coerceIn(0f, 1f) ?: 1f
+        output.fill(0f)
+        evaluateCameraShakeNativeInto(
+            frameTimeUs.coerceAtLeast(0L) / 1_000_000.0,
+            width.coerceAtLeast(1),
+            height.coerceAtLeast(1),
+            controls,
+            output,
+        )
+    }
+
     external fun evaluateRGBMotionNativeInto(
         mode: Int,
         timeSeconds: Double,
@@ -874,6 +939,14 @@ class MainActivity : FlutterActivity() {
         output: FloatArray,
     )
 
+    private external fun evaluateCameraShakeNativeInto(
+        timeSeconds: Double,
+        width: Int,
+        height: Int,
+        controls: FloatArray,
+        output: FloatArray,
+    )
+
     companion object {
         init {
             System.loadLibrary("cinerok_effects")
@@ -888,6 +961,9 @@ private class TimelineTextOverlay(
     private val motionOutput: ThreadLocal<FloatArray>,
     private val evaluateGlitch: (Map<*, *>, Long, FloatArray) -> Unit,
     private val glitchOutput: ThreadLocal<FloatArray>,
+    private val evaluateCameraShake: (Map<*, *>, Long, Int, Int, FloatArray, FloatArray) -> Unit,
+    private val cameraShakeControls: ThreadLocal<FloatArray>,
+    private val cameraShakeOutput: ThreadLocal<FloatArray>,
 ) : CanvasOverlay(true) {
     override fun onDraw(canvas: Canvas, presentationTimeUs: Long) {
         for (clip in textClips) {
@@ -911,6 +987,36 @@ private class TimelineTextOverlay(
         val effects = stack.filterIsInstance<Map<*, *>>()
             .filter { it["enabled"] != false }
             .sortedBy { (it["position"] as? Number)?.toInt() ?: 0 }
+        val cameraSaveCount = canvas.save()
+        // Apply every enabled shake in stack order. The video renderer runs
+        // every FX007 instance; using firstOrNull here made exported text
+        // diverge from the video preview whenever a text clip had a shake
+        // stack with more than one instance.
+        for (cameraShake in effects.filter { it["effectId"] == "FX007" }) {
+            val runtimeOffsetUs =
+                (cameraShake["runtimeTimeOffsetUs"] as? Number)?.toLong() ?: 0L
+            val cameraMotion = cameraShakeOutput.get()
+            cameraMotion.fill(0f)
+            evaluateCameraShake(
+                cameraShake,
+                (localTimeUs - runtimeOffsetUs).coerceAtLeast(0L),
+                canvas.width,
+                canvas.height,
+                cameraShakeControls.get(),
+                cameraMotion,
+            )
+            val centerX = canvas.width * 0.5f
+            val centerY = canvas.height * 0.5f
+            // GLSL's frame coordinates use a bottom-left origin; Android
+            // Canvas uses top-left coordinates, so invert Y and rotation.
+            canvas.translate(
+                centerX + cameraMotion[0] * canvas.width,
+                centerY - cameraMotion[1] * canvas.height,
+            )
+            canvas.rotate(-cameraMotion[2] * (180f / Math.PI.toFloat()))
+            canvas.scale(cameraMotion[3], cameraMotion[3])
+            canvas.translate(-centerX, -centerY)
+        }
         val parameters = effects.associate { effect ->
             effect["effectId"] as? String to (effect["parameters"] as? Map<*, *>).orEmpty()
         }
@@ -1107,6 +1213,7 @@ private class TimelineTextOverlay(
         }
         drawText(canvas, text, style, blurRadius = blur + glitchBlur)
         canvas.restore()
+        canvas.restoreToCount(cameraSaveCount)
     }
 
     private fun drawText(

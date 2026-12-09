@@ -768,6 +768,282 @@ class LensDistortionPreset {
   }
 }
 
+/// FX007 profiles share one deterministic camera-transform renderer. Preset
+/// changes seed the controls with distinct starting values; users can still
+/// tune every exposed motion channel afterward.
+class CameraShakePreset {
+  const CameraShakePreset({
+    required this.id,
+    required this.name,
+    required this.animationMode,
+    required this.defaults,
+  });
+
+  final String id;
+  final String name;
+  final int animationMode; // 0 continuous, 1 burst, 2 impact
+  final Map<String, double> defaults;
+
+  static const all = <CameraShakePreset>[
+    CameraShakePreset(
+      id: 'handheld',
+      name: 'Handheld',
+      animationMode: 0,
+      defaults: {
+        'preset': 0,
+        'intensity': 65,
+        'speed': 1,
+        'horizontalAmount': 0.8,
+        'verticalAmount': 0.6,
+        'rotationAmount': 0.6,
+        'zoomAmount': 0,
+        'frequency': 1.5,
+        'randomness': 88,
+        'smoothness': 88,
+        'attack': 15,
+        'hold': 60,
+        'decay': 220,
+        'burstProbability': 72,
+        'seed': 17,
+        'autoZoom': 1,
+        'edgeMode': 1,
+        'animationMode': 0,
+      },
+    ),
+    CameraShakePreset(
+      id: 'earthquake',
+      name: 'Earthquake',
+      animationMode: 1,
+      defaults: {
+        'preset': 1,
+        'intensity': 78,
+        'speed': 1,
+        'horizontalAmount': 4,
+        'verticalAmount': 3,
+        'rotationAmount': 2.5,
+        'zoomAmount': 2,
+        'frequency': 8,
+        'randomness': 42,
+        'smoothness': 24,
+        'attack': 18,
+        'hold': 70,
+        'decay': 260,
+        'burstProbability': 88,
+        'seed': 29,
+        'autoZoom': 1,
+        'edgeMode': 1,
+        'animationMode': 1,
+      },
+    ),
+    CameraShakePreset(
+      id: 'horizontal_shake',
+      name: 'Horizontal Shake',
+      animationMode: 0,
+      defaults: {
+        'preset': 2,
+        'intensity': 68,
+        'speed': 1,
+        'horizontalAmount': 3,
+        'verticalAmount': 0,
+        'rotationAmount': 0,
+        'zoomAmount': 0,
+        'frequency': 6,
+        'randomness': 35,
+        'smoothness': 42,
+        'attack': 15,
+        'hold': 60,
+        'decay': 180,
+        'burstProbability': 72,
+        'seed': 41,
+        'autoZoom': 1,
+        'edgeMode': 1,
+        'animationMode': 0,
+      },
+    ),
+    CameraShakePreset(
+      id: 'vertical_shake',
+      name: 'Vertical Shake',
+      animationMode: 0,
+      defaults: {
+        'preset': 3,
+        'intensity': 68,
+        'speed': 1,
+        'horizontalAmount': 0,
+        'verticalAmount': 3,
+        'rotationAmount': 0,
+        'zoomAmount': 0,
+        'frequency': 6,
+        'randomness': 35,
+        'smoothness': 42,
+        'attack': 15,
+        'hold': 60,
+        'decay': 180,
+        'burstProbability': 72,
+        'seed': 53,
+        'autoZoom': 1,
+        'edgeMode': 1,
+        'animationMode': 0,
+      },
+    ),
+    CameraShakePreset(
+      id: 'bass_shake',
+      name: 'Bass Shake',
+      animationMode: 2,
+      defaults: {
+        'preset': 4,
+        'intensity': 70,
+        'speed': 1,
+        'horizontalAmount': 1.5,
+        'verticalAmount': 2.5,
+        'rotationAmount': 1,
+        'zoomAmount': 3,
+        'frequency': 2,
+        'randomness': 35,
+        'smoothness': 70,
+        'attack': 15,
+        'hold': 45,
+        'decay': 260,
+        'burstProbability': 100,
+        'seed': 67,
+        'autoZoom': 1,
+        'edgeMode': 1,
+        'animationMode': 2,
+      },
+    ),
+    CameraShakePreset(
+      id: 'impact_shake',
+      name: 'Impact Shake',
+      animationMode: 2,
+      defaults: {
+        'preset': 5,
+        'intensity': 82,
+        'speed': 1,
+        'horizontalAmount': 6,
+        'verticalAmount': 4,
+        'rotationAmount': 5,
+        'zoomAmount': 5,
+        'frequency': 9,
+        'randomness': 46,
+        'smoothness': 42,
+        'attack': 10,
+        'hold': 25,
+        'decay': 340,
+        'burstProbability': 100,
+        'seed': 79,
+        'autoZoom': 1,
+        'edgeMode': 1,
+        'animationMode': 2,
+      },
+    ),
+    CameraShakePreset(
+      id: 'rotational_shake',
+      name: 'Rotational Shake',
+      animationMode: 0,
+      defaults: {
+        'preset': 6,
+        'intensity': 66,
+        'speed': 1,
+        'horizontalAmount': 0,
+        'verticalAmount': 0,
+        'rotationAmount': 5,
+        'zoomAmount': 0,
+        'frequency': 4,
+        'randomness': 28,
+        'smoothness': 58,
+        'attack': 15,
+        'hold': 60,
+        'decay': 180,
+        'burstProbability': 72,
+        'seed': 97,
+        'autoZoom': 1,
+        'edgeMode': 1,
+        'animationMode': 0,
+      },
+    ),
+    CameraShakePreset(
+      id: 'zoom_shake',
+      name: 'Zoom Shake',
+      animationMode: 0,
+      defaults: {
+        'preset': 7,
+        'intensity': 65,
+        'speed': 1,
+        'horizontalAmount': 0.5,
+        'verticalAmount': 0.5,
+        'rotationAmount': 0,
+        'zoomAmount': 12,
+        'frequency': 3,
+        'randomness': 30,
+        'smoothness': 80,
+        'attack': 15,
+        'hold': 60,
+        'decay': 220,
+        'burstProbability': 72,
+        'seed': 109,
+        'autoZoom': 1,
+        'edgeMode': 1,
+        'animationMode': 0,
+      },
+    ),
+    CameraShakePreset(
+      id: 'cinematic_shake',
+      name: 'Cinematic Shake',
+      animationMode: 0,
+      defaults: {
+        'preset': 8,
+        'intensity': 55,
+        'speed': 1,
+        'horizontalAmount': 0.4,
+        'verticalAmount': 0.3,
+        'rotationAmount': 0.3,
+        'zoomAmount': 0,
+        'frequency': 0.7,
+        'randomness': 82,
+        'smoothness': 96,
+        'attack': 15,
+        'hold': 60,
+        'decay': 300,
+        'burstProbability': 72,
+        'seed': 127,
+        'autoZoom': 1,
+        'edgeMode': 1,
+        'animationMode': 0,
+      },
+    ),
+    CameraShakePreset(
+      id: 'chaos_shake',
+      name: 'Chaos Shake',
+      animationMode: 1,
+      defaults: {
+        'preset': 9,
+        'intensity': 88,
+        'speed': 1,
+        'horizontalAmount': 7,
+        'verticalAmount': 6,
+        'rotationAmount': 8,
+        'zoomAmount': 8,
+        'frequency': 10,
+        'randomness': 72,
+        'smoothness': 12,
+        'attack': 10,
+        'hold': 60,
+        'decay': 240,
+        'burstProbability': 92,
+        'seed': 149,
+        'autoZoom': 1,
+        'edgeMode': 1,
+        'animationMode': 1,
+      },
+    ),
+  ];
+
+  static CameraShakePreset fromId(String? id) =>
+      all.firstWhere((preset) => preset.id == id, orElse: () => all.first);
+
+  static CameraShakePreset fromIndex(double? value) =>
+      all[(value ?? 0).round().clamp(0, all.length - 1)];
+}
+
 class EffectParameterDefinition {
   const EffectParameterDefinition({
     required this.key,
@@ -1783,6 +2059,174 @@ class CineRokEffectRegistry {
     ],
   );
 
+  static const cameraShake = EffectDefinition(
+    id: 'FX007',
+    name: 'Camera Shake',
+    category: 'Motion',
+    algorithmVersion: 1,
+    parameters: [
+      EffectParameterDefinition(
+        key: 'preset',
+        label: 'Preset',
+        minimum: 0,
+        maximum: 9,
+        defaultValue: 0,
+        kind: EffectParameterKind.choice,
+        choices: [
+          'Handheld',
+          'Earthquake',
+          'Horizontal Shake',
+          'Vertical Shake',
+          'Bass Shake',
+          'Impact Shake',
+          'Rotational Shake',
+          'Zoom Shake',
+          'Cinematic Shake',
+          'Chaos Shake',
+        ],
+      ),
+      EffectParameterDefinition(
+        key: 'intensity',
+        label: 'Intensity',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 65,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'speed',
+        label: 'Speed',
+        minimum: 0,
+        maximum: 2,
+        defaultValue: 1,
+        unit: 'x',
+      ),
+      EffectParameterDefinition(
+        key: 'animationMode',
+        label: 'Animation Mode',
+        minimum: 0,
+        maximum: 2,
+        defaultValue: 0,
+        kind: EffectParameterKind.choice,
+        choices: ['Continuous', 'Burst', 'Impact'],
+      ),
+      EffectParameterDefinition(
+        key: 'autoZoom',
+        label: 'Auto Zoom',
+        minimum: 0,
+        maximum: 2,
+        defaultValue: 1,
+        kind: EffectParameterKind.choice,
+        choices: ['Off', 'Dynamic', 'Stable Crop'],
+      ),
+      EffectParameterDefinition(
+        key: 'horizontalAmount',
+        label: 'Horizontal Amount',
+        minimum: 0,
+        maximum: 15,
+        defaultValue: 0.8,
+        unit: '% frame width',
+      ),
+      EffectParameterDefinition(
+        key: 'verticalAmount',
+        label: 'Vertical Amount',
+        minimum: 0,
+        maximum: 15,
+        defaultValue: 0.6,
+        unit: '% frame height',
+      ),
+      EffectParameterDefinition(
+        key: 'rotationAmount',
+        label: 'Rotation',
+        minimum: 0,
+        maximum: 20,
+        defaultValue: 0.6,
+        unit: '°',
+      ),
+      EffectParameterDefinition(
+        key: 'zoomAmount',
+        label: 'Zoom Amount',
+        minimum: 0,
+        maximum: 40,
+        defaultValue: 0,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'frequency',
+        label: 'Frequency',
+        minimum: 0.1,
+        maximum: 20,
+        defaultValue: 1.5,
+        unit: ' Hz',
+      ),
+      EffectParameterDefinition(
+        key: 'randomness',
+        label: 'Randomness',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 88,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'smoothness',
+        label: 'Smoothness',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 88,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'attack',
+        label: 'Attack',
+        minimum: 0,
+        maximum: 500,
+        defaultValue: 15,
+        unit: ' ms',
+      ),
+      EffectParameterDefinition(
+        key: 'hold',
+        label: 'Hold',
+        minimum: 0,
+        maximum: 2000,
+        defaultValue: 60,
+        unit: ' ms',
+      ),
+      EffectParameterDefinition(
+        key: 'decay',
+        label: 'Decay',
+        minimum: 20,
+        maximum: 2000,
+        defaultValue: 220,
+        unit: ' ms',
+      ),
+      EffectParameterDefinition(
+        key: 'burstProbability',
+        label: 'Burst Probability',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 72,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'seed',
+        label: 'Seed',
+        minimum: 0,
+        maximum: 9999,
+        defaultValue: 17,
+        kind: EffectParameterKind.integer,
+      ),
+      EffectParameterDefinition(
+        key: 'edgeMode',
+        label: 'Edge Mode',
+        minimum: 0,
+        maximum: 2,
+        defaultValue: 1,
+        kind: EffectParameterKind.choice,
+        choices: ['Clamp', 'Mirror', 'Transparent'],
+      ),
+    ],
+  );
+
   static const neonGlitchParameters = <String, double>{
     'intensity': 82,
     'frequency': 10,
@@ -1794,7 +2238,13 @@ class CineRokEffectRegistry {
     'seed': 27,
   };
 
-  static const all = [rgbSplit, gaussianBlur, digitalGlitch, lensDistortion];
+  static const all = [
+    rgbSplit,
+    gaussianBlur,
+    digitalGlitch,
+    lensDistortion,
+    cameraShake,
+  ];
 
   static EffectDefinition? byId(String id) =>
       all.where((effect) => effect.id == id).firstOrNull;
@@ -1929,6 +2379,18 @@ class CineRokEffectInstance {
         position: position,
       );
     }
+    if (definition.id == 'FX007') {
+      final preset = CameraShakePreset.all.first;
+      return CineRokEffectInstance(
+        instanceId: '${definition.id}_${DateTime.now().microsecondsSinceEpoch}',
+        effectId: definition.id,
+        algorithmVersion: definition.algorithmVersion,
+        presetId: preset.id,
+        presetVersion: 1,
+        parameters: {...definition.defaultParameters, ...preset.defaults},
+        position: position,
+      );
+    }
     return CineRokEffectInstance(
       instanceId: '${definition.id}_${DateTime.now().microsecondsSinceEpoch}',
       effectId: definition.id,
@@ -1955,9 +2417,17 @@ class CineRokEffectInstance {
     final lensPreset = id == 'FX012'
         ? LensDistortionPreset.fromMode(lensMode.toDouble())
         : null;
+    final cameraPreset = id == 'FX007'
+        ? savedParameters.containsKey('preset')
+              ? CameraShakePreset.fromIndex(savedParameters['preset'])
+              : CameraShakePreset.fromId(
+                  map['presetId'] is String ? map['presetId']! as String : null,
+                )
+        : null;
     final parameters = <String, double>{
       ...?definition?.defaultParameters,
       if (lensPreset != null) ...lensPreset.defaults,
+      if (cameraPreset != null) ...cameraPreset.defaults,
       ...savedParameters,
     };
     if (definition != null) {
@@ -1990,6 +2460,8 @@ class CineRokEffectInstance {
       effectId: id,
       presetId: id == 'FX012'
           ? lensPreset?.id
+          : id == 'FX007'
+          ? cameraPreset?.id
           : map['presetId'] is String
           ? map['presetId']! as String
           : inferredPreset?.id ??

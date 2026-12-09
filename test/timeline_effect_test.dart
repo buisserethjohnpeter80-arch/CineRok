@@ -8,14 +8,66 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('CineRok effect registry', () {
-    test('keeps existing effect IDs and registers independent FX012', () {
+    test('keeps existing effect IDs and registers FX012 and FX007', () {
       expect(CineRokEffectRegistry.all.map((effect) => effect.id), [
         'FX001',
         'FX002',
         'FX003',
         'FX012',
+        'FX007',
       ]);
     });
+
+    test('registers ten FX007 profiles and persists each preset selection', () {
+      expect(CameraShakePreset.all, hasLength(10));
+      expect(CameraShakePreset.all.map((preset) => preset.name), [
+        'Handheld',
+        'Earthquake',
+        'Horizontal Shake',
+        'Vertical Shake',
+        'Bass Shake',
+        'Impact Shake',
+        'Rotational Shake',
+        'Zoom Shake',
+        'Cinematic Shake',
+        'Chaos Shake',
+      ]);
+      for (final preset in CameraShakePreset.all) {
+        final initial = CineRokEffectInstance.create(
+          CineRokEffectRegistry.cameraShake,
+          3,
+        );
+        final configured = initial.copyWith(
+          presetId: preset.id,
+          presetVersion: 1,
+          parameters: {
+            ...CineRokEffectRegistry.cameraShake.defaultParameters,
+            ...preset.defaults,
+          },
+        );
+        final restored = CineRokEffectInstance.fromMap(configured.toMap());
+        expect(restored.effectId, 'FX007');
+        expect(restored.presetId, preset.id);
+        expect(restored.parameters['preset'], preset.defaults['preset']);
+        expect(restored.parameters['animationMode'], preset.animationMode);
+        expect(restored.parameters['intensity'], preset.defaults['intensity']);
+        expect(restored.position, 3);
+      }
+    });
+
+    test(
+      'reconciles FX007 preset identity with the persisted preset index',
+      () {
+        final restored = CineRokEffectInstance.fromMap({
+          'effectId': 'FX007',
+          'presetId': 'handheld',
+          'parameters': {'preset': 1},
+        });
+        expect(restored.presetId, 'earthquake');
+        expect(restored.parameters['intensity'], 78);
+        expect(restored.parameters['horizontalAmount'], 4);
+      },
+    );
 
     test('defines the independent 13-preset lens collection by stable IDs', () {
       expect(LensDistortionPreset.all, hasLength(13));

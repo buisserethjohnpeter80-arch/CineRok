@@ -368,6 +368,90 @@ internal class CineRokLensDistortionEffect(
     }
 }
 
+@OptIn(UnstableApi::class)
+internal class CineRokCameraShakeEffect(
+    private val effectData: AtomicReference<Map<*, *>>,
+    private val timeAt: (Map<*, *>, Long) -> Long,
+    private val motionAt: (Map<*, *>, Long, Int, Int, FloatArray, FloatArray) -> Unit,
+    private val strictRendering: Boolean,
+) : GlEffect {
+    private val failureLogged = AtomicBoolean(false)
+    private val controls = FloatArray(19)
+    private val motion = FloatArray(5)
+    private val resolution = FloatArray(2)
+    private val translation = FloatArray(2)
+
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = try {
+        CineRokShaderProgram(
+            context,
+            useHdr,
+            R.raw.cinerok_camera_shake_es2,
+            fallbackFragmentShaderId = if (strictRendering) {
+                null
+            } else {
+                R.raw.cinerok_passthrough_es2
+            },
+            fallbackEffectName = "Camera Shake",
+            effectRevision = { effectData.get().hashCode() },
+        ) { program, frameTimeUs, width, height ->
+            val data = effectData.get()
+            motion.fill(0f)
+            motion[3] = 1f
+            try {
+                motionAt(data, timeAt(data, frameTimeUs), width, height, controls, motion)
+                if (motion.any { !it.isFinite() }) {
+                    throw IllegalStateException("C++ returned invalid Camera Shake values")
+                }
+            } catch (error: Exception) {
+                if (strictRendering) throw VideoFrameProcessingException(error)
+                logMotionFailure(error)
+            } catch (error: LinkageError) {
+                if (strictRendering) throw VideoFrameProcessingException(error)
+                logMotionFailure(error)
+            }
+            resolution[0] = width.toFloat()
+            resolution[1] = height.toFloat()
+            translation[0] = motion[0]
+            translation[1] = motion[1]
+            program.setFloatsUniform("uResolution", resolution)
+            program.setFloatsUniform("uTranslation", translation)
+            program.setFloatUniform("uRotation", motion[2])
+            program.setFloatUniform("uScale", motion[3].coerceIn(0.1f, 8f))
+            program.setFloatUniform("uEdgeMode", motion[4].coerceIn(0f, 2f))
+        }
+    } catch (error: Exception) {
+        logGlFailure(context, TAG, "camera shake shader setup", error)
+        if (strictRendering) throw VideoFrameProcessingException(error)
+        Log.e(TAG, "Camera Shake is falling back to the original frame", error)
+        createPassthroughProgram(context, useHdr)
+    } catch (error: LinkageError) {
+        logGlFailure(context, TAG, "camera shake renderer setup", error)
+        if (strictRendering) throw VideoFrameProcessingException(error)
+        Log.e(TAG, "Camera Shake is unavailable; preserving the source frame", error)
+        createPassthroughProgram(context, useHdr)
+    }
+
+    private fun logMotionFailure(error: Throwable) {
+        if (failureLogged.compareAndSet(false, true)) {
+            Log.e(TAG, "Camera Shake motion evaluation failed; using identity motion", error)
+        }
+    }
+
+    private fun createPassthroughProgram(context: Context, useHdr: Boolean) =
+        CineRokShaderProgram(
+            context,
+            useHdr,
+            R.raw.cinerok_passthrough_es2,
+            fallbackEffectName = "Camera Shake passthrough",
+        ) { _, _, _, _ -> }
+
+    override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean = false
+
+    private companion object {
+        const val TAG = "CineRokCameraShake"
+    }
+}
+
 /**
  * Frame-wide FX012 motion evaluation. It consumes effect-local timeline time,
  * so preview, export, seeking and trimmed effect clips resolve the same state.

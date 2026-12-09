@@ -1,6 +1,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstdint>
+#include "../android/app/src/main/cpp/camera_shake.h"
 #include "../android/app/src/main/cpp/rgb_motion.h"
 
 int main() {
@@ -197,4 +198,183 @@ int main() {
   for (float envelope : legacyProceduralState.procedural_envelopes) {
     assert(envelope == 0.0f);
   }
+
+  cinerok::CameraShakeControls shake;
+  shake.preset = static_cast<int>(cinerok::CameraShakePreset::Handheld);
+  shake.animation_mode = static_cast<int>(cinerok::CameraAnimationMode::Continuous);
+  shake.intensity = 0.8f;
+  shake.horizontal = 0.05f;
+  shake.vertical = 0.04f;
+  shake.rotation_degrees = 8.0f;
+  shake.zoom = 0.2f;
+  shake.frequency_hz = 4.0f;
+  shake.seed = 867U;
+  shake.auto_zoom_mode = static_cast<int>(cinerok::CameraAutoZoomMode::Dynamic);
+  const auto shakeFrame = cinerok::evaluateCameraShake(1.234, shake, 1080, 1920);
+  const auto shakeRepeat = cinerok::evaluateCameraShake(1.234, shake, 1080, 1920);
+  assert(shakeFrame.translation_x == shakeRepeat.translation_x);
+  assert(shakeFrame.translation_y == shakeRepeat.translation_y);
+  assert(shakeFrame.rotation_radians == shakeRepeat.rotation_radians);
+  assert(shakeFrame.scale == shakeRepeat.scale);
+  assert(std::isfinite(shakeFrame.translation_x));
+  assert(std::isfinite(shakeFrame.translation_y));
+  assert(std::isfinite(shakeFrame.rotation_radians));
+  assert(std::isfinite(shakeFrame.scale) && shakeFrame.scale > 0.0f);
+  assert(std::abs(shakeFrame.rotation_radians) <=
+         20.0f * 0.01745329251994329577f + 0.000001f);
+  assert(std::abs(shakeFrame.translation_x) <= 0.15f);
+  assert(std::abs(shakeFrame.translation_y) <= 0.15f);
+  for (int preset = 0; preset < 10; ++preset) {
+    auto profile = shake;
+    profile.preset = preset;
+    profile.intensity = 1.0f;
+    profile.rotation_degrees = 20.0f;
+    const auto frame = cinerok::evaluateCameraShake(
+        2.718, profile, 1920, 1080);
+    assert(std::isfinite(frame.translation_x) &&
+           std::isfinite(frame.translation_y) &&
+           std::isfinite(frame.rotation_radians) &&
+           std::isfinite(frame.scale));
+    assert(std::abs(frame.translation_x) <= 0.15f);
+    assert(std::abs(frame.translation_y) <= 0.15f);
+    assert(std::abs(frame.rotation_radians) <=
+           20.0f * 0.01745329251994329577f + 0.000001f);
+  }
+  auto changedShake = shake;
+  changedShake.seed += 1U;
+  const auto changedSeedFrame = cinerok::evaluateCameraShake(
+      1.234, changedShake, 1080, 1920);
+  assert(changedSeedFrame.translation_x != shakeFrame.translation_x ||
+         changedSeedFrame.translation_y != shakeFrame.translation_y ||
+         changedSeedFrame.rotation_radians != shakeFrame.rotation_radians);
+  const auto laterShakeFrame = cinerok::evaluateCameraShake(
+      1.734, shake, 1080, 1920);
+  assert(laterShakeFrame.translation_x != shakeFrame.translation_x ||
+         laterShakeFrame.translation_y != shakeFrame.translation_y ||
+         laterShakeFrame.rotation_radians != shakeFrame.rotation_radians);
+
+  shake.speed = 0.0f;
+  const auto frozenShakeA = cinerok::evaluateCameraShake(0.0, shake, 1080, 1920);
+  const auto frozenShakeB = cinerok::evaluateCameraShake(900.0, shake, 1080, 1920);
+  assert(frozenShakeA.translation_x == frozenShakeB.translation_x);
+  assert(frozenShakeA.translation_y == frozenShakeB.translation_y);
+  assert(frozenShakeA.rotation_radians == frozenShakeB.rotation_radians);
+  shake.speed = 1.0f;
+
+  shake.intensity = 0.0f;
+  const auto noIntensity = cinerok::evaluateCameraShake(1.0, shake, 1080, 1920);
+  assert(noIntensity.translation_x == 0.0f && noIntensity.translation_y == 0.0f);
+  assert(noIntensity.rotation_radians == 0.0f && noIntensity.scale == 1.0f);
+  shake.intensity = 0.8f;
+  shake.mix = 0.0f;
+  const auto noMix = cinerok::evaluateCameraShake(1.0, shake, 1080, 1920);
+  assert(noMix.translation_x == 0.0f && noMix.translation_y == 0.0f);
+  assert(noMix.rotation_radians == 0.0f && noMix.scale == 1.0f);
+  shake.mix = 1.0f;
+
+  shake.animation_mode = static_cast<int>(cinerok::CameraAnimationMode::Burst);
+  shake.burst_probability = 0.0f;
+  shake.zoom = 0.4f;
+  shake.auto_zoom_mode = static_cast<int>(cinerok::CameraAutoZoomMode::Dynamic);
+  const auto disabledBursts = cinerok::evaluateCameraShake(0.127, shake, 1920, 1080);
+  assert(disabledBursts.translation_x == 0.0f &&
+         disabledBursts.translation_y == 0.0f &&
+         disabledBursts.rotation_radians == 0.0f &&
+         disabledBursts.scale == 1.0f);
+  shake.animation_mode = static_cast<int>(cinerok::CameraAnimationMode::Continuous);
+  shake.burst_probability = 0.72f;
+  shake.zoom = 0.0f;
+
+  shake.horizontal = 0.10f;
+  shake.vertical = 0.0f;
+  shake.rotation_degrees = 0.0f;
+  shake.zoom = 0.0f;
+  const auto horizontalShake = cinerok::evaluateCameraShake(0.733, shake, 1920, 1080);
+  assert(horizontalShake.translation_y == 0.0f);
+  assert(horizontalShake.rotation_radians == 0.0f);
+  shake.horizontal = 0.0f;
+  shake.vertical = 0.10f;
+  const auto verticalShake = cinerok::evaluateCameraShake(0.733, shake, 1920, 1080);
+  assert(verticalShake.translation_x == 0.0f);
+
+  shake.horizontal = 0.0f;
+  shake.vertical = 0.0f;
+  shake.rotation_degrees = 12.0f;
+  const auto rotationalShake = cinerok::evaluateCameraShake(0.733, shake, 1920, 1080);
+  assert(rotationalShake.translation_x == 0.0f && rotationalShake.translation_y == 0.0f);
+  assert(rotationalShake.rotation_radians != 0.0f);
+
+  shake.horizontal = 0.08f;
+  shake.vertical = 0.06f;
+  shake.rotation_degrees = 14.0f;
+  shake.zoom = 0.32f;
+  shake.auto_zoom_mode = static_cast<int>(cinerok::CameraAutoZoomMode::Off);
+  const float required = cinerok::cameraCoverageScale(
+      1920.0f, 1080.0f, 0.08f * 1920.0f, -0.06f * 1080.0f,
+      14.0f * 0.01745329251994329577f, 0.75f);
+  assert(std::isfinite(required) && required >= 1.0f);
+  const float stableRequired = cinerok::cameraStableCoverageScale(
+      1920.0f, 1080.0f, 0.08f, 0.06f,
+      14.0f * 0.01745329251994329577f, 0.75f);
+  assert(std::isfinite(stableRequired) && stableRequired >= 1.0f);
+  shake.auto_zoom_mode = static_cast<int>(cinerok::CameraAutoZoomMode::Dynamic);
+
+  const auto assertCornersCovered = [](int frameWidth, int frameHeight,
+                                       float txFraction, float tyFraction,
+                                       float rotation, float scale) {
+    const float halfWidth = frameWidth * 0.5f;
+    const float halfHeight = frameHeight * 0.5f;
+    const float tx = txFraction * frameWidth;
+    const float ty = tyFraction * frameHeight;
+    const float c = std::cos(rotation);
+    const float s = std::sin(rotation);
+    for (int xSign : {-1, 1}) {
+      for (int ySign : {-1, 1}) {
+        const float x = xSign * halfWidth - tx;
+        const float y = ySign * halfHeight - ty;
+        const float sourceX = (c * x + s * y) / scale;
+        const float sourceY = (-s * x + c * y) / scale;
+        assert(std::abs(sourceX) <= halfWidth + 0.1f);
+        assert(std::abs(sourceY) <= halfHeight + 0.1f);
+      }
+    }
+  };
+  const int frameSizes[][2] = {{1920, 1080}, {1080, 1920}};
+  for (const auto& size : frameSizes) {
+    const auto covered = cinerok::evaluateCameraShake(
+        1.234, shake, size[0], size[1]);
+    assertCornersCovered(size[0], size[1], covered.translation_x,
+                         covered.translation_y, covered.rotation_radians,
+                         covered.scale);
+  }
+  const float stableForCoverage = cinerok::cameraStableCoverageScale(
+      1920.0f, 1080.0f, 0.08f, 0.06f,
+      14.0f * 1.15f * 0.01745329251994329577f, 0.75f);
+  for (int i = -20; i <= 20; ++i) {
+    const float angle = (i / 20.0f) * 14.0f * 1.15f *
+        0.01745329251994329577f;
+    for (int xSign : {-1, 1}) {
+      for (int ySign : {-1, 1}) {
+        assertCornersCovered(1920, 1080, xSign * 0.08f, ySign * 0.06f,
+                             angle, stableForCoverage);
+      }
+    }
+  }
+
+  shake.animation_mode = static_cast<int>(cinerok::CameraAnimationMode::Impact);
+  shake.frequency_hz = 2.0f;
+  shake.attack_seconds = 0.02f;
+  shake.hold_seconds = 0.04f;
+  shake.decay_seconds = 0.25f;
+  const auto impactAtEvent = cinerok::evaluateCameraShake(0.0, shake, 1080, 1920);
+  const auto impactDuringHold = cinerok::evaluateCameraShake(0.04, shake, 1080, 1920);
+  const auto impactAfterRecovery = cinerok::evaluateCameraShake(1.9, shake, 1080, 1920);
+  assert(std::isfinite(impactAtEvent.translation_x));
+  assert(std::isfinite(impactAtEvent.scale) && impactAtEvent.scale > 0.0f);
+  assert(impactDuringHold.translation_x != 0.0f ||
+         impactDuringHold.translation_y != 0.0f ||
+         impactDuringHold.rotation_radians != 0.0f);
+  assert(impactAfterRecovery.translation_x == 0.0f);
+  assert(impactAfterRecovery.translation_y == 0.0f);
+  assert(impactAfterRecovery.rotation_radians == 0.0f);
 }

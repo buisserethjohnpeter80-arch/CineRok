@@ -29,6 +29,7 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
   bool _advancedRgb = false;
   bool _advancedGlitch = false;
   bool _advancedLens = false;
+  bool _advancedCameraShake = false;
 
   @override
   void initState() {
@@ -298,6 +299,9 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
     }
     if (effect.effectId == 'FX012') {
       return _lensDistortionSettings(effect, definition);
+    }
+    if (effect.effectId == 'FX007') {
+      return _cameraShakeSettings(effect, definition);
     }
     final rgbMode = effect.effectId == 'FX001'
         ? RGBModePreset.fromIndex(effect.parameters['mode'])
@@ -636,6 +640,71 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
     );
   }
 
+  Widget _cameraShakeSettings(
+    CineRokEffectInstance effect,
+    EffectDefinition definition,
+  ) {
+    final byKey = {for (final item in definition.parameters) item.key: item};
+    return ListView(
+      children: [
+        _parameterControl(effect, byKey['preset']!),
+        _parameterControl(effect, byKey['intensity']!),
+        _parameterControl(effect, byKey['speed']!),
+        _parameterControl(effect, byKey['animationMode']!),
+        _parameterControl(effect, byKey['autoZoom']!),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Row(
+            children: [
+              const Text('Controls'),
+              const Spacer(),
+              ChoiceChip(
+                label: const Text('Basic'),
+                selected: !_advancedCameraShake,
+                onSelected: (_) => setState(() => _advancedCameraShake = false),
+              ),
+              const SizedBox(width: 6),
+              ChoiceChip(
+                label: const Text('Advanced'),
+                selected: _advancedCameraShake,
+                onSelected: (_) => setState(() => _advancedCameraShake = true),
+              ),
+            ],
+          ),
+        ),
+        if (_advancedCameraShake) ...[
+          _parameterControl(effect, byKey['horizontalAmount']!),
+          _parameterControl(effect, byKey['verticalAmount']!),
+          _parameterControl(effect, byKey['rotationAmount']!),
+          _parameterControl(effect, byKey['zoomAmount']!),
+          _parameterControl(effect, byKey['frequency']!),
+          _parameterControl(effect, byKey['randomness']!),
+          _parameterControl(effect, byKey['smoothness']!),
+          _parameterControl(effect, byKey['burstProbability']!),
+          _parameterControl(effect, byKey['attack']!),
+          _parameterControl(effect, byKey['hold']!),
+          _parameterControl(effect, byKey['decay']!),
+          _parameterControl(effect, byKey['seed']!),
+          _parameterControl(effect, byKey['edgeMode']!),
+        ],
+        _slider(
+          title: 'Mix',
+          value: effect.mix,
+          minimum: 0,
+          maximum: 1,
+          divisions: 100,
+          suffix: '%',
+          displayValue: '${(effect.mix * 100).round()}%',
+          onChanged: (value) => _update(effect.copyWith(mix: value)),
+        ),
+        const Text(
+          'Motion is evaluated from the clip timeline, so seeking and export stay deterministic.',
+          style: TextStyle(color: AppColors.secondaryText, fontSize: 11),
+        ),
+      ],
+    );
+  }
+
   void _updateDigitalGlitchPreset(
     CineRokEffectInstance effect,
     DigitalGlitchPreset preset,
@@ -806,6 +875,10 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
             if (next == null) return;
             if (effect.effectId == 'FX001' && parameter.key == 'mode') {
               _updateRgbMode(effect, next);
+              return;
+            }
+            if (effect.effectId == 'FX007' && parameter.key == 'preset') {
+              _updateCameraShakePreset(effect, next);
               return;
             }
             if (effect.effectId == 'FX003' &&
@@ -1010,6 +1083,7 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
     'FX002' => Icons.blur_on_outlined,
     'FX003' => Icons.broken_image_outlined,
     'FX012' => Icons.lens_blur_outlined,
+    'FX007' => Icons.vibration,
     _ => Icons.auto_awesome_outlined,
   };
 
@@ -1032,6 +1106,9 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
     final lensPreset = current.effectId == 'FX012'
         ? LensDistortionPreset.fromMode(current.parameters['mode'])
         : null;
+    final cameraShakePreset = current.effectId == 'FX007'
+        ? CameraShakePreset.fromId(current.presetId)
+        : null;
     if (preset != null) {
       defaults
         ..addAll(preset.defaults)
@@ -1044,6 +1121,7 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
         ..['animationMode'] = glitchPreset.animationMode.toDouble();
     }
     if (lensPreset != null) defaults.addAll(lensPreset.defaults);
+    if (cameraShakePreset != null) defaults.addAll(cameraShakePreset.defaults);
     _update(
       current.copyWith(
         algorithmVersion: definition.algorithmVersion,
@@ -1051,6 +1129,7 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
             preset?.id ??
             glitchPreset?.id ??
             lensPreset?.id ??
+            cameraShakePreset?.id ??
             current.presetId,
         presetVersion: lensPreset != null
             ? (lensPreset.motionClass == EffectMotionClass.dynamicEffect
@@ -1122,12 +1201,36 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
         parameters: parameters,
       );
     }
+    if (updated.effectId == 'FX007') {
+      final preset = CameraShakePreset.fromIndex(updated.parameters['preset']);
+      updated = updated.copyWith(presetId: preset.id, presetVersion: 1);
+    }
     if (definition != null &&
         updated.algorithmVersion < definition.algorithmVersion) {
       updated = updated.copyWith(algorithmVersion: definition.algorithmVersion);
     }
     setState(() => _effects[index] = updated);
     widget.onPreviewChanged(List.unmodifiable(_effects));
+  }
+
+  void _updateCameraShakePreset(
+    CineRokEffectInstance effect,
+    double nextPreset,
+  ) {
+    final preset = CameraShakePreset.fromIndex(nextPreset);
+    _update(
+      effect.copyWith(
+        algorithmVersion: CineRokEffectRegistry.cameraShake.algorithmVersion,
+        presetId: preset.id,
+        presetVersion: 1,
+        parameters: {
+          ...CineRokEffectRegistry.cameraShake.defaultParameters,
+          ...preset.defaults,
+          'preset': CameraShakePreset.all.indexOf(preset).toDouble(),
+        },
+        enabled: true,
+      ),
+    );
   }
 
   void _removeSelected() {

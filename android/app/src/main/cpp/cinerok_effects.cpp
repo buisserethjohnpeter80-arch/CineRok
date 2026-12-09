@@ -1,7 +1,9 @@
 #include <jni.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include "rgb_motion.h"
+#include "camera_shake.h"
 
 namespace {
 int clampChannel(float value) {
@@ -164,4 +166,63 @@ Java_com_cinerok_cinerok_MainActivity_evaluateGlitchAnimationStableV2NativeInto(
       state.event_seed, state.event_index,
   };
   env->SetFloatArrayRegion(output, 0, 5, values);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_cinerok_cinerok_MainActivity_evaluateCameraShakeNativeInto(
+    JNIEnv* env, jobject, jdouble time_seconds, jint width, jint height,
+    jfloatArray controls_array, jfloatArray output) {
+  if (output == nullptr || env->GetArrayLength(output) < 5) return;
+
+  // Initialize the result to the identity transform so malformed input can
+  // never leave stale values in the renderer's reused output buffer.
+  const jfloat identity[] = {0.0f, 0.0f, 0.0f, 1.0f, 0.0f};
+  env->SetFloatArrayRegion(output, 0, 5, identity);
+  if (controls_array == nullptr || env->GetArrayLength(controls_array) < 19) return;
+
+  std::array<jfloat, 19> values{};
+  env->GetFloatArrayRegion(controls_array, 0, static_cast<jsize>(values.size()),
+                           values.data());
+  if (env->ExceptionCheck()) return;
+  for (jfloat value : values) {
+    if (!std::isfinite(value)) return;
+  }
+
+  const auto asInt = [&values](size_t index, int minimum, int maximum) {
+    const float bounded = std::clamp(values[index], static_cast<float>(minimum),
+                                     static_cast<float>(maximum));
+    return static_cast<int>(std::lround(bounded));
+  };
+  cinerok::CameraShakeControls controls;
+  controls.preset = asInt(0, 0, 9);
+  controls.intensity = values[1];
+  controls.speed = values[2];
+  controls.horizontal = values[3];
+  controls.vertical = values[4];
+  controls.rotation_degrees = values[5];
+  controls.zoom = values[6];
+  controls.frequency_hz = values[7];
+  controls.randomness = values[8];
+  controls.smoothness = values[9];
+  controls.attack_seconds = values[10];
+  controls.hold_seconds = values[11];
+  controls.decay_seconds = values[12];
+  controls.seed = static_cast<uint32_t>(std::lround(
+      std::clamp(values[13], 0.0f, 9999.0f)));
+  controls.animation_mode = asInt(14, 0, 2);
+  controls.burst_probability = values[15];
+  controls.auto_zoom_mode = asInt(16, 0, 2);
+  controls.edge_mode = asInt(17, 0, 2);
+  controls.mix = values[18];
+
+  const auto frame = cinerok::evaluateCameraShake(
+      time_seconds, controls, std::max(1, width), std::max(1, height));
+  const jfloat result[] = {
+      frame.translation_x,
+      frame.translation_y,
+      frame.rotation_radians,
+      frame.scale,
+      static_cast<jfloat>(frame.edge_mode),
+  };
+  env->SetFloatArrayRegion(output, 0, 5, result);
 }

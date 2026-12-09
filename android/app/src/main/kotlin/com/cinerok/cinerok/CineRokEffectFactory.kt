@@ -12,6 +12,7 @@ internal object CineRokEffectFactory {
         effectStack: List<*>,
         evaluateMotion: (Map<*, *>, Long, FloatArray) -> Unit,
         evaluateGlitchAnimation: (Map<*, *>, Long, FloatArray) -> Unit,
+        evaluateCameraShake: (Map<*, *>, Long, Int, Int, FloatArray, FloatArray) -> Unit,
         runtimeParameters: MutableMap<String, AtomicReference<Map<*, *>>>? = null,
         effectTimeOffsetUs: () -> Long = { 0L },
         effectTimeBaseUs: () -> Long = { 0L },
@@ -20,6 +21,7 @@ internal object CineRokEffectFactory {
         strictGlitchRendering: Boolean = false,
         strictStreakRendering: Boolean = false,
         strictLensRendering: Boolean = false,
+        strictCameraShakeRendering: Boolean = false,
         onLensRenderWarning: (String) -> Unit = {},
         onLensRenderRecovered: () -> Unit = {},
     ): List<Effect> {
@@ -136,6 +138,16 @@ internal object CineRokEffectFactory {
                             timeAt = ::effectLocalTimeUs,
                             onRenderWarning = onLensRenderWarning,
                             onRenderRecovered = onLensRenderRecovered,
+                        ),
+                    )
+                }
+                "FX007" -> {
+                    output.add(
+                        CineRokCameraShakeEffect(
+                            effectData = effectState,
+                            timeAt = ::effectLocalTimeUs,
+                            motionAt = evaluateCameraShake,
+                            strictRendering = strictCameraShakeRendering,
                         ),
                     )
                 }

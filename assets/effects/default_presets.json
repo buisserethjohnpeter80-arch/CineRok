@@ -181,6 +181,44 @@
         "direction": { "default": 0, "min": 0, "max": 1, "options": ["Clockwise", "Counterclockwise"] },
         "easing": { "default": 4, "min": 0, "max": 4, "options": ["Linear", "Ease In", "Ease Out", "Ease In-Out", "Smooth"] }
       }
+    },
+    {
+      "id": "FX007",
+      "name": "Camera Shake",
+      "category": "Motion",
+      "algorithmVersion": 1,
+      "presetCollection": [
+        { "id": "handheld", "name": "Handheld", "animationMode": 0, "defaults": { "intensity": 65, "horizontalAmount": 0.8, "verticalAmount": 0.6, "rotationAmount": 0.6, "frequency": 1.5, "randomness": 88, "smoothness": 88 } },
+        { "id": "earthquake", "name": "Earthquake", "animationMode": 1, "defaults": { "intensity": 78, "horizontalAmount": 4, "verticalAmount": 3, "rotationAmount": 2.5, "frequency": 8, "randomness": 42, "smoothness": 24 } },
+        { "id": "horizontal_shake", "name": "Horizontal Shake", "animationMode": 0, "defaults": { "intensity": 68, "horizontalAmount": 3, "verticalAmount": 0, "rotationAmount": 0, "frequency": 6, "randomness": 35, "smoothness": 42 } },
+        { "id": "vertical_shake", "name": "Vertical Shake", "animationMode": 0, "defaults": { "intensity": 68, "horizontalAmount": 0, "verticalAmount": 3, "rotationAmount": 0, "frequency": 6, "randomness": 35, "smoothness": 42 } },
+        { "id": "bass_shake", "name": "Bass Shake", "animationMode": 2, "defaults": { "intensity": 70, "horizontalAmount": 1.5, "verticalAmount": 2.5, "rotationAmount": 1, "zoomAmount": 3, "frequency": 2, "attack": 15, "hold": 45, "decay": 260 } },
+        { "id": "impact_shake", "name": "Impact Shake", "animationMode": 2, "defaults": { "intensity": 82, "horizontalAmount": 6, "verticalAmount": 4, "rotationAmount": 5, "zoomAmount": 5, "frequency": 9, "attack": 10, "hold": 25, "decay": 340 } },
+        { "id": "rotational_shake", "name": "Rotational Shake", "animationMode": 0, "defaults": { "intensity": 66, "rotationAmount": 5, "frequency": 4, "randomness": 28, "smoothness": 58 } },
+        { "id": "zoom_shake", "name": "Zoom Shake", "animationMode": 0, "defaults": { "intensity": 65, "horizontalAmount": 0.5, "verticalAmount": 0.5, "zoomAmount": 12, "frequency": 3, "randomness": 30, "smoothness": 80 } },
+        { "id": "cinematic_shake", "name": "Cinematic Shake", "animationMode": 0, "defaults": { "intensity": 55, "horizontalAmount": 0.4, "verticalAmount": 0.3, "rotationAmount": 0.3, "frequency": 0.7, "randomness": 82, "smoothness": 96 } },
+        { "id": "chaos_shake", "name": "Chaos Shake", "animationMode": 1, "defaults": { "intensity": 88, "horizontalAmount": 7, "verticalAmount": 6, "rotationAmount": 8, "zoomAmount": 8, "frequency": 10, "randomness": 72, "smoothness": 12 } }
+      ],
+      "parameters": {
+        "preset": { "default": 0, "min": 0, "max": 9, "options": ["Handheld", "Earthquake", "Horizontal Shake", "Vertical Shake", "Bass Shake", "Impact Shake", "Rotational Shake", "Zoom Shake", "Cinematic Shake", "Chaos Shake"] },
+        "intensity": { "default": 65, "min": 0, "max": 100, "unit": "%" },
+        "speed": { "default": 1, "min": 0, "max": 2, "unit": "x" },
+        "animationMode": { "default": 0, "min": 0, "max": 2, "options": ["Continuous", "Burst", "Impact"] },
+        "autoZoom": { "default": 1, "min": 0, "max": 2, "options": ["Off", "Dynamic", "Stable Crop"] },
+        "horizontalAmount": { "default": 0.8, "min": 0, "max": 15, "unit": "% frame width" },
+        "verticalAmount": { "default": 0.6, "min": 0, "max": 15, "unit": "% frame height" },
+        "rotationAmount": { "default": 0.6, "min": 0, "max": 20, "unit": "degrees" },
+        "zoomAmount": { "default": 0, "min": 0, "max": 40, "unit": "%" },
+        "frequency": { "default": 1.5, "min": 0.1, "max": 20, "unit": "Hz" },
+        "randomness": { "default": 88, "min": 0, "max": 100, "unit": "%" },
+        "smoothness": { "default": 88, "min": 0, "max": 100, "unit": "%" },
+        "attack": { "default": 15, "min": 0, "max": 500, "unit": "ms" },
+        "hold": { "default": 60, "min": 0, "max": 2000, "unit": "ms" },
+        "decay": { "default": 220, "min": 20, "max": 2000, "unit": "ms" },
+        "burstProbability": { "default": 72, "min": 0, "max": 100, "unit": "%" },
+        "seed": { "default": 17, "min": 0, "max": 9999 },
+        "edgeMode": { "default": 1, "min": 0, "max": 2, "options": ["Clamp", "Mirror", "Transparent"] }
+      }
     }
   ]
 }

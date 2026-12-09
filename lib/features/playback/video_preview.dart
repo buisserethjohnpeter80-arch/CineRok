@@ -13,6 +13,7 @@ import '../../models/timeline_effect.dart';
 import '../../models/video_effect.dart';
 import '../../services/thumbnail_service.dart';
 import '../../theme/app_theme.dart';
+import 'camera_shake_motion.dart';
 import 'playback_controller.dart';
 import 'effect_video_preview.dart';
 
@@ -89,8 +90,7 @@ class VideoPreview extends StatelessWidget {
                     sourcePath: asset.path,
                     effects: effectStack,
                     projectAspectRatio: projectAspectRatio,
-                    previewResolutionDivisor:
-                        effectivePreviewResolutionDivisor,
+                    previewResolutionDivisor: effectivePreviewResolutionDivisor,
                   )
                 else if (controller.isBuffering)
                   const Center(
@@ -296,6 +296,34 @@ class _TextClipOverlay extends StatelessWidget {
       final parameters = effect.parameters;
       double value(String key, double fallback) => parameters[key] ?? fallback;
       switch (effect.effectId) {
+        case 'FX007':
+          final effectTimeSeconds = math
+              .max(
+                0.0,
+                clipTimeSeconds - (effect.runtimeTimeOffsetUs ?? 0) / 1000000,
+              )
+              .toDouble();
+          final motion = CameraShakeTransform.evaluate(
+            parameters: parameters,
+            timeSeconds: effectTimeSeconds,
+            width: canvasSize.width.round().clamp(1, 1 << 20),
+            height: canvasSize.height.round().clamp(1, 1 << 20),
+            mix: effect.mix,
+          );
+          result = Transform.translate(
+            offset: Offset(
+              motion.x * canvasSize.width,
+              -motion.y * canvasSize.height,
+            ),
+            child: Transform.rotate(
+              angle: -motion.rotationRadians,
+              child: Transform.scale(
+                scale: motion.scale,
+                alignment: Alignment.center,
+                child: result,
+              ),
+            ),
+          );
         case 'FX001':
           final effectTimeSeconds = math
               .max(
