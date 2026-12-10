@@ -8,14 +8,56 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('CineRok effect registry', () {
-    test('keeps existing effect IDs and registers FX012 and FX007', () {
+    test('keeps existing effect IDs and registers FX004, FX012 and FX007', () {
       expect(CineRokEffectRegistry.all.map((effect) => effect.id), [
         'FX001',
         'FX002',
         'FX003',
         'FX012',
         'FX007',
+        'FX004',
       ]);
+    });
+
+    test('registers FX004 and round-trips its controls without changing old stacks', () {
+      final motionBlur =
+          CineRokEffectInstance.create(
+            CineRokEffectRegistry.motionBlur,
+            0,
+          ).copyWith(
+            parameters: {
+              ...CineRokEffectRegistry.motionBlur.defaultParameters,
+              'strength': 145,
+              'shutterAngle': 270,
+              'quality': 2,
+              'shutterPhase': 0,
+              'maximumBlur': 12,
+              'adaptiveSampling': 1,
+              'edgeMode': 3,
+            },
+            mix: 0.8,
+          );
+      final restored = CineRokEffectStack.decode(
+        CineRokEffectStack.encode([motionBlur]),
+      ).single;
+
+      expect(restored.effectId, 'FX004');
+      expect(restored.algorithmVersion, 1);
+      expect(restored.parameters['strength'], 145);
+      expect(restored.parameters['shutterAngle'], 270);
+      expect(restored.parameters['quality'], 2);
+      expect(restored.parameters['shutterPhase'], 0);
+      expect(restored.parameters['maximumBlur'], 12);
+      expect(restored.parameters['adaptiveSampling'], 1);
+      expect(restored.parameters['edgeMode'], 3);
+      expect(restored.mix, 0.8);
+      expect(restored.enabled, isTrue);
+
+      final oldEffect = CineRokEffectStack.decode(
+        '{"schemaVersion":1,"effects":[{"instanceId":"legacy","effectId":"FX002","algorithmVersion":1,"parameters":{"radius":6},"position":0}]}',
+      ).single;
+      expect(oldEffect.effectId, 'FX002');
+      expect(oldEffect.parameters['radius'], 6);
     });
 
     test('registers ten FX007 profiles and persists each preset selection', () {

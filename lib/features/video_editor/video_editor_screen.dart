@@ -464,6 +464,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
                             ),
                             effectPresetForClip: _textEffectPresetForClip,
                             previewResolutionDivisor: _previewResolutionDivisor,
+                            outputFrameRate: _sequence?.frameRate ?? 30,
                           ),
                         ),
                       ),
@@ -2395,6 +2396,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
             effectPresetForClip: _effectPresetForClip,
             textEffectPresetForClip: _textEffectPresetForClip,
             previewResolutionDivisor: _previewResolutionDivisor,
+            outputFrameRate: _sequence?.frameRate ?? 30,
             media: _mediaAssets,
             thumbnailService: _thumbnailService,
             onMinimize: () => Navigator.of(context).pop(),
@@ -2417,6 +2419,7 @@ class _FullscreenPreviewPage extends StatelessWidget {
     required this.effectPresetForClip,
     required this.textEffectPresetForClip,
     required this.previewResolutionDivisor,
+    required this.outputFrameRate,
     required this.onMinimize,
   });
 
@@ -2428,6 +2431,7 @@ class _FullscreenPreviewPage extends StatelessWidget {
   final String Function(String?) effectPresetForClip;
   final String Function(String?) textEffectPresetForClip;
   final int previewResolutionDivisor;
+  final double outputFrameRate;
   final VoidCallback onMinimize;
 
   @override
@@ -2450,6 +2454,7 @@ class _FullscreenPreviewPage extends StatelessWidget {
               ),
               effectPresetForClip: textEffectPresetForClip,
               previewResolutionDivisor: previewResolutionDivisor,
+              outputFrameRate: outputFrameRate,
             ),
           ),
           Positioned(
@@ -2591,10 +2596,7 @@ class _PreviewResolutionMenu extends StatelessWidget {
     onSelected: onChanged,
     itemBuilder: (context) => [
       for (final value in const [0, 1, 2, 4, 8, 16])
-        PopupMenuItem(
-          value: value,
-          child: Text(_previewQualityLabel(value)),
-        ),
+        PopupMenuItem(value: value, child: Text(_previewQualityLabel(value))),
     ],
     child: Padding(
       padding: const EdgeInsets.symmetric(horizontal: 5),

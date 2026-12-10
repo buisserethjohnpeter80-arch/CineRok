@@ -18,6 +18,7 @@ class EffectVideoPreview extends StatefulWidget {
     required this.effects,
     required this.projectAspectRatio,
     this.previewResolutionDivisor = 1,
+    this.outputFrameRate = 30,
     super.key,
   });
 
@@ -27,6 +28,7 @@ class EffectVideoPreview extends StatefulWidget {
   final List<CineRokEffectInstance> effects;
   final String projectAspectRatio;
   final int previewResolutionDivisor;
+  final double outputFrameRate;
 
   @override
   State<EffectVideoPreview> createState() => _EffectVideoPreviewState();
@@ -230,6 +232,8 @@ class _EffectVideoPreviewState extends State<EffectVideoPreview>
     'isActive': _isActive,
     'effects': widget.effects.map((effect) => effect.toMap()).toList(),
     'previewResolutionDivisor': widget.previewResolutionDivisor,
+    'durationUs': widget.clip.timelineDurationUs,
+    'outputFrameRate': widget.outputFrameRate,
   };
 
   int get _sourcePositionUs =>

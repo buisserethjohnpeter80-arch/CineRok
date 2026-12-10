@@ -4,6 +4,7 @@
 #include <cmath>
 #include "rgb_motion.h"
 #include "camera_shake.h"
+#include "motion_blur.h"
 
 namespace {
 int clampChannel(float value) {
@@ -277,4 +278,113 @@ Java_com_cinerok_cinerok_MainActivity_evaluateCameraShakeNativeInto(
     };
     env->SetFloatArrayRegion(output, 5, 16, metadata);
   }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_cinerok_cinerok_MainActivity_evaluateCameraShakeMotionBlurNativeInto(
+    JNIEnv* env, jobject, jlong current_time_us, jint width, jint height,
+    jdouble output_frame_rate, jfloat shutter_angle, jfloat blur_strength,
+    jint shutter_phase, jfloat maximum_blur_ratio, jint maximum_samples,
+    jboolean adaptive_sampling, jint blur_edge_mode, jlong bounds_start_us,
+    jlong bounds_end_us, jfloatArray controls_array, jfloatArray output) {
+  constexpr jsize kMaximumSamples = 33;
+  constexpr jsize kHeaderSize = 11;
+  constexpr jsize kValuesPerSample = 7;
+  constexpr jsize kOutputSize = kHeaderSize + kMaximumSamples * kValuesPerSample;
+  if (output == nullptr || env->GetArrayLength(output) < kOutputSize) return;
+  if (controls_array == nullptr || env->GetArrayLength(controls_array) < 19) return;
+
+  std::array<jfloat, 31> values{};
+  values[19] = 1.0f;
+  values[20] = 1.0f;
+  values[21] = 0.35f;
+  values[22] = 0.25f;
+  values[23] = 0.30f;
+  values[24] = 0.0f;
+  values[25] = 0.30f;
+  values[26] = 0.25f;
+  values[27] = 0.25f;
+  values[28] = 0.30f;
+  values[29] = 7.0f;
+  values[30] = 4.0f;
+  const jsize control_count = std::min(
+      env->GetArrayLength(controls_array), static_cast<jsize>(values.size()));
+  env->GetFloatArrayRegion(controls_array, 0, control_count, values.data());
+  if (env->ExceptionCheck()) return;
+  for (jfloat value : values) {
+    if (!std::isfinite(value)) return;
+  }
+
+  const auto as_int = [&values](size_t index, int minimum, int maximum) {
+    return static_cast<int>(std::lround(std::clamp(
+        values[index], static_cast<float>(minimum), static_cast<float>(maximum))));
+  };
+  cinerok::CameraShakeControls shake;
+  shake.preset = as_int(0, 0, 9);
+  shake.intensity = values[1];
+  shake.speed = values[2];
+  shake.horizontal = values[3];
+  shake.vertical = values[4];
+  shake.rotation_degrees = values[5];
+  shake.zoom = values[6];
+  shake.frequency_hz = values[7];
+  shake.randomness = values[8];
+  shake.smoothness = values[9];
+  shake.attack_seconds = values[10];
+  shake.hold_seconds = values[11];
+  shake.decay_seconds = values[12];
+  shake.seed = static_cast<uint32_t>(std::lround(std::clamp(values[13], 0.0f, 9999.0f)));
+  shake.animation_mode = as_int(14, 0, 2);
+  shake.burst_probability = values[15];
+  shake.auto_zoom_mode = as_int(16, 0, 3);
+  shake.edge_mode = as_int(17, 0, 2);
+  shake.mix = values[18];
+  shake.algorithm_version = as_int(19, 1, 2);
+  shake.strength_profile = as_int(20, 0, 3);
+  shake.frequency_variation = values[21];
+  shake.amplitude_variation = values[22];
+  shake.direction_variation = values[23];
+  shake.motion_path = as_int(24, 0, 6);
+  shake.drift_amount = values[25];
+  shake.vibration_amount = values[26];
+  shake.channel_variation = values[27];
+  shake.impact_rebound = values[28];
+  shake.damping = values[29];
+  shake.animation_curve = as_int(30, 0, 6);
+
+  const auto evaluate = [&shake, width, height](int64_t time_us) {
+    const cinerok::MotionEvaluationContext context{
+        std::max(1, width), std::max(1, height), std::max<int64_t>(0, time_us), 30.0};
+    return cinerok::evaluateCameraMotion(shake, context);
+  };
+  const auto phase = static_cast<cinerok::MotionBlurShutterPhase>(
+      std::clamp(shutter_phase, 0, 2));
+  const auto evaluation = cinerok::evaluateTransformMotionBlur(
+      evaluate, current_time_us, bounds_start_us, bounds_end_us, width, height,
+      output_frame_rate, shutter_angle, blur_strength, phase, maximum_blur_ratio,
+      maximum_samples, adaptive_sampling == JNI_TRUE);
+
+  std::array<jfloat, kOutputSize> packed{};
+  packed[0] = static_cast<jfloat>(evaluation.sample_count);
+  packed[1] = static_cast<jfloat>(evaluation.effective_exposure_scale);
+  packed[2] = static_cast<jfloat>(evaluation.maximum_excursion_pixels);
+  packed[3] = static_cast<jfloat>(
+      cinerok::motionBlurEdgeMode(blur_edge_mode, evaluation.edge_mode));
+  packed[4] = static_cast<jfloat>(evaluation.path_length_pixels);
+  const auto sharp = cinerok::motion_blur_detail::inverseAffine(evaluation.sharp);
+  for (size_t i = 0; i < sharp.size(); ++i) {
+    packed[5 + i] = static_cast<jfloat>(sharp[i]);
+  }
+  for (jsize index = 0; index < kMaximumSamples; ++index) {
+    const auto& sample = evaluation.samples[static_cast<size_t>(index)];
+    const auto inverse = cinerok::motion_blur_detail::inverseAffine(sample.motion);
+    const jsize start = kHeaderSize + index * kValuesPerSample;
+    for (size_t coefficient = 0; coefficient < inverse.size(); ++coefficient) {
+      packed[static_cast<size_t>(start) + coefficient] =
+          static_cast<jfloat>(inverse[coefficient]);
+    }
+    packed[static_cast<size_t>(start) + 6] = index < evaluation.sample_count
+        ? static_cast<jfloat>(sample.weight) : 0.0f;
+  }
+  env->SetFloatArrayRegion(output, 0, kOutputSize, packed.data());
 }

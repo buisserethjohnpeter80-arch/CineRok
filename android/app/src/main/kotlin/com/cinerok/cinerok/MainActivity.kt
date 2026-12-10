@@ -338,6 +338,19 @@ class MainActivity : FlutterActivity() {
                     textTrackId != null && trackTypes[textTrackId] == "text" &&
                     !((clip["textContent"] as? String).isNullOrBlank())
             }
+            if (textClips.any { clip ->
+                    (clip["effects"] as? List<*>)
+                        .orEmpty()
+                        .filterIsInstance<Map<*, *>>()
+                        .any { it["effectId"] == "FX004" && it["enabled"] != false }
+                }) {
+                result.error(
+                    "unsupported_effect_layer",
+                    "Motion Blur V1 currently supports video and image clips with Camera Shake. Text layers are not supported yet.",
+                    null,
+                )
+                return
+            }
             val grouped = clips.groupBy { it["trackId"] as String }
             for ((trackId, trackClips) in grouped) {
                 val trackType = trackTypes[trackId]
@@ -416,10 +429,16 @@ class MainActivity : FlutterActivity() {
                                     effectData, timeUs, width, height, controls, output,
                                 )
                             },
+                            evaluateCameraShakeMotionBlur =
+                                this::evaluateCameraShakeMotionBlurForEffect,
+                            outputFrameRate = frameRate.toDouble(),
+                            motionBoundsStartUs = 0L,
+                            motionBoundsEndUs = durationUs,
                             strictRgbRendering = true,
                             strictStreakRendering = true,
                             strictLensRendering = true,
                             strictCameraShakeRendering = true,
+                            strictMotionBlurRendering = true,
                         ),
                     )
                     if (isVisualTrack) {
@@ -463,12 +482,19 @@ class MainActivity : FlutterActivity() {
                                         effectData, timeUs, width, height, controls, output,
                                     )
                                 },
+                                evaluateCameraShakeMotionBlur =
+                                    this::evaluateCameraShakeMotionBlurForEffect,
                                 effectTimeOffsetUs = { localStartUs },
                                 effectTimeBaseUs = { effectLocalStartUs },
+                                outputFrameRate = frameRate.toDouble(),
+                                motionBoundsStartUs = effectLocalStartUs,
+                                motionBoundsEndUs = effectLocalStartUs +
+                                    (localEndUs - localStartUs),
                                 strictRgbRendering = true,
                                 strictStreakRendering = true,
                                 strictLensRendering = true,
                                 strictCameraShakeRendering = true,
+                                strictMotionBlurRendering = true,
                             )) {
                                 val glEffect = effect as? GlEffect ?: continue
                                 effects.add(
@@ -843,6 +869,64 @@ class MainActivity : FlutterActivity() {
         output: FloatArray,
     ) {
         if (controls.size < 31 || output.size < 5) return
+        fillCameraShakeControls(effectData, controls)
+        output.fill(0f)
+        evaluateCameraShakeNativeInto(
+            frameTimeUs.coerceAtLeast(0L) / 1_000_000.0,
+            width.coerceAtLeast(1),
+            height.coerceAtLeast(1),
+            controls,
+            output,
+        )
+    }
+
+    internal fun evaluateCameraShakeMotionBlurForEffect(
+        shakeEffectData: Map<*, *>,
+        blurEffectData: Map<*, *>,
+        currentMotionTimeUs: Long,
+        width: Int,
+        height: Int,
+        outputFrameRate: Double,
+        boundsStartUs: Long,
+        boundsEndUs: Long,
+        maximumSamples: Int,
+        controls: FloatArray,
+        output: FloatArray,
+    ) {
+        if (controls.size < 31 || output.size < 242) return
+        fillCameraShakeControls(shakeEffectData, controls)
+        val parameters = blurEffectData["parameters"] as? Map<*, *> ?: emptyMap<Any, Any>()
+        fun parameter(name: String, fallback: Float, minimum: Float, maximum: Float): Float {
+            val raw = (parameters[name] as? Number)?.toFloat() ?: fallback
+            return (if (raw.isFinite()) raw else fallback).coerceIn(minimum, maximum)
+        }
+        val blurStrength = parameter("strength", 100f, 0f, 200f)
+        val shutterAngle = parameter("shutterAngle", 180f, 0f, 360f)
+        val shutterPhase = parameter("shutterPhase", 1f, 0f, 2f).roundToInt()
+        val maximumBlurRatio = parameter("maximumBlur", 10f, 0f, 20f) / 100f
+        val adaptiveSampling = parameter("adaptiveSampling", 1f, 0f, 1f) >= 0.5f
+        val edgeMode = parameter("edgeMode", 0f, 0f, 3f).roundToInt()
+        output.fill(0f)
+        evaluateCameraShakeMotionBlurNativeInto(
+            currentMotionTimeUs.coerceAtLeast(0L),
+            width.coerceAtLeast(1),
+            height.coerceAtLeast(1),
+            outputFrameRate.takeIf { it.isFinite() }?.coerceIn(1.0, 240.0) ?: 30.0,
+            shutterAngle,
+            blurStrength,
+            shutterPhase,
+            maximumBlurRatio,
+            maximumSamples.coerceIn(1, 33),
+            adaptiveSampling,
+            edgeMode,
+            boundsStartUs.coerceAtLeast(0L),
+            boundsEndUs.coerceAtLeast(boundsStartUs.coerceAtLeast(0L)),
+            controls,
+            output,
+        )
+    }
+
+    private fun fillCameraShakeControls(effectData: Map<*, *>, controls: FloatArray) {
         val parameters = effectData["parameters"] as? Map<*, *> ?: emptyMap<Any, Any>()
         fun parameter(name: String, fallback: Float, minimum: Float, maximum: Float): Float {
             val raw = (parameters[name] as? Number)?.toFloat() ?: fallback
@@ -882,14 +966,6 @@ class MainActivity : FlutterActivity() {
         controls[28] = parameter("impactRebound", 30f, 0f, 100f) / 100f
         controls[29] = parameter("damping", 7f, 0.5f, 20f)
         controls[30] = parameter("animationCurve", 4f, 0f, 6f).roundToInt().toFloat()
-        output.fill(0f)
-        evaluateCameraShakeNativeInto(
-            frameTimeUs.coerceAtLeast(0L) / 1_000_000.0,
-            width.coerceAtLeast(1),
-            height.coerceAtLeast(1),
-            controls,
-            output,
-        )
     }
 
     external fun evaluateRGBMotionNativeInto(
@@ -958,6 +1034,24 @@ class MainActivity : FlutterActivity() {
         timeSeconds: Double,
         width: Int,
         height: Int,
+        controls: FloatArray,
+        output: FloatArray,
+    )
+
+    private external fun evaluateCameraShakeMotionBlurNativeInto(
+        currentTimeUs: Long,
+        width: Int,
+        height: Int,
+        outputFrameRate: Double,
+        shutterAngle: Float,
+        blurStrength: Float,
+        shutterPhase: Int,
+        maximumBlurRatio: Float,
+        maximumSamples: Int,
+        adaptiveSampling: Boolean,
+        edgeMode: Int,
+        boundsStartUs: Long,
+        boundsEndUs: Long,
         controls: FloatArray,
         output: FloatArray,
     )

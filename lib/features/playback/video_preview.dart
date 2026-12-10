@@ -26,6 +26,7 @@ class VideoPreview extends StatelessWidget {
     required this.thumbnailService,
     required this.effectPresetForClip,
     this.previewResolutionDivisor = 1,
+    this.outputFrameRate = 30,
     this.effectPreset = 'none',
     super.key,
   });
@@ -38,6 +39,7 @@ class VideoPreview extends StatelessWidget {
   final String Function(String?) effectPresetForClip;
   final String effectPreset;
   final int previewResolutionDivisor;
+  final double outputFrameRate;
 
   @override
   Widget build(BuildContext context) {
@@ -91,6 +93,7 @@ class VideoPreview extends StatelessWidget {
                     effects: effectStack,
                     projectAspectRatio: projectAspectRatio,
                     previewResolutionDivisor: effectivePreviewResolutionDivisor,
+                    outputFrameRate: outputFrameRate,
                   )
                 else if (controller.isBuffering)
                   const Center(

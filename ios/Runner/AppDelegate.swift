@@ -1260,6 +1260,13 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
           image = output.cropped(to: extent)
         }
 
+      case "FX004":
+        throw NSError(
+          domain: "CineRokFX004",
+          code: 1,
+          userInfo: [NSLocalizedDescriptionKey: "Motion Blur V1 currently requires the Android video renderer."]
+        )
+
       default:
         continue
       }

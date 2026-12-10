@@ -452,6 +452,185 @@ internal class CineRokCameraShakeEffect(
     }
 }
 
+@OptIn(UnstableApi::class)
+internal class CineRokCameraShakeMotionBlurEffect(
+    private val shakeData: AtomicReference<Map<*, *>>,
+    private val blurData: AtomicReference<Map<*, *>>,
+    private val timeAt: (Map<*, *>, Long) -> Long,
+    private val evaluateMotionBlur: (
+        Map<*, *>, Map<*, *>, Long, Int, Int, Int, FloatArray, FloatArray,
+    ) -> Unit,
+    private val strictRendering: Boolean,
+    private val onRenderWarning: (String) -> Unit,
+    private val onRenderRecovered: () -> Unit,
+) : GlEffect {
+    private val failureLogged = AtomicBoolean(false)
+    private val cameraControls = FloatArray(31)
+    private val motionData = FloatArray(242)
+    private val sharpA = FloatArray(4)
+    private val sharpB = FloatArray(2)
+    private val sampleA = FloatArray(4)
+    private val sampleB = FloatArray(4)
+
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram {
+        val blur = blurData.get()
+        val parameters = blur["parameters"] as? Map<*, *> ?: emptyMap<Any, Any>()
+        val requestedQuality = ((parameters["quality"] as? Number)?.toInt() ?: 1)
+            .coerceIn(0, 3)
+        val supportedSamples = querySupportedSamples()
+        val requestedSamples = QUALITY_SAMPLE_COUNTS[requestedQuality]
+        val shaderSamples = minOf(requestedSamples, supportedSamples ?: 0)
+        if (shaderSamples < 5) {
+            val message = "Motion Blur is unavailable because this GPU exposes too few fragment uniforms."
+            runCatching { onRenderWarning(message) }
+            if (strictRendering) {
+                throw VideoFrameProcessingException(IllegalStateException(message))
+            }
+            return createPassthroughProgram(context, useHdr)
+        }
+        if (requestedSamples > shaderSamples) {
+            val message = "Motion Blur ${QUALITY_NAMES[requestedQuality]} quality is unavailable on this GPU; using ${qualityFor(shaderSamples)}."
+            runCatching { onRenderWarning(message) }
+        } else {
+            runCatching { onRenderRecovered() }
+        }
+        val shaderResource = when (shaderSamples) {
+            33 -> R.raw.cinerok_motion_blur_33_es2
+            17 -> R.raw.cinerok_motion_blur_17_es2
+            9 -> R.raw.cinerok_motion_blur_9_es2
+            else -> R.raw.cinerok_motion_blur_5_es2
+        }
+        return try {
+            CineRokShaderProgram(
+                context = context,
+                useHdr = useHdr,
+                fragmentShaderId = shaderResource,
+                fallbackFragmentShaderId = if (strictRendering) {
+                    null
+                } else {
+                    R.raw.cinerok_passthrough_es2
+                },
+                fallbackEffectName = "Motion Blur",
+                effectRevision = { 31 * shakeData.get().hashCode() + blurData.get().hashCode() },
+                onFallbackError = { error -> reportRenderWarning(error) },
+                onFallbackRecovered = {
+                    runCatching { onRenderRecovered() }
+                },
+            ) { program, frameTimeUs, width, height ->
+                bindMotionBlurUniforms(
+                    program,
+                    frameTimeUs,
+                    width,
+                    height,
+                    shaderSamples,
+                )
+            }
+        } catch (error: Exception) {
+            logGlFailure(context, TAG, "motion blur shader setup", error)
+            if (strictRendering) throw VideoFrameProcessingException(error)
+            reportRenderWarning(error)
+            createPassthroughProgram(context, useHdr)
+        } catch (error: LinkageError) {
+            logGlFailure(context, TAG, "motion blur renderer setup", error)
+            if (strictRendering) throw VideoFrameProcessingException(error)
+            reportRenderWarning(error)
+            createPassthroughProgram(context, useHdr)
+        }
+    }
+
+    private fun bindMotionBlurUniforms(
+        program: GlProgram,
+        frameTimeUs: Long,
+        width: Int,
+        height: Int,
+        shaderSamples: Int,
+    ) {
+        val shake = shakeData.get()
+        val blur = blurData.get()
+        motionData.fill(0f)
+        motionData[0] = 1f
+        motionData[3] = 1f
+        evaluateMotionBlur(
+            shake,
+            blur,
+            timeAt(shake, frameTimeUs),
+            width,
+            height,
+            shaderSamples,
+            cameraControls,
+            motionData,
+        )
+        if (motionData.any { !it.isFinite() }) {
+            throw IllegalStateException("C++ returned invalid Motion Blur transform data")
+        }
+        val mix = ((blur["mix"] as? Number)?.toFloat() ?: 1f)
+            .takeIf(Float::isFinite)?.coerceIn(0f, 1f) ?: 1f
+        sharpA[0] = motionData[5]
+        sharpA[1] = motionData[6]
+        sharpA[2] = motionData[7]
+        sharpA[3] = motionData[8]
+        sharpB[0] = motionData[9]
+        sharpB[1] = motionData[10]
+        program.setFloatsUniform("uSharpA", sharpA)
+        program.setFloatsUniform("uSharpB", sharpB)
+        program.setFloatUniform("uMix", mix)
+        program.setFloatUniform("uEdgeMode", motionData[3].coerceIn(0f, 2f))
+        for (index in 0 until shaderSamples) {
+            val offset = HEADER_SIZE + index * VALUES_PER_SAMPLE
+            sampleA[0] = motionData[offset]
+            sampleA[1] = motionData[offset + 1]
+            sampleA[2] = motionData[offset + 2]
+            sampleA[3] = motionData[offset + 3]
+            sampleB[0] = motionData[offset + 4]
+            sampleB[1] = motionData[offset + 5]
+            sampleB[2] = motionData[offset + 6]
+            sampleB[3] = 0f
+            program.setFloatsUniform("uSampleA$index", sampleA)
+            program.setFloatsUniform("uSampleB$index", sampleB)
+        }
+    }
+
+    private fun querySupportedSamples(): Int? = runCatching {
+        val result = IntArray(1)
+        GLES20.glGetIntegerv(GLES20.GL_MAX_FRAGMENT_UNIFORM_VECTORS, result, 0)
+        val vectors = result[0]
+        when {
+            vectors >= 71 -> 33
+            vectors >= 39 -> 17
+            vectors >= 23 -> 9
+            vectors >= 15 -> 5
+            else -> 0
+        }
+    }.getOrNull()
+
+    private fun qualityFor(sampleCount: Int): String = when {
+        sampleCount >= 33 -> "Ultra"
+        sampleCount >= 17 -> "High"
+        sampleCount >= 9 -> "Balanced"
+        else -> "Performance"
+    }
+
+    private fun reportRenderWarning(error: Throwable) {
+        if (!failureLogged.compareAndSet(false, true)) return
+        val detail = error.localizedMessage?.takeIf(String::isNotBlank)
+            ?: error.javaClass.simpleName
+        Log.e(TAG, "Motion Blur is using the original transformed frame after a GPU error", error)
+        runCatching {
+            onRenderWarning("Motion Blur preview is using the sharp frame after a GPU error: $detail")
+        }
+    }
+
+    override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean = false
+
+    private companion object {
+        const val TAG = "CineRokMotionBlur"
+        const val HEADER_SIZE = 11
+        const val VALUES_PER_SAMPLE = 7
+        val QUALITY_SAMPLE_COUNTS = intArrayOf(5, 9, 17, 33)
+        val QUALITY_NAMES = arrayOf("Performance", "Balanced", "High", "Ultra")
+    }
+}
+
 /**
  * Frame-wide FX012 motion evaluation. It consumes effect-local timeline time,
  * so preview, export, seeking and trimmed effect clips resolve the same state.

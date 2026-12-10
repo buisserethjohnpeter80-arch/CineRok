@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/material.dart';
 
 import '../../models/timeline_effect.dart';
@@ -30,6 +32,7 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
   bool _advancedGlitch = false;
   bool _advancedLens = false;
   bool _advancedCameraShake = false;
+  bool _advancedMotionBlur = false;
 
   @override
   void initState() {
@@ -225,25 +228,20 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
                 const SizedBox(height: 8),
                 SizedBox(
                   height: 102,
-                  child: Row(
-                    children: [
-                      for (var i = 0; i < CineRokEffectRegistry.all.length; i++)
-                        Expanded(
-                          child: Padding(
-                            padding: EdgeInsets.only(
-                              right: i == CineRokEffectRegistry.all.length - 1
-                                  ? 0
-                                  : 8,
-                            ),
-                            child: _effectCard(
-                              CineRokEffectRegistry.all[i],
-                              selected:
-                                  selected?.effectId ==
-                                  CineRokEffectRegistry.all[i].id,
-                            ),
-                          ),
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: CineRokEffectRegistry.all.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 8),
+                    itemBuilder: (context, index) {
+                      final effect = CineRokEffectRegistry.all[index];
+                      return SizedBox(
+                        width: 102,
+                        child: _effectCard(
+                          effect,
+                          selected: selected?.effectId == effect.id,
                         ),
-                    ],
+                      );
+                    },
                   ),
                 ),
                 const Expanded(
@@ -302,6 +300,9 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
     }
     if (effect.effectId == 'FX007') {
       return _cameraShakeSettings(effect, definition);
+    }
+    if (effect.effectId == 'FX004') {
+      return _motionBlurSettings(effect, definition);
     }
     final rgbMode = effect.effectId == 'FX001'
         ? RGBModePreset.fromIndex(effect.parameters['mode'])
@@ -768,6 +769,90 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
     );
   }
 
+  Widget _motionBlurSettings(
+    CineRokEffectInstance effect,
+    EffectDefinition definition,
+  ) {
+    final byKey = {for (final item in definition.parameters) item.key: item};
+    final currentIndex = _effects.indexWhere(
+      (item) => item.instanceId == effect.instanceId,
+    );
+    final precedingEnabledEffect = currentIndex <= 0
+        ? null
+        : _effects.take(currentIndex).where((item) => item.enabled).lastOrNull;
+    final hasCameraShakeProvider = precedingEnabledEffect?.effectId == 'FX007';
+    return ListView(
+      children: [
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Enabled'),
+          value: effect.enabled,
+          onChanged: (enabled) => _update(effect.copyWith(enabled: enabled)),
+        ),
+        _parameterControl(effect, byKey['strength']!),
+        _parameterControl(effect, byKey['shutterAngle']!),
+        _parameterControl(effect, byKey['quality']!),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Row(
+            children: [
+              const Text('Controls'),
+              const Spacer(),
+              ChoiceChip(
+                label: const Text('Basic'),
+                selected: !_advancedMotionBlur,
+                onSelected: (_) => setState(() => _advancedMotionBlur = false),
+              ),
+              const SizedBox(width: 6),
+              ChoiceChip(
+                label: const Text('Advanced'),
+                selected: _advancedMotionBlur,
+                onSelected: (_) => setState(() => _advancedMotionBlur = true),
+              ),
+            ],
+          ),
+        ),
+        if (_advancedMotionBlur) ...[
+          _parameterControl(effect, byKey['shutterPhase']!),
+          _parameterControl(effect, byKey['maximumBlur']!),
+          _parameterControl(effect, byKey['adaptiveSampling']!),
+          _parameterControl(effect, byKey['edgeMode']!),
+        ],
+        _slider(
+          title: 'Mix',
+          value: effect.mix,
+          minimum: 0,
+          maximum: 1,
+          divisions: 100,
+          suffix: '%',
+          displayValue: '${(effect.mix * 100).round()}%',
+          onChanged: (value) => _update(effect.copyWith(mix: value)),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          defaultTargetPlatform != TargetPlatform.android
+              ? 'Motion Blur V1 currently renders on Android only.'
+              : hasCameraShakeProvider
+              ? 'Motion source: Transform-Based · Camera Shake'
+              : 'Add Camera Shake immediately before Motion Blur to provide transform motion.',
+          style: TextStyle(
+            color:
+                defaultTargetPlatform != TargetPlatform.android ||
+                    !hasCameraShakeProvider
+                ? AppColors.primary
+                : AppColors.secondaryText,
+            fontSize: 11,
+          ),
+        ),
+        const SizedBox(height: 4),
+        const Text(
+          'V1 evaluates Camera Shake deterministically on video and image clips. Position, rotation, scale keyframes, text layers and transitions are not connected yet.',
+          style: TextStyle(color: AppColors.secondaryText, fontSize: 10),
+        ),
+      ],
+    );
+  }
+
   void _updateDigitalGlitchPreset(
     CineRokEffectInstance effect,
     DigitalGlitchPreset preset,
@@ -1145,6 +1230,7 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
     'FX001' => Icons.color_lens_outlined,
     'FX002' => Icons.blur_on_outlined,
     'FX003' => Icons.broken_image_outlined,
+    'FX004' => Icons.motion_photos_on_outlined,
     'FX012' => Icons.lens_blur_outlined,
     'FX007' => Icons.vibration,
     _ => Icons.auto_awesome_outlined,

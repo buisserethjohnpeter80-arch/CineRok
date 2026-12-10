@@ -66,6 +66,8 @@ private class CineRokEffectPreviewPlatformView(
     private var frameHeight = 1080
     private var sourceFrameSizeReady = false
     private var previewResolutionDivisor = 1
+    private var outputFrameRate = 30.0
+    private var motionBoundsEndUs = Long.MAX_VALUE
     private val effectParameterStates = mutableMapOf<String, AtomicReference<Map<*, *>>>()
     private var appliedEffectGraphSignature: String? = null
     private var isActive = true
@@ -183,6 +185,10 @@ private class CineRokEffectPreviewPlatformView(
         effectsJson = args["effects"] as? List<*> ?: emptyList<Any>()
         previewResolutionDivisor = (args["previewResolutionDivisor"] as? Number)
             ?.toInt()?.coerceIn(1, 16) ?: 1
+        outputFrameRate = (args["outputFrameRate"] as? Number)?.toDouble()
+            ?.takeIf(Double::isFinite)?.coerceIn(1.0, 240.0) ?: 30.0
+        motionBoundsEndUs = (args["durationUs"] as? Number)?.toLong()
+            ?.takeIf { it > 0L } ?: Long.MAX_VALUE
         val path = clipPath ?: return
         applyEffects()
         val uri = if (path.startsWith("content://")) Uri.parse(path) else Uri.fromFile(File(path))
@@ -229,9 +235,14 @@ private class CineRokEffectPreviewPlatformView(
                         effectData, timeUs, width, height, controls, output,
                     )
                 },
+                evaluateCameraShakeMotionBlur =
+                    activity::evaluateCameraShakeMotionBlurForEffect,
                 runtimeParameters = effectParameterStates,
                 effectTimeOffsetUs = { sourceInUs.get() },
                 effectTimeScale = { 1.0 / clipSpeed.get() },
+                outputFrameRate = outputFrameRate,
+                motionBoundsStartUs = 0L,
+                motionBoundsEndUs = motionBoundsEndUs,
                 strictRgbRendering = true,
                 strictStreakRendering = false,
                 // A preview shader failure must not kill the Media3 player.
@@ -239,6 +250,7 @@ private class CineRokEffectPreviewPlatformView(
                 // continue playing while the renderer reports the GL failure.
                 strictGlitchRendering = false,
                 strictLensRendering = false,
+                strictMotionBlurRendering = false,
                 onLensRenderWarning = { warning ->
                     playerView.post {
                         previewWarning = warning
@@ -246,6 +258,18 @@ private class CineRokEffectPreviewPlatformView(
                     }
                 },
                 onLensRenderRecovered = {
+                    playerView.post {
+                        previewWarning = null
+                        channel.invokeMethod("effectRenderWarning", null)
+                    }
+                },
+                onMotionBlurRenderWarning = { warning ->
+                    playerView.post {
+                        previewWarning = warning
+                        channel.invokeMethod("effectRenderWarning", warning)
+                    }
+                },
+                onMotionBlurRenderRecovered = {
                     playerView.post {
                         previewWarning = null
                         channel.invokeMethod("effectRenderWarning", null)

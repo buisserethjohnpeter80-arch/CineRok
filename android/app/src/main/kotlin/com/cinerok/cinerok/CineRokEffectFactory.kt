@@ -13,17 +13,27 @@ internal object CineRokEffectFactory {
         evaluateMotion: (Map<*, *>, Long, FloatArray) -> Unit,
         evaluateGlitchAnimation: (Map<*, *>, Long, FloatArray) -> Unit,
         evaluateCameraShake: (Map<*, *>, Long, Int, Int, FloatArray, FloatArray) -> Unit,
+        evaluateCameraShakeMotionBlur: (
+            Map<*, *>, Map<*, *>, Long, Int, Int, Double, Long, Long, Int,
+            FloatArray, FloatArray,
+        ) -> Unit,
         runtimeParameters: MutableMap<String, AtomicReference<Map<*, *>>>? = null,
         effectTimeOffsetUs: () -> Long = { 0L },
         effectTimeBaseUs: () -> Long = { 0L },
         effectTimeScale: () -> Double = { 1.0 },
+        outputFrameRate: Double = 30.0,
+        motionBoundsStartUs: Long = 0L,
+        motionBoundsEndUs: Long = Long.MAX_VALUE,
         strictRgbRendering: Boolean = false,
         strictGlitchRendering: Boolean = false,
         strictStreakRendering: Boolean = false,
         strictLensRendering: Boolean = false,
         strictCameraShakeRendering: Boolean = false,
+        strictMotionBlurRendering: Boolean = false,
         onLensRenderWarning: (String) -> Unit = {},
         onLensRenderRecovered: () -> Unit = {},
+        onMotionBlurRenderWarning: (String) -> Unit = {},
+        onMotionBlurRenderRecovered: () -> Unit = {},
     ): List<Effect> {
         val output = mutableListOf<Effect>()
         fun effectLocalTimeUs(effectData: Map<*, *>, frameTimeUs: Long): Long {
@@ -37,16 +47,53 @@ internal object CineRokEffectFactory {
             val effectLocalUs = (clipTimeUs - runtimeOffsetUs).coerceAtLeast(0L)
             return effectLocalUs + effectTimeBaseUs().coerceAtLeast(0L)
         }
-        for (effectData in effectStack
+        val orderedEffects = effectStack
             .filterIsInstance<Map<*, *>>()
             .sortedBy { (it["position"] as? Number)?.toInt() ?: 0 }
-        ) {
-            if (effectData["enabled"] as? Boolean == false) continue
+            .filter { it["enabled"] as? Boolean != false }
+        var effectIndex = 0
+        while (effectIndex < orderedEffects.size) {
+            val effectData = orderedEffects[effectIndex]
             val instanceKey = runtimeKey(effectData)
             val effectState = runtimeParameters?.getOrPut(instanceKey) {
                 AtomicReference(effectData)
             } ?: AtomicReference(effectData)
             effectState.set(effectData)
+            val nextEffect = orderedEffects.getOrNull(effectIndex + 1)
+            if (effectData["effectId"] == "FX007" && nextEffect?.get("effectId") == "FX004") {
+                val blurKey = runtimeKey(nextEffect)
+                val blurState = runtimeParameters?.getOrPut(blurKey) {
+                    AtomicReference(nextEffect)
+                } ?: AtomicReference(nextEffect)
+                blurState.set(nextEffect)
+                output.add(
+                    CineRokCameraShakeMotionBlurEffect(
+                        shakeData = effectState,
+                        blurData = blurState,
+                        timeAt = ::effectLocalTimeUs,
+                        evaluateMotionBlur = { currentShake, currentBlur, localTimeUs, width, height, maxSamples, controls, motionOutput ->
+                            evaluateCameraShakeMotionBlur(
+                                currentShake,
+                                currentBlur,
+                                localTimeUs,
+                                width,
+                                height,
+                                outputFrameRate,
+                                motionBoundsStartUs,
+                                motionBoundsEndUs,
+                                maxSamples,
+                                controls,
+                                motionOutput,
+                            )
+                        },
+                        strictRendering = strictMotionBlurRendering,
+                        onRenderWarning = onMotionBlurRenderWarning,
+                        onRenderRecovered = onMotionBlurRenderRecovered,
+                    ),
+                )
+                effectIndex += 2
+                continue
+            }
             when (effectData["effectId"] as? String) {
                 "FX001" -> {
                     output.add(
@@ -151,7 +198,16 @@ internal object CineRokEffectFactory {
                         ),
                     )
                 }
+                "FX004" -> {
+                    val message =
+                        "Motion Blur needs an enabled Camera Shake effect immediately before it."
+                    if (strictMotionBlurRendering) {
+                        throw IllegalStateException(message)
+                    }
+                    runCatching { onMotionBlurRenderWarning(message) }
+                }
             }
+            effectIndex += 1
         }
         return output
     }
@@ -183,7 +239,12 @@ internal object CineRokEffectFactory {
                 } else {
                     ""
                 }
-                "${runtimeKey(effectData)}:$effectId:${effectData["position"]}$streakModule"
+                val motionBlurModule = if (effectId == "FX004") {
+                    ":motionblur:${parameters["quality"]}"
+                } else {
+                    ""
+                }
+                "${runtimeKey(effectData)}:$effectId:${effectData["position"]}$streakModule$motionBlurModule"
             }
 
     private fun runtimeKey(effectData: Map<*, *>): String =

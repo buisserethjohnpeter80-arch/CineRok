@@ -2333,6 +2333,75 @@ class CineRokEffectRegistry {
     ],
   );
 
+  static const motionBlur = EffectDefinition(
+    id: 'FX004',
+    name: 'Motion Blur',
+    category: 'Motion',
+    algorithmVersion: 1,
+    parameters: [
+      EffectParameterDefinition(
+        key: 'strength',
+        label: 'Blur Strength',
+        minimum: 0,
+        maximum: 200,
+        defaultValue: 100,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'shutterAngle',
+        label: 'Shutter Angle',
+        minimum: 0,
+        maximum: 360,
+        defaultValue: 180,
+        unit: '°',
+      ),
+      EffectParameterDefinition(
+        key: 'quality',
+        label: 'Quality',
+        minimum: 0,
+        maximum: 3,
+        defaultValue: 1,
+        kind: EffectParameterKind.choice,
+        choices: ['Performance', 'Balanced', 'High', 'Ultra'],
+      ),
+      EffectParameterDefinition(
+        key: 'shutterPhase',
+        label: 'Shutter Phase',
+        minimum: 0,
+        maximum: 2,
+        defaultValue: 1,
+        kind: EffectParameterKind.choice,
+        choices: ['Leading', 'Centered', 'Trailing'],
+      ),
+      EffectParameterDefinition(
+        key: 'maximumBlur',
+        label: 'Maximum Blur',
+        minimum: 0,
+        maximum: 20,
+        defaultValue: 10,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'adaptiveSampling',
+        label: 'Adaptive Sampling',
+        minimum: 0,
+        maximum: 1,
+        defaultValue: 1,
+        kind: EffectParameterKind.choice,
+        choices: ['Off', 'On'],
+      ),
+      EffectParameterDefinition(
+        key: 'edgeMode',
+        label: 'Edge Mode',
+        minimum: 0,
+        maximum: 3,
+        defaultValue: 0,
+        kind: EffectParameterKind.choice,
+        choices: ['Auto', 'Mirror', 'Clamp', 'Transparent'],
+      ),
+    ],
+  );
+
   static const neonGlitchParameters = <String, double>{
     'intensity': 82,
     'frequency': 10,
@@ -2350,6 +2419,7 @@ class CineRokEffectRegistry {
     digitalGlitch,
     lensDistortion,
     cameraShake,
+    motionBlur,
   ];
 
   static EffectDefinition? byId(String id) =>

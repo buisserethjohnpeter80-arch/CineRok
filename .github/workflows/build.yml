@@ -43,6 +43,8 @@ jobs:
       - run: flutter pub get --enforce-lockfile
       - name: Test shared RGB motion engine
         run: c++ -std=c++17 -Wall -Wextra -Werror -Iandroid/app/src/main/cpp native_tests/rgb_motion_test.cpp -o /tmp/cinerok-rgb-motion-test && /tmp/cinerok-rgb-motion-test
+      - name: Test transform motion blur engine
+        run: c++ -std=c++17 -Wall -Wextra -Werror -Iandroid/app/src/main/cpp native_tests/motion_blur_test.cpp -o /tmp/cinerok-motion-blur-test && /tmp/cinerok-motion-blur-test
       - run: flutter analyze lib test
       - run: flutter test
       - run: flutter build apk --release
