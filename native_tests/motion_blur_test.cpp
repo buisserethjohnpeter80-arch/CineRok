@@ -33,7 +33,7 @@ cinerok::CameraMotionState translationVectorAt(int64_t time_us,
 
 cinerok::CameraMotionState rotationAt(int64_t time_us, int width, int height) {
   constexpr double kPi = 3.14159265358979323846;
-  const double angle = 0.5 * std::sin(time_us / 1.0e6 * 8.0) * kPi / 180.0;
+  const double angle = 4.0 * std::sin(time_us / 1.0e6 * 12.0) * kPi / 180.0;
   const double c = std::cos(angle);
   const double s = std::sin(angle);
   const double aspectYtoX = static_cast<double>(height) / width;
