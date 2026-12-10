@@ -163,7 +163,7 @@ int main() {
     return state;
   };
   const auto oscillatingBlur = cinerok::evaluateTransformMotionBlur(
-      oscillating, 500000, 0, 1000000, width, height, 30.0, 360.0, 100.0,
+      oscillating, 250000, 0, 1000000, width, height, 30.0, 360.0, 100.0,
       cinerok::MotionBlurShutterPhase::Centered, 0.20, 17, true);
   assert(oscillatingBlur.path_length_pixels >
          oscillatingBlur.maximum_excursion_pixels);
