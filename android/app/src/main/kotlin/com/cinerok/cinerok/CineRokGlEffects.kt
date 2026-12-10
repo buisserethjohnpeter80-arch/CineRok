@@ -603,6 +603,14 @@ internal class CineRokCameraShakeMotionBlurEffect(
         }
     }.getOrNull()
 
+    private fun createPassthroughProgram(context: Context, useHdr: Boolean) =
+        CineRokShaderProgram(
+            context,
+            useHdr,
+            R.raw.cinerok_passthrough_es2,
+            fallbackEffectName = "Motion Blur passthrough",
+        ) { _, _, _, _ -> }
+
     private fun qualityFor(sampleCount: Int): String = when {
         sampleCount >= 33 -> "Ultra"
         sampleCount >= 17 -> "High"
