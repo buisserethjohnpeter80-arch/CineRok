@@ -453,6 +453,186 @@ internal class CineRokCameraShakeEffect(
 }
 
 @OptIn(UnstableApi::class)
+internal class CineRokOpticalFlowMotionBlurEffect(
+    private val effectData: AtomicReference<Map<*, *>>,
+    private val timeAt: (Map<*, *>, Long) -> Long,
+    private val outputFrameRate: Double,
+    private val onRenderWarning: (String) -> Unit,
+    private val onRenderRecovered: () -> Unit,
+) : GlEffect {
+    private val failureLogged = AtomicBoolean(false)
+
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram {
+        val data = effectData.get()
+        val identity = data["instanceId"]?.toString()
+            ?: (data["position"]?.toString() ?: "FX004")
+        val identityHash = identity.hashCode().toLong()
+        val provider = try {
+            CineRokTemporalFrameProvider(
+                context = context,
+                sourceId = identityHash,
+                clipId = identityHash,
+                maximumAnalysisWidth = MAX_ANALYSIS_WIDTH,
+                maximumAnalysisHeight = MAX_ANALYSIS_HEIGHT,
+            )
+        } catch (error: Exception) {
+            reportWarning("Optical Flow could not initialize; using the sharp frame", error)
+            return createPassthroughProgram(context, useHdr)
+        } catch (error: LinkageError) {
+            reportWarning("Optical Flow could not initialize; using the sharp frame", error)
+            return createPassthroughProgram(context, useHdr)
+        }
+        val flowField = try {
+            CineRokOpticalFlowField(context)
+        } catch (error: Exception) {
+            provider.release()
+            reportWarning("Optical Flow could not initialize; using the sharp frame", error)
+            return createPassthroughProgram(context, useHdr)
+        } catch (error: LinkageError) {
+            provider.release()
+            reportWarning("Optical Flow could not initialize; using the sharp frame", error)
+            return createPassthroughProgram(context, useHdr)
+        }
+
+        var flowTextureId = flowField.textureId
+        var timelineDeltaSeconds = 0.0
+        var flowWidth = 2
+        var flowHeight = 2
+        var flowReady = false
+        return try {
+            CineRokShaderProgram(
+                context = context,
+                useHdr = useHdr,
+                fragmentShaderId = R.raw.cinerok_motion_blur_optical_flow_es2,
+                // Motion blur is optional. A shader failure must retain a
+                // playable/exportable sharp source frame.
+                fallbackFragmentShaderId = R.raw.cinerok_passthrough_es2,
+                fallbackEffectName = "Motion Blur Optical Flow",
+                effectRevision = { effectData.get().hashCode() },
+                onFallbackError = { error ->
+                    reportWarning("Optical Flow failed; using the sharp frame", error)
+                },
+                onFallbackRecovered = { runCatching { onRenderRecovered() } },
+                prepareInputFrame = { inputTextureId, presentationTimeUs, width, height ->
+                    flowReady = false
+                    timelineDeltaSeconds = 0.0
+                    val currentData = effectData.get()
+                    val pair = provider.capture(
+                        inputTextureId = inputTextureId,
+                        sourceTimestampUs = presentationTimeUs,
+                        timelineTimestampUs = timeAt(currentData, presentationTimeUs),
+                        inputWidth = width,
+                        inputHeight = height,
+                    )
+                    if (pair != null) {
+                        flowTextureId = flowField.render(pair)
+                        timelineDeltaSeconds = pair.timelineDeltaSeconds
+                        flowWidth = pair.current.width
+                        flowHeight = pair.current.height
+                        flowReady = true
+                    }
+                },
+                releaseEffectResources = {
+                    try {
+                        provider.release()
+                    } finally {
+                        flowField.release()
+                    }
+                },
+            ) { program, _, width, height ->
+                val currentData = effectData.get()
+                val parameters =
+                    currentData["parameters"] as? Map<*, *> ?: emptyMap<Any, Any>()
+                val requestedQuality =
+                    parameter(parameters, "quality", 1f, 0f, 3f).roundToInt()
+                val qualitySamples = intArrayOf(5, 9, 13, 17)[requestedQuality]
+                val strength = parameter(parameters, "strength", 100f, 0f, 200f) / 100f
+                val shutterAngle = parameter(parameters, "shutterAngle", 180f, 0f, 360f)
+                val frameRate =
+                    outputFrameRate.takeIf { it.isFinite() && it > 0.0 } ?: 30.0
+                val frameRatio = if (timelineDeltaSeconds > 0.0) {
+                    (1.0 / (frameRate * timelineDeltaSeconds)).coerceIn(0.0, 8.0)
+                } else {
+                    0.0
+                }
+                val motionScale = shutterAngle / 360.0 * strength * frameRatio
+                val maximumBlur =
+                    parameter(parameters, "maximumBlur", 10f, 0f, 20f) / 100f
+                val mix = parameter(currentData, "mix", 1f, 0f, 1f)
+                val phase = parameter(parameters, "shutterPhase", 1f, 0f, 2f)
+                val edgeMode = parameter(parameters, "edgeMode", 0f, 0f, 3f)
+                val adaptiveSampling =
+                    parameter(parameters, "adaptiveSampling", 1f, 0f, 1f)
+                program.setSamplerTexIdUniform("uFlowSampler", flowTextureId, 1)
+                program.setFloatsUniform(
+                    "uFrameSize",
+                    floatArrayOf(width.toFloat(), height.toFloat()),
+                )
+                program.setFloatsUniform(
+                    "uAnalysisSize",
+                    floatArrayOf(
+                        flowWidth.toFloat(),
+                        flowHeight.toFloat(),
+                    ),
+                )
+                program.setFloatUniform(
+                    "uMotionScale",
+                    motionScale.toFloat().coerceIn(0f, 8f),
+                )
+                program.setFloatUniform("uMaximumBlur", maximumBlur)
+                program.setFloatUniform("uMix", mix)
+                program.setFloatUniform("uShutterPhase", phase)
+                program.setFloatUniform("uEdgeMode", edgeMode)
+                program.setFloatUniform("uFlowValid", if (flowReady) 1f else 0f)
+                program.setFloatUniform("uSampleCount", qualitySamples.toFloat())
+                program.setFloatUniform("uAdaptiveSampling", adaptiveSampling)
+            }
+        } catch (error: Exception) {
+            runCatching { provider.release() }
+            runCatching { flowField.release() }
+            reportWarning("Optical Flow setup failed; using the sharp frame", error)
+            createPassthroughProgram(context, useHdr)
+        } catch (error: LinkageError) {
+            runCatching { provider.release() }
+            runCatching { flowField.release() }
+            reportWarning("Optical Flow setup failed; using the sharp frame", error)
+            createPassthroughProgram(context, useHdr)
+        }
+    }
+
+    private fun parameter(
+        values: Map<*, *>,
+        key: String,
+        default: Float,
+        minimum: Float,
+        maximum: Float,
+    ): Float = ((values[key] as? Number)?.toFloat() ?: default)
+        .takeIf(Float::isFinite)?.coerceIn(minimum, maximum) ?: default
+
+    private fun reportWarning(message: String, error: Throwable) {
+        if (!failureLogged.compareAndSet(false, true)) return
+        Log.e(TAG, message, error)
+        runCatching { onRenderWarning(message) }
+    }
+
+    private fun createPassthroughProgram(context: Context, useHdr: Boolean) =
+        CineRokShaderProgram(
+            context,
+            useHdr,
+            R.raw.cinerok_passthrough_es2,
+            fallbackEffectName = "Motion Blur Optical Flow passthrough",
+        ) { _, _, _, _ -> }
+
+    override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean = false
+
+    private companion object {
+        const val TAG = "CineRokOpticalFlow"
+        const val MAX_ANALYSIS_WIDTH = 160
+        const val MAX_ANALYSIS_HEIGHT = 90
+    }
+}
+
+@OptIn(UnstableApi::class)
 internal class CineRokCameraShakeMotionBlurEffect(
     private val shakeData: AtomicReference<Map<*, *>>,
     private val blurData: AtomicReference<Map<*, *>>,
@@ -1491,6 +1671,8 @@ private class CineRokShaderProgram(
     private val effectRevision: (() -> Int)? = null,
     private val onFallbackError: ((Throwable) -> Unit)? = null,
     private val onFallbackRecovered: (() -> Unit)? = null,
+    private val prepareInputFrame: ((Int, Long, Int, Int) -> Unit)? = null,
+    private val releaseEffectResources: (() -> Unit)? = null,
     private val bindEffectUniforms: (GlProgram, Long, Int, Int) -> Unit,
 ) : BaseGlShaderProgram(useHdr, 1) {
     private val program = createProgram(context, fragmentShaderId)
@@ -1547,6 +1729,7 @@ private class CineRokShaderProgram(
             return
         }
         try {
+            prepareInputFrame?.invoke(inputTexId, presentationTimeUs, frameWidth, frameHeight)
             drawFrameWith(program, inputTexId, presentationTimeUs, applyEffectUniforms = true)
             if (retryAfterParameterChange) {
                 runCatching { onFallbackRecovered?.invoke() }.onFailure { callbackError ->
@@ -1617,7 +1800,11 @@ private class CineRokShaderProgram(
             try {
                 program.delete()
             } finally {
-                fallbackProgram?.delete()
+                try {
+                    fallbackProgram?.delete()
+                } finally {
+                    releaseEffectResources?.invoke()
+                }
             }
         }
     }

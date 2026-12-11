@@ -781,6 +781,9 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
         ? null
         : _effects.take(currentIndex).where((item) => item.enabled).lastOrNull;
     final hasCameraShakeProvider = precedingEnabledEffect?.effectId == 'FX007';
+    final isStandaloneMotionBlur = effect.algorithmVersion >= 2;
+    final motionSource = (effect.parameters['motionSource'] ?? 0).round();
+    final canUseTransformMotion = hasCameraShakeProvider && motionSource != 2;
     return ListView(
       children: [
         SwitchListTile.adaptive(
@@ -789,6 +792,8 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
           value: effect.enabled,
           onChanged: (enabled) => _update(effect.copyWith(enabled: enabled)),
         ),
+        if (isStandaloneMotionBlur)
+          _parameterControl(effect, byKey['motionSource']!),
         _parameterControl(effect, byKey['strength']!),
         _parameterControl(effect, byKey['shutterAngle']!),
         _parameterControl(effect, byKey['quality']!),
@@ -831,23 +836,35 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
         const SizedBox(height: 8),
         Text(
           defaultTargetPlatform != TargetPlatform.android
-              ? 'Motion Blur V1 currently renders on Android only.'
+              ? 'Motion Blur currently renders on Android only.'
+              : isStandaloneMotionBlur
+              ? motionSource == 2
+                    ? 'Optical Flow tracks motion in the video; Camera Shake is not required.'
+                    : canUseTransformMotion && motionSource == 0
+                    ? 'Automatic is using Camera Shake transform data for motion.'
+                    : canUseTransformMotion && motionSource == 1
+                    ? 'Transform motion is using the Camera Shake track.'
+                    : motionSource == 1
+                    ? 'No Camera Shake transform is available, so Optical Flow tracks motion in the video.'
+                    : 'Automatic uses Optical Flow when no Camera Shake transform is available.'
               : hasCameraShakeProvider
               ? 'Motion source: Transform-Based · Camera Shake'
               : 'Add Camera Shake immediately before Motion Blur to provide transform motion.',
           style: TextStyle(
             color:
                 defaultTargetPlatform != TargetPlatform.android ||
-                    !hasCameraShakeProvider
+                    (!isStandaloneMotionBlur && !hasCameraShakeProvider)
                 ? AppColors.primary
                 : AppColors.secondaryText,
             fontSize: 11,
           ),
         ),
         const SizedBox(height: 4),
-        const Text(
-          'V1 evaluates Camera Shake deterministically on video and image clips. Position, rotation, scale keyframes, text layers and transitions are not connected yet.',
-          style: TextStyle(color: AppColors.secondaryText, fontSize: 10),
+        Text(
+          isStandaloneMotionBlur
+              ? 'Optical Flow estimates image motion between decoded video frames. The first frame after a seek stays sharp until a valid frame pair is available.'
+              : 'V1 evaluates Camera Shake deterministically. Position, rotation and scale keyframes, text layers and transitions are not connected.',
+          style: const TextStyle(color: AppColors.secondaryText, fontSize: 10),
         ),
       ],
     );

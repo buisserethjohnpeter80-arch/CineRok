@@ -2337,8 +2337,19 @@ class CineRokEffectRegistry {
     id: 'FX004',
     name: 'Motion Blur',
     category: 'Motion',
-    algorithmVersion: 1,
+    // V2 adds a clip-motion source so FX004 no longer needs FX007.
+    // fromMap keeps stored V1 projects on their original renderer.
+    algorithmVersion: 2,
     parameters: [
+      EffectParameterDefinition(
+        key: 'motionSource',
+        label: 'Motion Source',
+        minimum: 0,
+        maximum: 2,
+        defaultValue: 0,
+        kind: EffectParameterKind.choice,
+        choices: ['Automatic', 'Transform', 'Optical Flow'],
+      ),
       EffectParameterDefinition(
         key: 'strength',
         label: 'Blur Strength',
@@ -2648,7 +2659,11 @@ class CineRokEffectInstance {
       // Versioned renderers keep the appearance recorded by existing projects.
       // New FX007 instances use V2, but old versionless FX007 maps remain V1.
       algorithmVersion:
-          id == 'FX001' || id == 'FX003' || id == 'FX012' || id == 'FX007'
+          id == 'FX001' ||
+              id == 'FX003' ||
+              id == 'FX004' ||
+              id == 'FX012' ||
+              id == 'FX007'
           ? storedAlgorithmVersion
           : math
                 .max(storedAlgorithmVersion, definition?.algorithmVersion ?? 1)

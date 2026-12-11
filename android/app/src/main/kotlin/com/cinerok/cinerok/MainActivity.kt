@@ -346,7 +346,7 @@ class MainActivity : FlutterActivity() {
                 }) {
                 result.error(
                     "unsupported_effect_layer",
-                    "Motion Blur V1 currently supports video and image clips with Camera Shake. Text layers are not supported yet.",
+                    "Motion Blur currently supports video and image clips. Text layers are not supported.",
                     null,
                 )
                 return

@@ -60,7 +60,16 @@ internal object CineRokEffectFactory {
             } ?: AtomicReference(effectData)
             effectState.set(effectData)
             val nextEffect = orderedEffects.getOrNull(effectIndex + 1)
-            if (effectData["effectId"] == "FX007" && nextEffect?.get("effectId") == "FX004") {
+            val nextBlurParameters =
+                nextEffect?.get("parameters") as? Map<*, *> ?: emptyMap<Any, Any>()
+            val nextBlurVersion = (nextEffect?.get("algorithmVersion") as? Number)?.toInt() ?: 1
+            val nextMotionSource =
+                (nextBlurParameters["motionSource"] as? Number)?.toInt() ?: 0
+            val canUseCameraTransform = nextBlurVersion <= 1 || nextMotionSource != 2
+            if (effectData["effectId"] == "FX007" &&
+                nextEffect?.get("effectId") == "FX004" &&
+                canUseCameraTransform
+            ) {
                 val blurKey = runtimeKey(nextEffect)
                 val blurState = runtimeParameters?.getOrPut(blurKey) {
                     AtomicReference(nextEffect)
@@ -199,12 +208,26 @@ internal object CineRokEffectFactory {
                     )
                 }
                 "FX004" -> {
-                    val message =
-                        "Motion Blur needs an enabled Camera Shake effect immediately before it."
-                    if (strictMotionBlurRendering) {
-                        throw IllegalStateException(message)
+                    val algorithmVersion =
+                        (effectData["algorithmVersion"] as? Number)?.toInt() ?: 1
+                    if (algorithmVersion >= 2) {
+                        output.add(
+                            CineRokOpticalFlowMotionBlurEffect(
+                                effectData = effectState,
+                                timeAt = ::effectLocalTimeUs,
+                                outputFrameRate = outputFrameRate,
+                                onRenderWarning = onMotionBlurRenderWarning,
+                                onRenderRecovered = onMotionBlurRenderRecovered,
+                            ),
+                        )
+                    } else {
+                        val message =
+                            "Motion Blur V1 needs an enabled Camera Shake effect immediately before it."
+                        if (strictMotionBlurRendering) {
+                            throw IllegalStateException(message)
+                        }
+                        runCatching { onMotionBlurRenderWarning(message) }
                     }
-                    runCatching { onMotionBlurRenderWarning(message) }
                 }
             }
             effectIndex += 1
@@ -240,7 +263,8 @@ internal object CineRokEffectFactory {
                     ""
                 }
                 val motionBlurModule = if (effectId == "FX004") {
-                    ":motionblur:${parameters["quality"]}"
+                    ":motionblur:${effectData["algorithmVersion"]}:" +
+                        "${parameters["motionSource"]}:${parameters["quality"]}"
                 } else {
                     ""
                 }
