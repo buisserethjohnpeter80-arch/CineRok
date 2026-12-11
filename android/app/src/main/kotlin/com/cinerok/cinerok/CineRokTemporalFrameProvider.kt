@@ -9,6 +9,8 @@ import java.io.IOException
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+private const val OPTICAL_FLOW_PYRAMID_LEVELS = 3
+
 internal data class CineRokTemporalFrame(
     val textureId: Int,
     val sourceId: Long,
@@ -18,6 +20,9 @@ internal data class CineRokTemporalFrame(
     val timelineTimestampUs: Long,
     val width: Int,
     val height: Int,
+    val pyramidTextureIds: IntArray,
+    val pyramidWidths: IntArray,
+    val pyramidHeights: IntArray,
 ) {
     fun toNativeFields(): LongArray = longArrayOf(
         textureId.toLong(),
@@ -39,7 +44,7 @@ internal data class CineRokTemporalFramePair(
 )
 
 /**
- * Keeps two bounded, downscaled copies of actual Media3 input frames.
+ * Keeps two bounded, three-level pyramids of actual Media3 input frames.
  * All methods must run on the GL context thread that owns the input texture.
  * The returned pair is valid for the current GL command stream; callers must
  * consume it before asking this provider to capture another frame.
@@ -54,7 +59,9 @@ internal class CineRokTemporalFrameProvider(
     private val maximumAnalysisHeight: Int = DEFAULT_MAX_ANALYSIS_HEIGHT,
 ) {
     private val copyProgram = createCopyProgram(context)
-    private val textures = IntArray(2)
+    private val textures = Array(2) { IntArray(OPTICAL_FLOW_PYRAMID_LEVELS) }
+    private val pyramidWidths = IntArray(OPTICAL_FLOW_PYRAMID_LEVELS)
+    private val pyramidHeights = IntArray(OPTICAL_FLOW_PYRAMID_LEVELS)
     private val framebuffer = IntArray(1)
     private var inputFrameWidth = 0
     private var inputFrameHeight = 0
@@ -99,10 +106,11 @@ internal class CineRokTemporalFrameProvider(
         }
         ensureTextures(inputWidth, inputHeight)
 
-        val targetTexture = textures[writeIndex]
-        copyInputToAnalysisTexture(inputTextureId, targetTexture)
+        val targetPyramid = textures[writeIndex]
+        copyInputToAnalysisTexture(inputTextureId, targetPyramid[0])
+        buildPyramid(targetPyramid)
         val current = CineRokTemporalFrame(
-            textureId = targetTexture,
+            textureId = targetPyramid[0],
             sourceId = sourceId,
             clipId = clipId,
             streamGeneration = streamGeneration,
@@ -110,6 +118,12 @@ internal class CineRokTemporalFrameProvider(
             timelineTimestampUs = timelineTimestampUs,
             width = analysisWidth,
             height = analysisHeight,
+            // These backing arrays stay stable until resolution changes. The
+            // previous/current pair is consumed before the next frame writes
+            // into the same ping-pong texture slot.
+            pyramidTextureIds = targetPyramid,
+            pyramidWidths = pyramidWidths,
+            pyramidHeights = pyramidHeights,
         )
         val prior = previous
         previous = current
@@ -145,7 +159,7 @@ internal class CineRokTemporalFrameProvider(
     /** Releases only resources allocated by this provider. */
     fun release() {
         if (released) return
-        GLES20.glDeleteTextures(textures.size, textures, 0)
+        deleteTextures()
         if (framebuffer[0] != 0) GLES20.glDeleteFramebuffers(1, framebuffer, 0)
         copyProgram.delete()
         previous = null
@@ -160,9 +174,8 @@ internal class CineRokTemporalFrameProvider(
 
     private fun ensureTextures(inputWidth: Int, inputHeight: Int) {
         if (inputFrameWidth == inputWidth && inputFrameHeight == inputHeight) return
-        if (textures.any { it != 0 }) {
-            GLES20.glDeleteTextures(textures.size, textures, 0)
-            textures.fill(0)
+        if (textures.any { pyramid -> pyramid.any { it != 0 } }) {
+            deleteTextures()
         }
         previous = null
         writeIndex = 0
@@ -176,50 +189,45 @@ internal class CineRokTemporalFrameProvider(
         )
         analysisWidth = (inputWidth * scale).roundToInt().coerceAtLeast(2)
         analysisHeight = (inputHeight * scale).roundToInt().coerceAtLeast(2)
-        inputFrameWidth = inputWidth
-        inputFrameHeight = inputHeight
-
+        pyramidWidths[0] = analysisWidth
+        pyramidHeights[0] = analysisHeight
+        for (level in 1 until OPTICAL_FLOW_PYRAMID_LEVELS) {
+            pyramidWidths[level] = ((pyramidWidths[level - 1] + 1) / 2).coerceAtLeast(2)
+            pyramidHeights[level] = ((pyramidHeights[level - 1] + 1) / 2).coerceAtLeast(2)
+        }
         val previousActiveTexture = IntArray(1)
         val previousTextureBinding = IntArray(1)
         GLES20.glGetIntegerv(GLES20.GL_ACTIVE_TEXTURE, previousActiveTexture, 0)
         GLES20.glGetIntegerv(GLES20.GL_TEXTURE_BINDING_2D, previousTextureBinding, 0)
-        GLES20.glGenTextures(textures.size, textures, 0)
         try {
-            for (textureId in textures) {
-                check(textureId != 0) { "Could not allocate temporal frame texture" }
-                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureId)
-                GLES20.glTexParameteri(
-                    GLES20.GL_TEXTURE_2D,
-                    GLES20.GL_TEXTURE_MIN_FILTER,
-                    GLES20.GL_LINEAR,
-                )
-                GLES20.glTexParameteri(
-                    GLES20.GL_TEXTURE_2D,
-                    GLES20.GL_TEXTURE_MAG_FILTER,
-                    GLES20.GL_LINEAR,
-                )
-                GLES20.glTexParameteri(
-                    GLES20.GL_TEXTURE_2D,
-                    GLES20.GL_TEXTURE_WRAP_S,
-                    GLES20.GL_CLAMP_TO_EDGE,
-                )
-                GLES20.glTexParameteri(
-                    GLES20.GL_TEXTURE_2D,
-                    GLES20.GL_TEXTURE_WRAP_T,
-                    GLES20.GL_CLAMP_TO_EDGE,
-                )
-                GLES20.glTexImage2D(
-                    GLES20.GL_TEXTURE_2D,
-                    0,
-                    GLES20.GL_RGBA,
-                    analysisWidth,
-                    analysisHeight,
-                    0,
-                    GLES20.GL_RGBA,
-                    GLES20.GL_UNSIGNED_BYTE,
-                    null,
-                )
+            for (slot in textures.indices) {
+                for (level in 0 until OPTICAL_FLOW_PYRAMID_LEVELS) {
+                    val generated = IntArray(1)
+                    GLES20.glGenTextures(1, generated, 0)
+                    val textureId = generated[0]
+                    check(textureId != 0) { "Could not allocate temporal pyramid texture" }
+                    textures[slot][level] = textureId
+                    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureId)
+                    GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+                    GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+                    GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+                    GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+                    GLES20.glTexImage2D(
+                        GLES20.GL_TEXTURE_2D,
+                        0,
+                        GLES20.GL_RGBA,
+                        pyramidWidths[level],
+                        pyramidHeights[level],
+                        0,
+                        GLES20.GL_RGBA,
+                        GLES20.GL_UNSIGNED_BYTE,
+                        null,
+                    )
+                }
             }
+        } catch (error: Exception) {
+            deleteTextures()
+            throw error
         } finally {
             GLES20.glActiveTexture(previousActiveTexture[0])
             GLES20.glBindTexture(
@@ -231,28 +239,55 @@ internal class CineRokTemporalFrameProvider(
         GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, previousFramebuffer, 0)
         try {
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, framebuffer[0])
-            for (textureId in textures) {
-                GLES20.glFramebufferTexture2D(
-                    GLES20.GL_FRAMEBUFFER,
-                    GLES20.GL_COLOR_ATTACHMENT0,
-                    GLES20.GL_TEXTURE_2D,
-                    textureId,
-                    0,
-                )
-                val status = GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER)
-                check(status == GLES20.GL_FRAMEBUFFER_COMPLETE) {
-                    "Temporal frame framebuffer is incomplete: 0x${status.toString(16)}"
+            for (pyramid in textures) {
+                for (textureId in pyramid) {
+                    GLES20.glFramebufferTexture2D(
+                        GLES20.GL_FRAMEBUFFER,
+                        GLES20.GL_COLOR_ATTACHMENT0,
+                        GLES20.GL_TEXTURE_2D,
+                        textureId,
+                        0,
+                    )
+                    val status = GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER)
+                    check(status == GLES20.GL_FRAMEBUFFER_COMPLETE) {
+                        "Temporal frame framebuffer is incomplete: 0x${status.toString(16)}"
+                    }
                 }
             }
+        } catch (error: Exception) {
+            deleteTextures()
+            throw error
         } finally {
             GLES20.glBindFramebuffer(
                 GLES20.GL_FRAMEBUFFER,
                 previousFramebuffer[0],
             )
         }
+        inputFrameWidth = inputWidth
+        inputFrameHeight = inputHeight
     }
 
     private fun copyInputToAnalysisTexture(inputTextureId: Int, targetTextureId: Int) {
+        renderTextureCopy(inputTextureId, targetTextureId, analysisWidth, analysisHeight)
+    }
+
+    private fun buildPyramid(targetPyramid: IntArray) {
+        for (level in 1 until OPTICAL_FLOW_PYRAMID_LEVELS) {
+            renderTextureCopy(
+                targetPyramid[level - 1],
+                targetPyramid[level],
+                pyramidWidths[level],
+                pyramidHeights[level],
+            )
+        }
+    }
+
+    private fun renderTextureCopy(
+        inputTextureId: Int,
+        targetTextureId: Int,
+        targetWidth: Int,
+        targetHeight: Int,
+    ) {
         val previousFramebuffer = IntArray(1)
         val previousViewport = IntArray(4)
         GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, previousFramebuffer, 0)
@@ -266,7 +301,7 @@ internal class CineRokTemporalFrameProvider(
                 targetTextureId,
                 0,
             )
-            GLES20.glViewport(0, 0, analysisWidth, analysisHeight)
+            GLES20.glViewport(0, 0, targetWidth, targetHeight)
             copyProgram.use()
             copyProgram.setSamplerTexIdUniform("uTexSampler", inputTextureId, 0)
             copyProgram.bindAttributesAndUniforms()
@@ -283,6 +318,12 @@ internal class CineRokTemporalFrameProvider(
                 previousViewport[3],
             )
         }
+    }
+
+    private fun deleteTextures() {
+        val allocated = textures.flatMap { it.asIterable() }.filter { it != 0 }.toIntArray()
+        if (allocated.isNotEmpty()) GLES20.glDeleteTextures(allocated.size, allocated, 0)
+        textures.forEach { it.fill(0) }
     }
 
     private external fun validateTemporalFramePairNative(
@@ -312,18 +353,19 @@ internal class CineRokTemporalFrameProvider(
 }
 
 /**
- * Computes a bounded per-pixel Lucas-Kanade field from a validated pair of
- * captured frames. The field is encoded in RG (flow in analysis pixels) and
- * B (confidence); callers must use it on the same GL command stream.
+ * Computes a bounded coarse-to-fine Lucas-Kanade field from a timestamp-
+ * validated frame pair. The finest field stores analysis-pixel motion in RG
+ * and correspondence confidence in B; callers consume it on the same GL queue.
  */
 @OptIn(UnstableApi::class)
 internal class CineRokOpticalFlowField(context: Context) {
     private val program = createProgram(context)
     private val framebuffer = IntArray(1)
-    private val outputTexture = IntArray(1)
+    private val outputTextures = Array(OPTICAL_FLOW_PYRAMID_LEVELS) { IntArray(1) }
+    private val outputWidths = IntArray(OPTICAL_FLOW_PYRAMID_LEVELS)
+    private val outputHeights = IntArray(OPTICAL_FLOW_PYRAMID_LEVELS)
     private val texelSize = FloatArray(2)
-    private var outputWidth = 0
-    private var outputHeight = 0
+    private val initialFlowScale = FloatArray(2)
     private var released = false
 
     init {
@@ -337,31 +379,77 @@ internal class CineRokOpticalFlowField(context: Context) {
         program.setFloatsUniform("uTexTransformationMatrix", identity)
         GLES20.glGenFramebuffers(1, framebuffer, 0)
         check(framebuffer[0] != 0) { "Could not allocate optical flow framebuffer" }
-        ensureOutput(2, 2)
+        ensureOutput(0, 2, 2)
     }
 
     val textureId: Int
-        get() = outputTexture[0]
+        get() = outputTextures[0][0]
 
     fun render(pair: CineRokTemporalFramePair): Int {
         check(!released) { "Optical flow field has been released" }
-        ensureOutput(pair.current.width, pair.current.height)
-
         val previousFramebuffer = IntArray(1)
         val previousViewport = IntArray(4)
         GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, previousFramebuffer, 0)
         GLES20.glGetIntegerv(GLES20.GL_VIEWPORT, previousViewport, 0)
         try {
-            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, framebuffer[0])
-            GLES20.glViewport(0, 0, outputWidth, outputHeight)
-            program.use()
-            texelSize[0] = 1f / outputWidth
-            texelSize[1] = 1f / outputHeight
-            program.setSamplerTexIdUniform("uPreviousFrame", pair.previous.textureId, 0)
-            program.setSamplerTexIdUniform("uCurrentFrame", pair.current.textureId, 1)
-            program.setFloatsUniform("uTexelSize", texelSize)
-            program.bindAttributesAndUniforms()
-            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+            for (level in OPTICAL_FLOW_PYRAMID_LEVELS - 1 downTo 0) {
+                val width = pair.current.pyramidWidths[level]
+                val height = pair.current.pyramidHeights[level]
+                ensureOutput(level, width, height)
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, framebuffer[0])
+                GLES20.glFramebufferTexture2D(
+                    GLES20.GL_FRAMEBUFFER,
+                    GLES20.GL_COLOR_ATTACHMENT0,
+                    GLES20.GL_TEXTURE_2D,
+                    outputTextures[level][0],
+                    0,
+                )
+                GLES20.glViewport(0, 0, width, height)
+                program.use()
+                texelSize[0] = 1f / width
+                texelSize[1] = 1f / height
+                program.setSamplerTexIdUniform(
+                    "uPreviousFrame",
+                    pair.previous.pyramidTextureIds[level],
+                    0,
+                )
+                program.setSamplerTexIdUniform(
+                    "uCurrentFrame",
+                    pair.current.pyramidTextureIds[level],
+                    1,
+                )
+                val hasInitialFlow = level < OPTICAL_FLOW_PYRAMID_LEVELS - 1
+                val initialFlowTexture = if (hasInitialFlow) {
+                    outputTextures[level + 1][0]
+                } else {
+                    // Keep the sampler on a valid, non-render-target texture
+                    // even though the coarse pass does not read it.
+                    pair.current.pyramidTextureIds[level]
+                }
+                program.setSamplerTexIdUniform("uInitialFlow", initialFlowTexture, 2)
+                if (hasInitialFlow) {
+                    initialFlowScale[0] =
+                        width.toFloat() / pair.current.pyramidWidths[level + 1]
+                    initialFlowScale[1] =
+                        height.toFloat() / pair.current.pyramidHeights[level + 1]
+                } else {
+                    initialFlowScale[0] = 1f
+                    initialFlowScale[1] = 1f
+                }
+                program.setFloatsUniform("uTexelSize", texelSize)
+                program.setFloatsUniform("uInitialFlowScale", initialFlowScale)
+                program.setFloatUniform("uHasInitialFlow", if (hasInitialFlow) 1f else 0f)
+                program.setFloatUniform(
+                    "uIterations",
+                    when (level) {
+                        OPTICAL_FLOW_PYRAMID_LEVELS - 1 -> 4f
+                        1 -> 3f
+                        else -> 2f
+                    },
+                )
+                program.bindAttributesAndUniforms()
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+            }
         } finally {
             GLES20.glBindFramebuffer(
                 GLES20.GL_FRAMEBUFFER,
@@ -374,88 +462,103 @@ internal class CineRokOpticalFlowField(context: Context) {
                 previousViewport[3],
             )
         }
-        return outputTexture[0]
+        return textureId
     }
 
     fun release() {
         if (released) return
-        if (outputTexture[0] != 0) GLES20.glDeleteTextures(1, outputTexture, 0)
+        outputTextures.forEach { texture ->
+            if (texture[0] != 0) GLES20.glDeleteTextures(1, texture, 0)
+        }
         if (framebuffer[0] != 0) GLES20.glDeleteFramebuffers(1, framebuffer, 0)
         program.delete()
         released = true
     }
 
-    private fun ensureOutput(width: Int, height: Int) {
-        if (outputWidth == width && outputHeight == height && outputTexture[0] != 0) return
+    private fun ensureOutput(level: Int, width: Int, height: Int) {
+        val outputTexture = outputTextures[level]
+        val safeWidth = width.coerceAtLeast(2)
+        val safeHeight = height.coerceAtLeast(2)
+        if (outputWidths[level] == safeWidth && outputHeights[level] == safeHeight &&
+            outputTexture[0] != 0
+        ) return
         if (outputTexture[0] != 0) GLES20.glDeleteTextures(1, outputTexture, 0)
         outputTexture[0] = 0
-        outputWidth = width.coerceAtLeast(2)
-        outputHeight = height.coerceAtLeast(2)
 
         val previousActiveTexture = IntArray(1)
         val previousTextureBinding = IntArray(1)
         GLES20.glGetIntegerv(GLES20.GL_ACTIVE_TEXTURE, previousActiveTexture, 0)
         GLES20.glGetIntegerv(GLES20.GL_TEXTURE_BINDING_2D, previousTextureBinding, 0)
         try {
-            GLES20.glGenTextures(1, outputTexture, 0)
-            check(outputTexture[0] != 0) { "Could not allocate optical flow texture" }
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, outputTexture[0])
-            GLES20.glTexParameteri(
-                GLES20.GL_TEXTURE_2D,
-                GLES20.GL_TEXTURE_MIN_FILTER,
-                GLES20.GL_LINEAR,
-            )
-            GLES20.glTexParameteri(
-                GLES20.GL_TEXTURE_2D,
-                GLES20.GL_TEXTURE_MAG_FILTER,
-                GLES20.GL_LINEAR,
-            )
-            GLES20.glTexParameteri(
-                GLES20.GL_TEXTURE_2D,
-                GLES20.GL_TEXTURE_WRAP_S,
-                GLES20.GL_CLAMP_TO_EDGE,
-            )
-            GLES20.glTexParameteri(
-                GLES20.GL_TEXTURE_2D,
-                GLES20.GL_TEXTURE_WRAP_T,
-                GLES20.GL_CLAMP_TO_EDGE,
-            )
-            GLES20.glTexImage2D(
-                GLES20.GL_TEXTURE_2D,
-                0,
-                GLES20.GL_RGBA,
-                outputWidth,
-                outputHeight,
-                0,
-                GLES20.GL_RGBA,
-                GLES20.GL_UNSIGNED_BYTE,
-                null,
-            )
-        } finally {
-            GLES20.glActiveTexture(previousActiveTexture[0])
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, previousTextureBinding[0])
-        }
-        val previousFramebuffer = IntArray(1)
-        GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, previousFramebuffer, 0)
-        try {
-            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, framebuffer[0])
-            GLES20.glFramebufferTexture2D(
-                GLES20.GL_FRAMEBUFFER,
-                GLES20.GL_COLOR_ATTACHMENT0,
-                GLES20.GL_TEXTURE_2D,
-                outputTexture[0],
-                0,
-            )
-            val status = GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER)
-            check(status == GLES20.GL_FRAMEBUFFER_COMPLETE) {
-                "Optical flow framebuffer is incomplete: 0x${status.toString(16)}"
+            try {
+                GLES20.glGenTextures(1, outputTexture, 0)
+                check(outputTexture[0] != 0) { "Could not allocate optical flow texture" }
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, outputTexture[0])
+                GLES20.glTexParameteri(
+                    GLES20.GL_TEXTURE_2D,
+                    GLES20.GL_TEXTURE_MIN_FILTER,
+                    GLES20.GL_LINEAR,
+                )
+                GLES20.glTexParameteri(
+                    GLES20.GL_TEXTURE_2D,
+                    GLES20.GL_TEXTURE_MAG_FILTER,
+                    GLES20.GL_LINEAR,
+                )
+                GLES20.glTexParameteri(
+                    GLES20.GL_TEXTURE_2D,
+                    GLES20.GL_TEXTURE_WRAP_S,
+                    GLES20.GL_CLAMP_TO_EDGE,
+                )
+                GLES20.glTexParameteri(
+                    GLES20.GL_TEXTURE_2D,
+                    GLES20.GL_TEXTURE_WRAP_T,
+                    GLES20.GL_CLAMP_TO_EDGE,
+                )
+                GLES20.glTexImage2D(
+                    GLES20.GL_TEXTURE_2D,
+                    0,
+                    GLES20.GL_RGBA,
+                    safeWidth,
+                    safeHeight,
+                    0,
+                    GLES20.GL_RGBA,
+                    GLES20.GL_UNSIGNED_BYTE,
+                    null,
+                )
+            } finally {
+                GLES20.glActiveTexture(previousActiveTexture[0])
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, previousTextureBinding[0])
             }
-        } finally {
-            GLES20.glBindFramebuffer(
-                GLES20.GL_FRAMEBUFFER,
-                previousFramebuffer[0],
-            )
+            val previousFramebuffer = IntArray(1)
+            GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, previousFramebuffer, 0)
+            try {
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, framebuffer[0])
+                GLES20.glFramebufferTexture2D(
+                    GLES20.GL_FRAMEBUFFER,
+                    GLES20.GL_COLOR_ATTACHMENT0,
+                    GLES20.GL_TEXTURE_2D,
+                    outputTexture[0],
+                    0,
+                )
+                val status = GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER)
+                check(status == GLES20.GL_FRAMEBUFFER_COMPLETE) {
+                    "Optical flow framebuffer is incomplete: 0x${status.toString(16)}"
+                }
+            } finally {
+                GLES20.glBindFramebuffer(
+                    GLES20.GL_FRAMEBUFFER,
+                    previousFramebuffer[0],
+                )
+            }
+        } catch (error: Exception) {
+            if (outputTexture[0] != 0) GLES20.glDeleteTextures(1, outputTexture, 0)
+            outputTexture[0] = 0
+            outputWidths[level] = 0
+            outputHeights[level] = 0
+            throw error
         }
+        outputWidths[level] = safeWidth
+        outputHeights[level] = safeHeight
     }
 
     private companion object {
