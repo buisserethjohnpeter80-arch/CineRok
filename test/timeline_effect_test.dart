@@ -19,7 +19,7 @@ void main() {
       ]);
     });
 
-    test('registers FX004 and round-trips its controls without changing old stacks', () {
+    test('registers FX004 V2 and round-trips its controls', () {
       final motionBlur =
           CineRokEffectInstance.create(
             CineRokEffectRegistry.motionBlur,
@@ -42,7 +42,8 @@ void main() {
       ).single;
 
       expect(restored.effectId, 'FX004');
-      expect(restored.algorithmVersion, 1);
+      expect(restored.algorithmVersion, 2);
+      expect(restored.parameters['motionSource'], 0);
       expect(restored.parameters['strength'], 145);
       expect(restored.parameters['shutterAngle'], 270);
       expect(restored.parameters['quality'], 2);
@@ -59,6 +60,23 @@ void main() {
       expect(oldEffect.effectId, 'FX002');
       expect(oldEffect.parameters['radius'], 6);
     });
+
+    test(
+      'keeps existing FX004 V1 projects on the legacy camera-shake renderer',
+      () {
+        final oldEffect = CineRokEffectStack.decode(
+          '{"schemaVersion":1,"effects":[{"instanceId":"legacy-fx004","effectId":"FX004","algorithmVersion":1,"parameters":{"strength":100,"shutterAngle":180},"position":0}]}',
+        ).single;
+
+        expect(oldEffect.algorithmVersion, 1);
+        expect(oldEffect.parameters['motionSource'], 0);
+
+        final restored = CineRokEffectStack.decode(
+          CineRokEffectStack.encode([oldEffect]),
+        ).single;
+        expect(restored.algorithmVersion, 1);
+      },
+    );
 
     test('registers ten FX007 profiles and persists each preset selection', () {
       expect(CameraShakePreset.all, hasLength(10));
