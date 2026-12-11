@@ -627,8 +627,11 @@ internal class CineRokOpticalFlowMotionBlurEffect(
 
     private companion object {
         const val TAG = "CineRokOpticalFlow"
-        const val MAX_ANALYSIS_WIDTH = 160
-        const val MAX_ANALYSIS_HEIGHT = 90
+        // Use a square analysis budget so portrait footage gets a useful flow
+        // field too. A 160x90 cap reduced 9:16 clips to roughly 50x90, which
+        // made the motion estimate too coarse for subjects and local motion.
+        const val MAX_ANALYSIS_WIDTH = 256
+        const val MAX_ANALYSIS_HEIGHT = 256
     }
 }
 

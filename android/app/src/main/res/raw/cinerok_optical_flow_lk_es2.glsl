@@ -33,10 +33,13 @@ float windowWeight(int x, int y) {
 void main() {
   vec2 p = vTexSamplingCoord;
   vec2 flow = vec2(0.0);
+  float inheritedConfidence = 0.0;
   if (uHasInitialFlow > 0.5) {
     vec4 initial = texture2D(uInitialFlow, p);
     if (initial.b > 0.025) {
-      flow = (initial.rg - 0.5) * 32.0 * uInitialFlowScale;
+      // RG stores a signed flow range of +/-32 analysis pixels.
+      flow = (initial.rg - 0.5) * 64.0 * uInitialFlowScale;
+      inheritedConfidence = clamp(initial.b, 0.0, 1.0);
     }
   }
 
@@ -111,11 +114,17 @@ void main() {
     if (deltaLength > 3.0) delta *= 3.0 / deltaLength;
     flow += delta;
     float flowLength = length(flow);
-    if (flowLength > 16.0) flow *= 16.0 / flowLength;
+    if (flowLength > 32.0) flow *= 32.0 / flowLength;
   }
 
   if (validStructure < 0.5) {
-    gl_FragColor = vec4(0.5, 0.5, 0.0, 1.0);
+    // Flat or one-dimensional image regions cannot produce a reliable local
+    // Lucas-Kanade update. Keep the interpolated coarser estimate there so
+    // blur does not collapse into thin edge-only streaks or patchy motion.
+    gl_FragColor = vec4(
+        clamp(flow / 64.0 + 0.5, vec2(0.0), vec2(1.0)),
+        inheritedConfidence,
+        1.0);
     return;
   }
 
@@ -148,7 +157,7 @@ void main() {
   float confidence = conditioning * photometricConsistency;
 
   gl_FragColor = vec4(
-      clamp(flow / 32.0 + 0.5, vec2(0.0), vec2(1.0)),
+      clamp(flow / 64.0 + 0.5, vec2(0.0), vec2(1.0)),
       confidence,
       1.0);
 }

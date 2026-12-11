@@ -55,7 +55,8 @@ void main() {
     return;
   }
 
-  vec2 flowAnalysisPixels = (flowSample.rg - 0.5) * 32.0;
+  // Must match the signed +/-32 analysis-pixel encoding from the LK pass.
+  vec2 flowAnalysisPixels = (flowSample.rg - 0.5) * 64.0;
   vec2 flowFramePixels = flowAnalysisPixels * uFrameSize / uAnalysisSize;
   vec2 blurPixels = flowFramePixels * uMotionScale;
   float blurLength = length(blurPixels);
