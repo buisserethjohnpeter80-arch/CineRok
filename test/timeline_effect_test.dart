@@ -8,7 +8,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('CineRok effect registry', () {
-    test('keeps existing effect IDs and registers FX004, FX012 and FX007', () {
+    test('preserves existing IDs and registers FX008', () {
       expect(CineRokEffectRegistry.all.map((effect) => effect.id), [
         'FX001',
         'FX002',
@@ -16,6 +16,7 @@ void main() {
         'FX012',
         'FX007',
         'FX004',
+        'FX008',
       ]);
     });
 
