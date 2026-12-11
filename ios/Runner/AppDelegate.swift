@@ -1267,6 +1267,13 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
           userInfo: [NSLocalizedDescriptionKey: "Motion Blur V1 currently requires the Android video renderer."]
         )
 
+      case "FX008":
+        throw NSError(
+          domain: "CineRokFX008",
+          code: 1,
+          userInfo: [NSLocalizedDescriptionKey: "Echo & Motion Trails currently requires the Android video renderer."]
+        )
+
       default:
         continue
       }

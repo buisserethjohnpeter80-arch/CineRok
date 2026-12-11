@@ -309,6 +309,15 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
         : null;
     return ListView(
       children: [
+        if (effect.effectId == 'FX008' &&
+            defaultTargetPlatform != TargetPlatform.android)
+          const Padding(
+            padding: EdgeInsets.only(bottom: 8),
+            child: Text(
+              'Echo & Motion Trails currently renders on Android only.',
+              style: TextStyle(color: AppColors.secondaryText, fontSize: 11),
+            ),
+          ),
         if (effect.effectId == 'FX003') ...[
           ListTile(
             contentPadding: EdgeInsets.zero,

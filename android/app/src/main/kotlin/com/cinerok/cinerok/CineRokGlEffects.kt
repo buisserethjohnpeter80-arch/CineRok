@@ -636,6 +636,134 @@ internal class CineRokOpticalFlowMotionBlurEffect(
 }
 
 @OptIn(UnstableApi::class)
+internal class CineRokEchoMotionTrailsEffect(
+    private val effectData: AtomicReference<Map<*, *>>,
+    private val timeAt: (Map<*, *>, Long) -> Long,
+) : GlEffect {
+    private var selection = CineRokEchoFrameSelection(
+        fallbackTextureId = 0,
+        textureIds = IntArray(MAX_ECHOES),
+        valid = BooleanArray(MAX_ECHOES),
+    )
+    private var currentInputTextureId = 0
+
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram {
+        val history = try {
+            CineRokEchoFrameHistory(context)
+        } catch (error: Exception) {
+            Log.e(TAG, "Echo history could not initialize; using the sharp frame", error)
+            return passthroughProgram(context, useHdr)
+        } catch (error: LinkageError) {
+            Log.e(TAG, "Echo history could not initialize; using the sharp frame", error)
+            return passthroughProgram(context, useHdr)
+        }
+
+        return try {
+            CineRokShaderProgram(
+                context = context,
+                useHdr = useHdr,
+                fragmentShaderId = R.raw.cinerok_echo_motion_trails_es2,
+                fallbackFragmentShaderId = R.raw.cinerok_passthrough_es2,
+                fallbackEffectName = "Echo & Motion Trails",
+                effectRevision = { effectData.get().hashCode() },
+                onFallbackError = { error ->
+                    Log.e(TAG, "Echo render failed; using the sharp frame", error)
+                },
+                prepareInputFrame = { inputTextureId, presentationTimeUs, width, height ->
+                    currentInputTextureId = inputTextureId
+                    val data = effectData.get()
+                    val parameters = data["parameters"] as? Map<*, *> ?: emptyMap<Any, Any>()
+                    val echoCount = parameter(parameters, "echoCount", 4f, 1f, MAX_ECHOES.toFloat())
+                        .roundToInt()
+                    val startingIntensity = parameter(parameters, "startingIntensity", 55f, 0f, 100f)
+                    val mix = parameter(data, "mix", 1f, 0f, 1f)
+                    val spacingMs = parameter(parameters, "echoSpacingMs", 80f, 20f, 500f)
+                    selection = if (startingIntensity <= 0.0001f || mix <= 0.0001f) {
+                        history.bypass(inputTextureId)
+                    } else {
+                        history.capture(
+                            inputTextureId = inputTextureId,
+                            sourceTimestampUs = presentationTimeUs,
+                            timelineTimestampUs = timeAt(data, presentationTimeUs),
+                            width = width,
+                            height = height,
+                            echoSpacingUs = (spacingMs * 1_000f).toLong(),
+                            echoCount = echoCount,
+                        )
+                    }
+                },
+                releaseEffectResources = { history.release() },
+            ) { program, _, _, _ ->
+                val data = effectData.get()
+                val parameters = data["parameters"] as? Map<*, *> ?: emptyMap<Any, Any>()
+                val validTexture = selection.fallbackTextureId
+                    .takeIf { it != 0 } ?: currentInputTextureId
+                for (index in 0 until MAX_ECHOES) {
+                    val textureId = selection.textureIds.getOrNull(index)
+                        ?.takeIf { selection.valid.getOrNull(index) == true && it != 0 }
+                        ?: validTexture
+                    program.setSamplerTexIdUniform("uEchoSampler$index", textureId, index + 1)
+                    program.setFloatUniform(
+                        "uEchoValid$index",
+                        if (selection.valid.getOrNull(index) == true) 1f else 0f,
+                    )
+                }
+                program.setFloatUniform(
+                    "uEchoCount",
+                    parameter(parameters, "echoCount", 4f, 1f, MAX_ECHOES.toFloat())
+                        .roundToInt().toFloat(),
+                )
+                program.setFloatUniform(
+                    "uStartingIntensity",
+                    parameter(parameters, "startingIntensity", 55f, 0f, 100f) / 100f,
+                )
+                program.setFloatUniform(
+                    "uDecay",
+                    parameter(parameters, "decay", 65f, 0f, 100f) / 100f,
+                )
+                program.setFloatUniform(
+                    "uBlendMode",
+                    parameter(parameters, "blendMode", 0f, 0f, 2f).roundToInt().toFloat(),
+                )
+                program.setFloatUniform("uMix", parameter(data, "mix", 1f, 0f, 1f))
+            }
+        } catch (error: Exception) {
+            runCatching { history.release() }
+            Log.e(TAG, "Echo shader could not initialize; using the sharp frame", error)
+            passthroughProgram(context, useHdr)
+        } catch (error: LinkageError) {
+            runCatching { history.release() }
+            Log.e(TAG, "Echo shader could not initialize; using the sharp frame", error)
+            passthroughProgram(context, useHdr)
+        }
+    }
+
+    override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean = false
+
+    private fun parameter(
+        values: Map<*, *>,
+        key: String,
+        default: Float,
+        minimum: Float,
+        maximum: Float,
+    ): Float = ((values[key] as? Number)?.toFloat() ?: default)
+        .takeIf(Float::isFinite)?.coerceIn(minimum, maximum) ?: default
+
+    private fun passthroughProgram(context: Context, useHdr: Boolean) =
+        CineRokShaderProgram(
+            context,
+            useHdr,
+            R.raw.cinerok_passthrough_es2,
+            fallbackEffectName = "Echo passthrough",
+        ) { _, _, _, _ -> }
+
+    private companion object {
+        const val TAG = "CineRokEcho"
+        const val MAX_ECHOES = 5
+    }
+}
+
+@OptIn(UnstableApi::class)
 internal class CineRokCameraShakeMotionBlurEffect(
     private val shakeData: AtomicReference<Map<*, *>>,
     private val blurData: AtomicReference<Map<*, *>>,

@@ -229,6 +229,14 @@ internal object CineRokEffectFactory {
                         runCatching { onMotionBlurRenderWarning(message) }
                     }
                 }
+                "FX008" -> {
+                    output.add(
+                        CineRokEchoMotionTrailsEffect(
+                            effectData = effectState,
+                            timeAt = ::effectLocalTimeUs,
+                        ),
+                    )
+                }
             }
             effectIndex += 1
         }

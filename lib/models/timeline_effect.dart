@@ -2413,6 +2413,57 @@ class CineRokEffectRegistry {
     ],
   );
 
+  static const echoMotionTrails = EffectDefinition(
+    id: 'FX008',
+    name: 'Echo & Motion Trails',
+    category: 'Motion',
+    algorithmVersion: 1,
+    parameters: [
+      EffectParameterDefinition(
+        key: 'echoCount',
+        label: 'Echoes',
+        minimum: 1,
+        maximum: 5,
+        defaultValue: 4,
+        kind: EffectParameterKind.integer,
+      ),
+      EffectParameterDefinition(
+        key: 'echoSpacingMs',
+        label: 'Echo Time',
+        minimum: 20,
+        maximum: 500,
+        defaultValue: 80,
+        unit: 'ms',
+        kind: EffectParameterKind.integer,
+      ),
+      EffectParameterDefinition(
+        key: 'startingIntensity',
+        label: 'Starting Intensity',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 55,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'decay',
+        label: 'Decay',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 65,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'blendMode',
+        label: 'Blend Mode',
+        minimum: 0,
+        maximum: 2,
+        defaultValue: 0,
+        kind: EffectParameterKind.choice,
+        choices: ['Blend', 'Screen', 'Add'],
+      ),
+    ],
+  );
+
   static const neonGlitchParameters = <String, double>{
     'intensity': 82,
     'frequency': 10,
@@ -2431,6 +2482,7 @@ class CineRokEffectRegistry {
     lensDistortion,
     cameraShake,
     motionBlur,
+    echoMotionTrails,
   ];
 
   static EffectDefinition? byId(String id) =>
