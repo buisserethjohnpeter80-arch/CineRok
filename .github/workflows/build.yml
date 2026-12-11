@@ -45,6 +45,10 @@ jobs:
         run: c++ -std=c++17 -Wall -Wextra -Werror -Iandroid/app/src/main/cpp native_tests/rgb_motion_test.cpp -o /tmp/cinerok-rgb-motion-test && /tmp/cinerok-rgb-motion-test
       - name: Test transform motion blur engine
         run: c++ -std=c++17 -Wall -Wextra -Werror -Iandroid/app/src/main/cpp native_tests/motion_blur_test.cpp -o /tmp/cinerok-motion-blur-test && /tmp/cinerok-motion-blur-test
+      - name: Test temporal frame pair validation
+        run: c++ -std=c++17 -Wall -Wextra -Werror -Iandroid/app/src/main/cpp native_tests/temporal_frame_pair_test.cpp -o /tmp/cinerok-temporal-frame-pair-test && /tmp/cinerok-temporal-frame-pair-test
+      - name: Test optical flow reference solver
+        run: c++ -std=c++17 -Wall -Wextra -Werror -Iandroid/app/src/main/cpp native_tests/optical_flow_reference_test.cpp -o /tmp/cinerok-optical-flow-reference-test && /tmp/cinerok-optical-flow-reference-test
       - run: flutter analyze lib test
       - run: flutter test
       - run: flutter build apk --release

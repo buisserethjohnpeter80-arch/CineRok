@@ -5,11 +5,50 @@
 #include "rgb_motion.h"
 #include "camera_shake.h"
 #include "motion_blur.h"
+#include "temporal_frame_pair.h"
 
 namespace {
 int clampChannel(float value) {
   return std::clamp(static_cast<int>(std::lround(value)), 0, 255);
 }
+
+cinerok::TemporalFrameRef temporalFrameFromArray(JNIEnv* env,
+                                                 jlongArray values) {
+  cinerok::TemporalFrameRef frame;
+  if (values == nullptr || env->GetArrayLength(values) < 8) return frame;
+  std::array<jlong, 8> fields{};
+  env->GetLongArrayRegion(values, 0, static_cast<jsize>(fields.size()),
+                          fields.data());
+  if (env->ExceptionCheck()) return frame;
+  frame.texture_id = static_cast<uint32_t>(std::max<jlong>(0, fields[0]));
+  frame.source_id = static_cast<uint64_t>(fields[1]);
+  frame.clip_id = static_cast<uint64_t>(fields[2]);
+  frame.stream_generation = static_cast<uint64_t>(fields[3]);
+  frame.source_timestamp_us = fields[4];
+  frame.timeline_timestamp_us = fields[5];
+  frame.width = static_cast<int>(std::clamp<jlong>(fields[6], 0, 16384));
+  frame.height = static_cast<int>(std::clamp<jlong>(fields[7], 0, 16384));
+  return frame;
+}
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_cinerok_cinerok_CineRokTemporalFrameProvider_validateTemporalFramePairNative(
+    JNIEnv* env, jobject, jlongArray previous_values, jlongArray current_values,
+    jlong maximum_gap_us) {
+  const auto previous = temporalFrameFromArray(env, previous_values);
+  if (env->ExceptionCheck()) return static_cast<jint>(
+      cinerok::TemporalFrameStatus::InvalidTimestamp);
+  const auto current = temporalFrameFromArray(env, current_values);
+  if (env->ExceptionCheck()) return static_cast<jint>(
+      cinerok::TemporalFrameStatus::InvalidTimestamp);
+
+  cinerok::TemporalFramePairer pairer(maximum_gap_us);
+  const auto first = pairer.push(previous);
+  if (first.status != cinerok::TemporalFrameStatus::AwaitingNeighbor) {
+    return static_cast<jint>(first.status);
+  }
+  return static_cast<jint>(pairer.push(current).status);
 }
 
 extern "C" JNIEXPORT jintArray JNICALL
