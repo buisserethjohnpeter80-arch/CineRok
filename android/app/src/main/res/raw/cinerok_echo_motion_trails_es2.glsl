@@ -66,11 +66,21 @@ vec3 popArt(vec3 source, vec2 pixelPosition) {
 }
 
 float motionVisibility(vec3 current, vec3 previous) {
-  float difference = max(
-      max(abs(current.r - previous.r), abs(current.g - previous.g)),
-      abs(current.b - previous.b)
+  float currentLuma = max(dot(current, vec3(0.299, 0.587, 0.114)), 0.04);
+  float previousLuma = max(dot(previous, vec3(0.299, 0.587, 0.114)), 0.04);
+  vec3 currentChroma = current / currentLuma;
+  vec3 previousChroma = previous / previousLuma;
+  float chromaChange = max(
+      max(abs(currentChroma.r - previousChroma.r),
+          abs(currentChroma.g - previousChroma.g)),
+      abs(currentChroma.b - previousChroma.b)
   );
-  return smoothstep(0.035, 0.18, difference);
+  float relativeLumaChange = abs(currentLuma - previousLuma)
+      / max(currentLuma, previousLuma);
+  // Chroma carries most of the motion signal. The smaller luminance term
+  // keeps grayscale motion visible while reducing exposure flicker response.
+  float motionSignal = max(chromaChange * 0.18, relativeLumaChange * 0.24);
+  return smoothstep(0.055, 0.24, motionSignal);
 }
 
 vec3 styleEcho(vec3 source, float echoIndex, float cyclePhase) {
