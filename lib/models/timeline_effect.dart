@@ -768,6 +768,198 @@ class LensDistortionPreset {
   }
 }
 
+/// FX008 presets define editable temporal after-image starting points.
+class EchoMotionPreset {
+  const EchoMotionPreset({
+    required this.id,
+    required this.name,
+    required this.description,
+    required this.defaults,
+    required this.visibleParameterKeys,
+    required this.legacyVisibleParameterKeys,
+  });
+
+  final String id;
+  final String name;
+  final String description;
+  final Map<String, double> defaults;
+  final List<String> visibleParameterKeys;
+  final List<String> legacyVisibleParameterKeys;
+
+  static const legacyParameterKeys = [
+    'echoCount',
+    'echoSpacingMs',
+    'startingIntensity',
+    'decay',
+    'blendMode',
+  ];
+  static const commonParameterKeys = [
+    ...legacyParameterKeys,
+    'copyScale',
+    'offsetX',
+    'offsetY',
+  ];
+  static const animatedParameterKeys = [
+    ...commonParameterKeys,
+    'motionPath',
+    'motionAmount',
+    'animationCycle',
+    'trailBlur',
+  ];
+
+  static const all = <EchoMotionPreset>[
+    EchoMotionPreset(
+      id: 'ghost_echo',
+      name: 'Ghost Echo',
+      description: 'Soft monochrome after-images with a natural fade.',
+      visibleParameterKeys: animatedParameterKeys,
+      legacyVisibleParameterKeys: legacyParameterKeys,
+      defaults: {
+        'preset': 0,
+        'echoCount': 4,
+        'echoSpacingMs': 80,
+        'startingIntensity': 55,
+        'decay': 65,
+        'blendMode': 0,
+        'rgbOffset': 0,
+        'copyScale': 100,
+        'offsetX': 0,
+        'offsetY': 0,
+        'motionPath': 2,
+        'motionAmount': 20,
+        'animationCycle': 2.8,
+        'trailBlur': 0,
+      },
+    ),
+    EchoMotionPreset(
+      id: 'rgb_echo',
+      name: 'RGB Echo',
+      description: 'Deep, separated color trails with a stronger RGB edge.',
+      visibleParameterKeys: [...animatedParameterKeys, 'rgbOffset'],
+      legacyVisibleParameterKeys: [...legacyParameterKeys, 'rgbOffset'],
+      defaults: {
+        'preset': 1,
+        'echoCount': 4,
+        'echoSpacingMs': 75,
+        'startingIntensity': 72,
+        'decay': 58,
+        'blendMode': 0,
+        'rgbOffset': 4,
+        'spiralRotation': 0,
+        'copyScale': 100,
+        'offsetX': 0,
+        'offsetY': 0,
+        'motionPath': 2,
+        'motionAmount': 38,
+        'animationCycle': 1.8,
+        'trailBlur': 0,
+      },
+    ),
+    EchoMotionPreset(
+      id: 'spiral_echo',
+      name: 'Spiral Echo',
+      description: 'Rotated and expanding echoes create a curved motion trail.',
+      visibleParameterKeys: [...animatedParameterKeys, 'spiralRotation'],
+      legacyVisibleParameterKeys: [...legacyParameterKeys, 'spiralRotation'],
+      defaults: {
+        'preset': 2,
+        'echoCount': 4,
+        'echoSpacingMs': 90,
+        'startingIntensity': 58,
+        'decay': 68,
+        'blendMode': 1,
+        'rgbOffset': 0,
+        'spiralRotation': 16,
+        'copyScale': 128,
+        'offsetX': 0,
+        'offsetY': 0,
+        'motionPath': 4,
+        'motionAmount': 38,
+        'animationCycle': 2.2,
+        'trailBlur': 0,
+      },
+    ),
+    EchoMotionPreset(
+      id: 'extreme_echo',
+      name: 'Extreme Echo',
+      description:
+          'Dense, high-energy trails with controlled highlight buildup.',
+      visibleParameterKeys: animatedParameterKeys,
+      legacyVisibleParameterKeys: legacyParameterKeys,
+      defaults: {
+        'preset': 3,
+        'echoCount': 5,
+        'echoSpacingMs': 55,
+        'startingIntensity': 82,
+        'decay': 82,
+        'blendMode': 1,
+        'rgbOffset': 0,
+        'spiralRotation': 0,
+        'copyScale': 100,
+        'offsetX': 0,
+        'offsetY': 0,
+        'motionPath': 5,
+        'motionAmount': 88,
+        'animationCycle': 0.9,
+        'trailBlur': 0,
+      },
+    ),
+    EchoMotionPreset(
+      id: 'soft_echo',
+      name: 'Soft Echo',
+      description: 'A gentle animated trail with light blur and slow recovery.',
+      visibleParameterKeys: animatedParameterKeys,
+      legacyVisibleParameterKeys: legacyParameterKeys,
+      defaults: {
+        'preset': 4,
+        'echoCount': 3,
+        'echoSpacingMs': 110,
+        'startingIntensity': 38,
+        'decay': 58,
+        'blendMode': 0,
+        'rgbOffset': 0,
+        'copyScale': 100,
+        'offsetX': 0,
+        'offsetY': 0,
+        'motionPath': 0,
+        'motionAmount': 12,
+        'animationCycle': 3.8,
+        'trailBlur': 22,
+      },
+    ),
+    EchoMotionPreset(
+      id: 'liquid_echo',
+      name: 'Liquid Echo',
+      description: 'Fluid colored copies ripple and blend as they travel.',
+      visibleParameterKeys: [...animatedParameterKeys, 'liquidFlow'],
+      legacyVisibleParameterKeys: legacyParameterKeys,
+      defaults: {
+        'preset': 5,
+        'echoCount': 4,
+        'echoSpacingMs': 85,
+        'startingIntensity': 54,
+        'decay': 72,
+        'blendMode': 0,
+        'rgbOffset': 0,
+        'copyScale': 112,
+        'offsetX': 0,
+        'offsetY': 0,
+        'motionPath': 3,
+        'motionAmount': 44,
+        'animationCycle': 2.6,
+        'trailBlur': 24,
+        'liquidFlow': 62,
+      },
+    ),
+  ];
+
+  static EchoMotionPreset fromIndex(double? value) =>
+      all[(value ?? 0).round().clamp(0, all.length - 1)];
+
+  static EchoMotionPreset fromId(String? id) =>
+      all.firstWhere((preset) => preset.id == id, orElse: () => all.first);
+}
+
 /// FX007 profiles share one deterministic camera-transform renderer. Preset
 /// changes seed the controls with distinct starting values; users can still
 /// tune every exposed motion channel afterward.
@@ -1054,6 +1246,7 @@ class EffectParameterDefinition {
     this.kind = EffectParameterKind.number,
     this.unit = '',
     this.choices = const [],
+    this.description,
   });
 
   final String key;
@@ -1064,6 +1257,7 @@ class EffectParameterDefinition {
   final EffectParameterKind kind;
   final String unit;
   final List<String> choices;
+  final String? description;
 }
 
 class EffectDefinition {
@@ -1093,7 +1287,7 @@ class CineRokEffectRegistry {
     id: 'FX001',
     name: 'RGB Split',
     category: 'Distortion',
-    algorithmVersion: 2,
+    algorithmVersion: 3,
     parameters: [
       EffectParameterDefinition(
         key: 'mode',
@@ -2417,40 +2611,61 @@ class CineRokEffectRegistry {
     id: 'FX008',
     name: 'Echo & Motion Trails',
     category: 'Motion',
-    algorithmVersion: 1,
+    algorithmVersion: 4,
     parameters: [
       EffectParameterDefinition(
+        key: 'preset',
+        label: 'Look',
+        minimum: 0,
+        maximum: 5,
+        defaultValue: 0,
+        kind: EffectParameterKind.choice,
+        choices: [
+          'Ghost Echo',
+          'RGB Echo',
+          'Spiral Echo',
+          'Extreme Echo',
+          'Soft Echo',
+          'Liquid Echo',
+        ],
+      ),
+      EffectParameterDefinition(
         key: 'echoCount',
-        label: 'Echoes',
+        label: 'Trail Copies',
         minimum: 1,
         maximum: 5,
         defaultValue: 4,
         kind: EffectParameterKind.integer,
+        description: 'How many earlier frames appear behind the current frame.',
       ),
       EffectParameterDefinition(
         key: 'echoSpacingMs',
-        label: 'Echo Time',
+        label: 'Time Between Copies',
         minimum: 20,
         maximum: 500,
         defaultValue: 80,
         unit: 'ms',
         kind: EffectParameterKind.integer,
+        description:
+            'Larger delays spread the trail farther across the motion.',
       ),
       EffectParameterDefinition(
         key: 'startingIntensity',
-        label: 'Starting Intensity',
+        label: 'First Copy Strength',
         minimum: 0,
         maximum: 100,
         defaultValue: 55,
         unit: '%',
+        description: 'Strength of the nearest earlier frame in the trail.',
       ),
       EffectParameterDefinition(
         key: 'decay',
-        label: 'Decay',
+        label: 'Trail Persistence',
         minimum: 0,
         maximum: 100,
         defaultValue: 65,
         unit: '%',
+        description: 'Higher values keep older copies visible for longer.',
       ),
       EffectParameterDefinition(
         key: 'blendMode',
@@ -2460,6 +2675,110 @@ class CineRokEffectRegistry {
         defaultValue: 0,
         kind: EffectParameterKind.choice,
         choices: ['Blend', 'Screen', 'Add'],
+        description:
+            'Blend averages colors; Screen brightens; Add boosts highlights.',
+      ),
+      EffectParameterDefinition(
+        key: 'rgbOffset',
+        label: 'Color Separation',
+        minimum: 0,
+        maximum: 5,
+        defaultValue: 0,
+        unit: '%',
+        description: 'Moves RGB trail copies apart horizontally for stronger color edges.',
+      ),
+      EffectParameterDefinition(
+        key: 'copyScale',
+        label: 'Oldest Copy Scale',
+        minimum: 50,
+        maximum: 200,
+        defaultValue: 100,
+        unit: '%',
+        description:
+            'Scales the oldest copy; newer copies step gradually toward 100%.',
+      ),
+      EffectParameterDefinition(
+        key: 'offsetX',
+        label: 'Horizontal Offset',
+        minimum: -100,
+        maximum: 100,
+        defaultValue: 0,
+        unit: '%',
+        description: 'Sets the oldest copy shift across the frame; 0% keeps copies aligned.',
+      ),
+      EffectParameterDefinition(
+        key: 'offsetY',
+        label: 'Vertical Offset',
+        minimum: -100,
+        maximum: 100,
+        defaultValue: 0,
+        unit: '%',
+        description:
+            'Sets the oldest copy shift up or down; 0% keeps copies aligned.',
+      ),
+      EffectParameterDefinition(
+        key: 'spiralRotation',
+        label: 'Rotation per Copy',
+        minimum: -45,
+        maximum: 45,
+        defaultValue: 0,
+        unit: '\u00B0',
+        description: 'Adds this much rotation to each successive trail copy.',
+      ),
+      EffectParameterDefinition(
+        key: 'motionPath',
+        label: 'Motion Path',
+        minimum: 0,
+        maximum: 5,
+        defaultValue: 2,
+        kind: EffectParameterKind.choice,
+        choices: [
+          'Horizontal',
+          'Vertical',
+          'Diagonal',
+          'Radial',
+          'Spiral',
+          'Multidirectional',
+        ],
+        description: 'Choose the direction the echo copies travel.',
+      ),
+      EffectParameterDefinition(
+        key: 'motionAmount',
+        label: 'Motion Amount',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 20,
+        unit: '%',
+        description: 'Sets how far copies drift from the original image.',
+      ),
+      EffectParameterDefinition(
+        key: 'animationCycle',
+        label: 'Animation Cycle',
+        minimum: 0.5,
+        maximum: 8,
+        defaultValue: 2.8,
+        unit: 's',
+        description:
+            'Controls the time for a smooth movement and return cycle.',
+      ),
+      EffectParameterDefinition(
+        key: 'trailBlur',
+        label: 'Trail Blur',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 12,
+        unit: '%',
+        description: 'Adds a short directional smear to each moving copy.',
+      ),
+      EffectParameterDefinition(
+        key: 'liquidFlow',
+        label: 'Liquid Flow',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 62,
+        unit: '%',
+        description:
+            'Controls the smooth ripple applied to Liquid Echo copies.',
       ),
     ],
   );
@@ -2630,6 +2949,18 @@ class CineRokEffectInstance {
         position: position,
       );
     }
+    if (definition.id == 'FX008') {
+      final preset = EchoMotionPreset.all.first;
+      return CineRokEffectInstance(
+        instanceId: '${definition.id}_${DateTime.now().microsecondsSinceEpoch}',
+        effectId: definition.id,
+        algorithmVersion: definition.algorithmVersion,
+        presetId: preset.id,
+        presetVersion: 1,
+        parameters: {...definition.defaultParameters, ...preset.defaults},
+        position: position,
+      );
+    }
     return CineRokEffectInstance(
       instanceId: '${definition.id}_${DateTime.now().microsecondsSinceEpoch}',
       effectId: definition.id,
@@ -2663,10 +2994,18 @@ class CineRokEffectInstance {
                   map['presetId'] is String ? map['presetId']! as String : null,
                 )
         : null;
+    final echoPreset = id == 'FX008'
+        ? savedParameters.containsKey('preset')
+              ? EchoMotionPreset.fromIndex(savedParameters['preset'])
+              : EchoMotionPreset.fromId(
+                  map['presetId'] is String ? map['presetId']! as String : null,
+                )
+        : null;
     final parameters = <String, double>{
       ...?definition?.defaultParameters,
       if (lensPreset != null) ...lensPreset.defaults,
       if (cameraPreset != null) ...cameraPreset.defaults,
+      if (echoPreset != null) ...echoPreset.defaults,
       ...savedParameters,
     };
     if (definition != null) {
@@ -2701,6 +3040,8 @@ class CineRokEffectInstance {
           ? lensPreset?.id
           : id == 'FX007'
           ? cameraPreset?.id
+          : id == 'FX008'
+          ? echoPreset?.id
           : map['presetId'] is String
           ? map['presetId']! as String
           : inferredPreset?.id ??
@@ -2709,13 +3050,14 @@ class CineRokEffectInstance {
       // resetting a preset explicitly upgrades the effect to the current one.
       presetVersion: presetVersionFor(map),
       // Versioned renderers keep the appearance recorded by existing projects.
-      // New FX007 instances use V2, but old versionless FX007 maps remain V1.
+      // FX007 and FX008 preserve old versions until the user selects a preset.
       algorithmVersion:
           id == 'FX001' ||
               id == 'FX003' ||
               id == 'FX004' ||
               id == 'FX012' ||
-              id == 'FX007'
+              id == 'FX007' ||
+              id == 'FX008'
           ? storedAlgorithmVersion
           : math
                 .max(storedAlgorithmVersion, definition?.algorithmVersion ?? 1)

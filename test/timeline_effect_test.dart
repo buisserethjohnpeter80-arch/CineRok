@@ -20,6 +20,89 @@ void main() {
       ]);
     });
 
+    test(
+      'registers six stable FX008 presets and persists their V4 controls',
+      () {
+        const expectedIds = [
+          'ghost_echo',
+          'rgb_echo',
+          'spiral_echo',
+          'extreme_echo',
+          'soft_echo',
+          'liquid_echo',
+        ];
+        final definition = CineRokEffectRegistry.echoMotionTrails;
+        expect(definition.algorithmVersion, 4);
+        expect(EchoMotionPreset.all.map((preset) => preset.id), expectedIds);
+        expect(
+          definition.parameters
+              .singleWhere((parameter) => parameter.key == 'preset')
+              .choices,
+          [
+            'Ghost Echo',
+            'RGB Echo',
+            'Spiral Echo',
+            'Extreme Echo',
+            'Soft Echo',
+            'Liquid Echo',
+          ],
+        );
+
+        final initial = CineRokEffectInstance.create(definition, 2);
+        expect(initial.algorithmVersion, 4);
+        for (var index = 0; index < EchoMotionPreset.all.length; index++) {
+          final preset = EchoMotionPreset.all[index];
+          final configured = initial.copyWith(
+            algorithmVersion: 4,
+            presetId: preset.id,
+            parameters: {...definition.defaultParameters, ...preset.defaults},
+          );
+          final restored = CineRokEffectInstance.fromMap(configured.toMap());
+          expect(restored.presetId, preset.id);
+          expect(restored.parameters['preset'], index);
+          expect(
+            restored.parameters['motionPath'],
+            preset.defaults['motionPath'],
+          );
+          expect(
+            restored.parameters['animationCycle'],
+            preset.defaults['animationCycle'],
+          );
+          expect(restored.algorithmVersion, 4);
+          expect(restored.position, 2);
+        }
+      },
+    );
+
+    test('keeps saved FX008 V1 to V3 renderer versions on load and save', () {
+      for (final version in [1, 2, 3]) {
+        final legacy = CineRokEffectInstance.fromMap({
+          'instanceId': 'legacy-fx008-v$version',
+          'effectId': 'FX008',
+          'algorithmVersion': version,
+          'presetId': 'spiral_echo',
+          'parameters': {
+            'preset': 2,
+            'echoCount': 4,
+            'echoSpacingMs': 90,
+            'startingIntensity': 58,
+            'decay': 68,
+            'blendMode': 1,
+            'spiralRotation': 16,
+          },
+          'position': 0,
+        });
+        expect(legacy.algorithmVersion, version);
+        expect(legacy.presetId, 'spiral_echo');
+
+        final restored = CineRokEffectInstance.fromMap(legacy.toMap());
+        expect(restored.algorithmVersion, version);
+        expect(restored.parameters['preset'], 2);
+        expect(restored.parameters['echoCount'], 4);
+        expect(restored.parameters['spiralRotation'], 16);
+      }
+    });
+
     test('registers FX004 V2 and round-trips its controls', () {
       final motionBlur =
           CineRokEffectInstance.create(

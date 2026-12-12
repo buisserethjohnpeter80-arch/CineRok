@@ -304,6 +304,9 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
     if (effect.effectId == 'FX004') {
       return _motionBlurSettings(effect, definition);
     }
+    if (effect.effectId == 'FX008') {
+      return _echoMotionSettings(effect, definition);
+    }
     final rgbMode = effect.effectId == 'FX001'
         ? RGBModePreset.fromIndex(effect.parameters['mode'])
         : null;
@@ -358,6 +361,105 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
           style: const TextStyle(color: AppColors.secondaryText, fontSize: 11),
         ),
       ],
+    );
+  }
+
+  Widget _echoMotionSettings(
+    CineRokEffectInstance effect,
+    EffectDefinition definition,
+  ) {
+    final byKey = {
+      for (final parameter in definition.parameters) parameter.key: parameter,
+    };
+    final preset = EchoMotionPreset.fromIndex(effect.parameters['preset']);
+    final hasCurrentPreset = effect.algorithmVersion >= 2;
+    final visibleParameterKeys = effect.algorithmVersion >= 4
+        ? preset.visibleParameterKeys
+        : hasCurrentPreset
+        ? preset.legacyVisibleParameterKeys
+        : EchoMotionPreset.legacyParameterKeys;
+    return ListView(
+      children: [
+        if (defaultTargetPlatform != TargetPlatform.android)
+          const Padding(
+            padding: EdgeInsets.only(bottom: 8),
+            child: Text(
+              'Echo & Motion Trails currently renders on Android only.',
+              style: TextStyle(color: AppColors.secondaryText, fontSize: 11),
+            ),
+          ),
+        const Text('Presets'),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            for (final item in EchoMotionPreset.all)
+              ChoiceChip(
+                avatar: Icon(switch (item.id) {
+                  'rgb_echo' => Icons.color_lens_outlined,
+                  'spiral_echo' => Icons.all_inclusive,
+                  'extreme_echo' => Icons.flash_on,
+                  'soft_echo' => Icons.blur_on,
+                  'liquid_echo' => Icons.water_drop,
+                  _ => Icons.blur_on,
+                }, size: 17),
+                label: Text(item.name),
+                selected: hasCurrentPreset && item.id == preset.id,
+                onSelected: (_) => _updateEchoMotionPreset(effect, item),
+              ),
+          ],
+        ),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Text(
+            hasCurrentPreset ? preset.description : 'Original Echo look is preserved. Select a preset to use the new renderer.',
+            style: const TextStyle(
+              color: AppColors.secondaryText,
+              fontSize: 11,
+            ),
+          ),
+        ),
+        for (final key in visibleParameterKeys)
+          if (byKey.containsKey(key)) _parameterControl(effect, byKey[key]!),
+        _slider(
+          title: 'Overall Effect Mix',
+          value: effect.mix,
+          minimum: 0,
+          maximum: 1,
+          divisions: 100,
+          suffix: '%',
+          displayValue: '${(effect.mix * 100).round()}%',
+          onChanged: (value) => _update(effect.copyWith(mix: value)),
+        ),
+        const Padding(
+          padding: EdgeInsets.only(left: 12, right: 12, bottom: 8),
+          child: Text(
+            'Balances the complete trail against the original frame.',
+            style: TextStyle(color: AppColors.secondaryText, fontSize: 11),
+          ),
+        ),
+      ],
+    );
+  }
+
+  void _updateEchoMotionPreset(
+    CineRokEffectInstance effect,
+    EchoMotionPreset preset,
+  ) {
+    final parameters = <String, double>{
+      ...CineRokEffectRegistry.echoMotionTrails.defaultParameters,
+      ...preset.defaults,
+    };
+    _update(
+      effect.copyWith(
+        algorithmVersion:
+            CineRokEffectRegistry.echoMotionTrails.algorithmVersion,
+        presetId: preset.id,
+        presetVersion: 1,
+        parameters: parameters,
+        enabled: true,
+      ),
     );
   }
 
@@ -1035,7 +1137,9 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
                           : 'Dynamic · follows clip time')
                     : 'Static preset',
               )
-            : null,
+            : parameter.description == null
+            ? null
+            : Text(parameter.description!),
         trailing: DropdownButton<double>(
           value: index.toDouble(),
           items: [
@@ -1080,7 +1184,7 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
         ),
       );
     }
-    return _slider(
+    final slider = _slider(
       title: parameter.label,
       value: value,
       minimum: parameter.minimum,
@@ -1104,6 +1208,23 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
               parameter.key == 'speed'
           ? '${(value * 100).round()}%'
           : null,
+    );
+    if (parameter.description == null) return slider;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        slider,
+        Padding(
+          padding: const EdgeInsets.only(left: 12, right: 12, bottom: 8),
+          child: Text(
+            parameter.description!,
+            style: const TextStyle(
+              color: AppColors.secondaryText,
+              fontSize: 11,
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -1381,6 +1502,7 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
       updated = updated.copyWith(presetId: preset.id, presetVersion: 1);
     }
     if (updated.effectId != 'FX007' &&
+        updated.effectId != 'FX008' &&
         definition != null &&
         updated.algorithmVersion < definition.algorithmVersion) {
       updated = updated.copyWith(algorithmVersion: definition.algorithmVersion);

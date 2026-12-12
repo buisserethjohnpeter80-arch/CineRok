@@ -646,6 +646,8 @@ internal class CineRokEchoMotionTrailsEffect(
         valid = BooleanArray(MAX_ECHOES),
     )
     private var currentInputTextureId = 0
+    private val echoTransformOutputs = Array(MAX_ECHOES) { FloatArray(4) }
+    private val echoShapeOutputs = Array(MAX_ECHOES) { FloatArray(4) }
 
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram {
         val history = try {
@@ -693,11 +695,30 @@ internal class CineRokEchoMotionTrailsEffect(
                     }
                 },
                 releaseEffectResources = { history.release() },
-            ) { program, _, _, _ ->
+            ) { program, presentationTimeUs, _, _ ->
                 val data = effectData.get()
                 val parameters = data["parameters"] as? Map<*, *> ?: emptyMap<Any, Any>()
+                val algorithmVersion = ((data["algorithmVersion"] as? Number)?.toFloat() ?: 1f)
+                    .takeIf(Float::isFinite)?.coerceAtLeast(1f) ?: 1f
+                val animationCycle = parameter(parameters, "animationCycle", 2.8f, 0.5f, 8f)
+                val timelineUs = timeAt(data, presentationTimeUs).coerceAtLeast(0L)
+                val cycleUs = (animationCycle * 1_000_000f).toLong().coerceAtLeast(1L)
+                val echoCount = parameter(
+                    parameters, "echoCount", 4f, 1f, MAX_ECHOES.toFloat(),
+                ).roundToInt()
+                val motionPath = parameter(parameters, "motionPath", 2f, 0f, 5f)
+                    .roundToInt()
+                val motionAmount = parameter(parameters, "motionAmount", 20f, 0f, 100f) / 100f
+                val copyScale = parameter(parameters, "copyScale", 100f, 50f, 200f) / 100f
+                val offsetX = parameter(parameters, "offsetX", 0f, -100f, 100f) / 100f
+                val offsetY = parameter(parameters, "offsetY", 0f, -100f, 100f) / 100f
+                val spiralRotation = parameter(parameters, "spiralRotation", 0f, -45f, 45f)
+                val echoStyle = parameter(parameters, "preset", 0f, 0f, 5f).roundToInt()
+                val cyclePhase = (timelineUs % cycleUs).toDouble() / cycleUs
                 val validTexture = selection.fallbackTextureId
                     .takeIf { it != 0 } ?: currentInputTextureId
+                val animatedRenderer = algorithmVersion >= 4f && validTexture != 0
+                program.setFloatUniform("uEchoBasePhase", cyclePhase.toFloat())
                 for (index in 0 until MAX_ECHOES) {
                     val textureId = selection.textureIds.getOrNull(index)
                         ?.takeIf { selection.valid.getOrNull(index) == true && it != 0 }
@@ -705,13 +726,30 @@ internal class CineRokEchoMotionTrailsEffect(
                     program.setSamplerTexIdUniform("uEchoSampler$index", textureId, index + 1)
                     program.setFloatUniform(
                         "uEchoValid$index",
-                        if (selection.valid.getOrNull(index) == true) 1f else 0f,
+                        if (selection.valid.getOrNull(index) == true || animatedRenderer) 1f else 0f,
                     )
+                    fillAnimatedEchoTransform(
+                        index = index,
+                        echoCount = echoCount,
+                        cyclePhase = cyclePhase,
+                        motionPath = motionPath,
+                        motionAmount = motionAmount,
+                        copyScale = copyScale,
+                        offsetX = offsetX,
+                        offsetY = offsetY,
+                        spiralRotation = spiralRotation,
+                        echoStyle = echoStyle,
+                        transform = echoTransformOutputs[index],
+                        shape = echoShapeOutputs[index],
+                    )
+                    program.setFloatsUniform(
+                        "uEchoTransform$index", echoTransformOutputs[index],
+                    )
+                    program.setFloatsUniform("uEchoShape$index", echoShapeOutputs[index])
                 }
                 program.setFloatUniform(
                     "uEchoCount",
-                    parameter(parameters, "echoCount", 4f, 1f, MAX_ECHOES.toFloat())
-                        .roundToInt().toFloat(),
+                    echoCount.toFloat(),
                 )
                 program.setFloatUniform(
                     "uStartingIntensity",
@@ -724,6 +762,31 @@ internal class CineRokEchoMotionTrailsEffect(
                 program.setFloatUniform(
                     "uBlendMode",
                     parameter(parameters, "blendMode", 0f, 0f, 2f).roundToInt().toFloat(),
+                )
+                program.setFloatUniform(
+                    "uEchoStyle",
+                    echoStyle.toFloat(),
+                )
+                program.setFloatUniform("uAlgorithmVersion", algorithmVersion)
+                program.setFloatUniform(
+                    "uRgbOffset",
+                    parameter(parameters, "rgbOffset", 0f, 0f, 5f) / 100f,
+                )
+                program.setFloatUniform(
+                    "uSpiralRotation",
+                    parameter(parameters, "spiralRotation", 0f, -45f, 45f),
+                )
+                program.setFloatUniform(
+                    "uSpiralSpread",
+                    parameter(parameters, "spiralSpread", 0f, 0f, 8f),
+                )
+                program.setFloatUniform(
+                    "uTrailBlur",
+                    parameter(parameters, "trailBlur", 0f, 0f, 100f) / 100f,
+                )
+                program.setFloatUniform(
+                    "uLiquidFlow",
+                    parameter(parameters, "liquidFlow", 0f, 0f, 100f) / 100f,
                 )
                 program.setFloatUniform("uMix", parameter(data, "mix", 1f, 0f, 1f))
             }
@@ -748,6 +811,108 @@ internal class CineRokEchoMotionTrailsEffect(
         maximum: Float,
     ): Float = ((values[key] as? Number)?.toFloat() ?: default)
         .takeIf(Float::isFinite)?.coerceIn(minimum, maximum) ?: default
+
+    private fun fillAnimatedEchoTransform(
+        index: Int,
+        echoCount: Int,
+        cyclePhase: Double,
+        motionPath: Int,
+        motionAmount: Float,
+        copyScale: Float,
+        offsetX: Float,
+        offsetY: Float,
+        spiralRotation: Float,
+        echoStyle: Int,
+        transform: FloatArray,
+        shape: FloatArray,
+    ) {
+        val age = ((index + 1f) / echoCount.coerceAtLeast(1)).coerceIn(0f, 1f)
+        val ageValue = age.toDouble()
+        val amount = motionAmount.toDouble()
+        val phase01 = (cyclePhase + index * 0.173).let { it - floor(it) }
+        val phase = phase01 * 2.0 * PI
+        val wave = sin(phase)
+        val pulse = 0.5 - 0.5 * cos(phase)
+        var travelX = 0.0
+        var travelY = 0.0
+        when (motionPath.coerceIn(0, 5)) {
+            0 -> travelX = wave * amount * 0.085 * ageValue
+            1 -> travelY = wave * amount * 0.085 * ageValue
+            2 -> {
+                travelX = wave * amount * 0.052 * ageValue
+                travelY = wave * amount * 0.052 * ageValue
+            }
+            3 -> {
+                val radius = amount * 0.083 * pulse * ageValue
+                travelX = cos(phase) * radius
+                travelY = sin(phase) * radius
+            }
+            4 -> {
+                val radius = amount * 0.082 * pulse * ageValue
+                val angle = phase + ageValue * 2.2
+                travelX = cos(angle) * radius
+                travelY = sin(angle) * radius
+            }
+            else -> {
+                travelX = (sin(phase * 1.13 + index.toDouble()) * 0.06 +
+                    cos(phase * 0.47)) * amount * ageValue * pulse
+                travelY = (sin(phase * 1.71 + index.toDouble() * 0.63) * 0.055 +
+                    cos(phase * 0.59)) * amount * ageValue * pulse
+            }
+        }
+        travelX += offsetX.coerceIn(-1f, 1f).toDouble() * 0.18 * ageValue * pulse
+        travelY += offsetY.coerceIn(-1f, 1f).toDouble() * 0.18 * ageValue * pulse
+
+        val targetScale = 1.0 + (copyScale.coerceIn(0.5f, 2f).toDouble() - 1.0) * ageValue
+        val animatedScale = 1.0 + (targetScale - 1.0) * pulse + amount * 0.035 * wave
+        var rotation = Math.toRadians(spiralRotation.toDouble() * index.toDouble()) * pulse
+        if (motionPath == 4) rotation += ageValue * (0.35 + pulse * 0.35) * pulse
+        if (echoStyle == 2) rotation += ageValue * (0.2 + pulse * 0.3) * pulse
+        if (motionPath != 4 && echoStyle != 2) {
+            rotation += amount * 0.10 * wave * ageValue
+        }
+
+        transform[0] = travelX.toFloat()
+        transform[1] = travelY.toFloat()
+        transform[2] = cos(rotation).toFloat()
+        transform[3] = sin(rotation).toFloat()
+        shape[0] = (1.0 / animatedScale.coerceAtLeast(0.5)).toFloat()
+        val attack = smoothStep(0.0, 0.16, phase01)
+        val recovery = 1.0 - smoothStep(0.82, 1.0, phase01)
+        shape[1] = (attack * recovery).toFloat()
+        when (motionPath) {
+            0 -> {
+                shape[2] = cos(phase).toFloat()
+                shape[3] = 0f
+            }
+            1 -> {
+                shape[2] = 0f
+                shape[3] = cos(phase).toFloat()
+            }
+            2 -> {
+                val directionSign = if (cos(phase) < 0.0) -1f else 1f
+                shape[2] = 0.70710678f * directionSign
+                shape[3] = 0.70710678f * directionSign
+            }
+            3 -> {
+                shape[2] = -sin(phase).toFloat()
+                shape[3] = cos(phase).toFloat()
+            }
+            4 -> {
+                shape[2] = -sin(phase * 1.35).toFloat()
+                shape[3] = cos(phase * 1.35).toFloat()
+            }
+            else -> {
+                shape[2] = (cos(phase * 1.13) * 0.70710678).toFloat()
+                shape[3] = (sin(phase * 1.71) * 0.70710678).toFloat()
+            }
+        }
+    }
+
+    private fun smoothStep(edge0: Double, edge1: Double, value: Double): Double {
+        val normalized = ((value - edge0) / (edge1 - edge0)).coerceIn(0.0, 1.0)
+        return normalized * normalized * (3.0 - 2.0 * normalized)
+    }
 
     private fun passthroughProgram(context: Context, useHdr: Boolean) =
         CineRokShaderProgram(

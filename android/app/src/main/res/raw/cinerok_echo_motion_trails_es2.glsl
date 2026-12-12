@@ -20,8 +20,137 @@ uniform float uEchoCount;
 uniform float uStartingIntensity;
 uniform float uDecay;
 uniform float uBlendMode;
+uniform float uEchoStyle;
+uniform float uAlgorithmVersion;
+uniform float uRgbOffset;
+uniform float uSpiralRotation;
+uniform float uSpiralSpread;
+uniform float uTrailBlur;
+uniform float uLiquidFlow;
+uniform vec4 uEchoTransform0;
+uniform vec4 uEchoTransform1;
+uniform vec4 uEchoTransform2;
+uniform vec4 uEchoTransform3;
+uniform vec4 uEchoTransform4;
+uniform vec4 uEchoShape0;
+uniform vec4 uEchoShape1;
+uniform vec4 uEchoShape2;
+uniform vec4 uEchoShape3;
+uniform vec4 uEchoShape4;
+uniform float uEchoBasePhase;
 uniform float uMix;
 varying vec2 vTexSamplingCoord;
+
+vec3 styleEcho(vec3 source, float echoIndex, float cyclePhase) {
+  if (uAlgorithmVersion < 1.5) return source;
+
+  float luminance = dot(source, vec3(0.299, 0.587, 0.114));
+  if (uEchoStyle < 0.5) return vec3(luminance);
+
+  if (uEchoStyle < 1.5) {
+    if (uAlgorithmVersion < 2.5) {
+      if (echoIndex < 0.5) return luminance * vec3(1.0, 0.12, 0.05);
+      if (echoIndex < 1.5) return luminance * vec3(0.12, 1.0, 0.18);
+      if (echoIndex < 2.5) return luminance * vec3(0.08, 0.28, 1.0);
+      if (echoIndex < 3.5) return luminance * vec3(1.0, 0.08, 0.72);
+      return luminance * vec3(0.08, 0.88, 1.0);
+    }
+    // Keep each trail strongly chromatic and compress its peak brightness so
+    // overlapping RGB copies do not wash into pale highlights.
+    float rgbPulse = uAlgorithmVersion >= 4.0
+        ? 0.78 + 0.22 * (0.5 + 0.5 * cos(cyclePhase))
+        : 1.0;
+    float rgbLevel = min(luminance * 0.86 * rgbPulse, 0.86);
+    if (echoIndex < 0.5) return rgbLevel * vec3(1.0, 0.015, 0.006);
+    if (echoIndex < 1.5) return rgbLevel * vec3(0.012, 1.0, 0.018);
+    if (echoIndex < 2.5) return rgbLevel * vec3(0.008, 0.035, 1.0);
+    if (echoIndex < 3.5) return rgbLevel * vec3(1.0, 0.008, 0.68);
+    return rgbLevel * vec3(0.006, 0.78, 1.0);
+  }
+  if (uEchoStyle < 2.5) {
+    return mix(source, luminance * vec3(0.55, 0.78, 1.0), 0.42);
+  }
+  if (uAlgorithmVersion >= 4.0 && uEchoStyle >= 3.5 && uEchoStyle < 4.5) {
+    return mix(source, luminance * vec3(0.82, 0.9, 1.0), 0.18);
+  }
+  if (uAlgorithmVersion >= 4.0 && uEchoStyle >= 4.5) {
+    return mix(source, luminance * vec3(0.5, 0.82, 0.9), 0.16);
+  }
+  // Extreme Echo keeps source color; its stronger trail comes from the
+  // preset's denser, brighter, screen-blended temporal samples.
+  return source;
+}
+
+vec2 transformEchoUvLegacy(vec2 uv, float echoIndex) {
+  if (uAlgorithmVersion < 2.5 || uEchoStyle < 1.5 || uEchoStyle >= 2.5) {
+    return uv;
+  }
+
+  float age = echoIndex + 1.0;
+  float angle = radians(uSpiralRotation * age);
+  float scale = 1.0 + clamp(uSpiralSpread, 0.0, 8.0) * 0.01 * age;
+  vec2 centered = (uv - vec2(0.5)) / scale;
+  float cosine = cos(angle);
+  float sine = sin(angle);
+  vec2 source = vec2(
+      cosine * centered.x + sine * centered.y,
+      -sine * centered.x + cosine * centered.y
+  );
+  return clamp(source + vec2(0.5), vec2(0.0), vec2(1.0));
+}
+
+float echoPhase(float echoIndex) {
+  return fract(uEchoBasePhase + echoIndex * 0.173) * 6.28318530718;
+}
+
+vec3 transformEchoUvV4(
+    vec2 uv,
+    float echoIndex,
+    float count,
+    vec4 echoTransform,
+    vec4 echoShape,
+    float phase
+) {
+  float age = clamp((echoIndex + 1.0) / max(count, 1.0), 0.0, 1.0);
+  vec2 centered = uv - vec2(0.5) - echoTransform.xy;
+  vec2 rotated = vec2(
+      echoTransform.z * centered.x + echoTransform.w * centered.y,
+      -echoTransform.w * centered.x + echoTransform.z * centered.y
+  );
+  vec2 sourceUv = rotated * echoShape.x + vec2(0.5);
+
+  if (uEchoStyle > 4.5 && uLiquidFlow > 0.0001) {
+    float flow = clamp(uLiquidFlow, 0.0, 1.0) * age * 0.014;
+    sourceUv.x += sin(uv.y * 18.8496 + phase) * flow;
+    sourceUv.y += cos(uv.x * 12.5664 - phase * 0.8) * flow * 0.7;
+  }
+  float coverageX = smoothstep(-0.006, 0.0, sourceUv.x)
+      * (1.0 - smoothstep(1.0, 1.006, sourceUv.x));
+  float coverageY = smoothstep(-0.006, 0.0, sourceUv.y)
+      * (1.0 - smoothstep(1.0, 1.006, sourceUv.y));
+  return vec3(clamp(sourceUv, vec2(0.0), vec2(1.0)), coverageX * coverageY);
+}
+
+vec3 getEchoCoordinates(
+    vec2 uv,
+    float echoIndex,
+    float count,
+    vec4 echoTransform,
+    vec4 echoShape,
+    float phase
+) {
+  if (uAlgorithmVersion >= 4.0) {
+    return transformEchoUvV4(uv, echoIndex, count, echoTransform, echoShape, phase);
+  }
+  return vec3(transformEchoUvLegacy(uv, echoIndex), 1.0);
+}
+
+vec3 softenEchoSample(vec3 centerSample, vec3 smearSample, float echoIndex) {
+  if (uAlgorithmVersion < 4.0 || uTrailBlur <= 0.0001) return centerSample;
+  float age = clamp((echoIndex + 1.0) / max(uEchoCount, 1.0), 0.0, 1.0);
+  float blurMix = clamp(uTrailBlur, 0.0, 1.0) * (0.12 + age * 0.28);
+  return mix(centerSample, smearSample, blurMix);
+}
 
 void main() {
   vec2 p = vTexSamplingCoord;
@@ -40,8 +169,28 @@ void main() {
   vec3 composite = sharp.rgb;
 
   if (count > 0.5 && uEchoValid0 > 0.5) {
-    float weight = intensity;
-    vec3 echo = texture2D(uEchoSampler0, p).rgb;
+    float age = 1.0 / max(count, 1.0);
+    vec4 echoTransform = uEchoTransform0;
+    vec4 echoShape = uEchoShape0;
+    float phase = echoPhase(0.0);
+    vec3 echoCoordinates = getEchoCoordinates(
+        p + vec2(-uRgbOffset * 0.2, 0.0), 0.0, count,
+        echoTransform, echoShape, phase
+    );
+    float opacity = uAlgorithmVersion >= 4.0 ? echoShape.y : 1.0;
+    float weight = intensity * opacity * echoCoordinates.z;
+    vec2 echoUv = echoCoordinates.xy;
+    vec3 echoSample = texture2D(uEchoSampler0, echoUv).rgb;
+    if (uAlgorithmVersion >= 4.0 && uTrailBlur > 0.0001) {
+      vec2 smearUv = clamp(
+          echoUv - echoShape.zw * uTrailBlur * 0.012 * age,
+          vec2(0.0), vec2(1.0)
+      );
+      echoSample = softenEchoSample(
+          echoSample, texture2D(uEchoSampler0, smearUv).rgb, 0.0
+      );
+    }
+    vec3 echo = styleEcho(echoSample, 0.0, phase);
     blendSum += echo * weight;
     blendWeight += weight;
     if (uBlendMode > 0.5 && uBlendMode < 1.5) {
@@ -51,8 +200,28 @@ void main() {
     }
   }
   if (count > 1.5 && uEchoValid1 > 0.5) {
-    float weight = intensity * decay;
-    vec3 echo = texture2D(uEchoSampler1, p).rgb;
+    float age = 2.0 / max(count, 1.0);
+    vec4 echoTransform = uEchoTransform1;
+    vec4 echoShape = uEchoShape1;
+    float phase = echoPhase(1.0);
+    vec3 echoCoordinates = getEchoCoordinates(
+        p + vec2(uRgbOffset * 0.4, 0.0), 1.0, count,
+        echoTransform, echoShape, phase
+    );
+    float opacity = uAlgorithmVersion >= 4.0 ? echoShape.y : 1.0;
+    float weight = intensity * decay * opacity * echoCoordinates.z;
+    vec2 echoUv = echoCoordinates.xy;
+    vec3 echoSample = texture2D(uEchoSampler1, echoUv).rgb;
+    if (uAlgorithmVersion >= 4.0 && uTrailBlur > 0.0001) {
+      vec2 smearUv = clamp(
+          echoUv - echoShape.zw * uTrailBlur * 0.012 * age,
+          vec2(0.0), vec2(1.0)
+      );
+      echoSample = softenEchoSample(
+          echoSample, texture2D(uEchoSampler1, smearUv).rgb, 1.0
+      );
+    }
+    vec3 echo = styleEcho(echoSample, 1.0, phase);
     blendSum += echo * weight;
     blendWeight += weight;
     if (uBlendMode > 0.5 && uBlendMode < 1.5) {
@@ -62,8 +231,28 @@ void main() {
     }
   }
   if (count > 2.5 && uEchoValid2 > 0.5) {
-    float weight = intensity * decay * decay;
-    vec3 echo = texture2D(uEchoSampler2, p).rgb;
+    float age = 3.0 / max(count, 1.0);
+    vec4 echoTransform = uEchoTransform2;
+    vec4 echoShape = uEchoShape2;
+    float phase = echoPhase(2.0);
+    vec3 echoCoordinates = getEchoCoordinates(
+        p + vec2(-uRgbOffset * 0.6, 0.0), 2.0, count,
+        echoTransform, echoShape, phase
+    );
+    float opacity = uAlgorithmVersion >= 4.0 ? echoShape.y : 1.0;
+    float weight = intensity * decay * decay * opacity * echoCoordinates.z;
+    vec2 echoUv = echoCoordinates.xy;
+    vec3 echoSample = texture2D(uEchoSampler2, echoUv).rgb;
+    if (uAlgorithmVersion >= 4.0 && uTrailBlur > 0.0001) {
+      vec2 smearUv = clamp(
+          echoUv - echoShape.zw * uTrailBlur * 0.012 * age,
+          vec2(0.0), vec2(1.0)
+      );
+      echoSample = softenEchoSample(
+          echoSample, texture2D(uEchoSampler2, smearUv).rgb, 2.0
+      );
+    }
+    vec3 echo = styleEcho(echoSample, 2.0, phase);
     blendSum += echo * weight;
     blendWeight += weight;
     if (uBlendMode > 0.5 && uBlendMode < 1.5) {
@@ -73,8 +262,28 @@ void main() {
     }
   }
   if (count > 3.5 && uEchoValid3 > 0.5) {
-    float weight = intensity * decay * decay * decay;
-    vec3 echo = texture2D(uEchoSampler3, p).rgb;
+    float age = 4.0 / max(count, 1.0);
+    vec4 echoTransform = uEchoTransform3;
+    vec4 echoShape = uEchoShape3;
+    float phase = echoPhase(3.0);
+    vec3 echoCoordinates = getEchoCoordinates(
+        p + vec2(uRgbOffset * 0.8, 0.0), 3.0, count,
+        echoTransform, echoShape, phase
+    );
+    float opacity = uAlgorithmVersion >= 4.0 ? echoShape.y : 1.0;
+    float weight = intensity * decay * decay * decay * opacity * echoCoordinates.z;
+    vec2 echoUv = echoCoordinates.xy;
+    vec3 echoSample = texture2D(uEchoSampler3, echoUv).rgb;
+    if (uAlgorithmVersion >= 4.0 && uTrailBlur > 0.0001) {
+      vec2 smearUv = clamp(
+          echoUv - echoShape.zw * uTrailBlur * 0.012 * age,
+          vec2(0.0), vec2(1.0)
+      );
+      echoSample = softenEchoSample(
+          echoSample, texture2D(uEchoSampler3, smearUv).rgb, 3.0
+      );
+    }
+    vec3 echo = styleEcho(echoSample, 3.0, phase);
     blendSum += echo * weight;
     blendWeight += weight;
     if (uBlendMode > 0.5 && uBlendMode < 1.5) {
@@ -84,8 +293,29 @@ void main() {
     }
   }
   if (count > 4.5 && uEchoValid4 > 0.5) {
-    float weight = intensity * decay * decay * decay * decay;
-    vec3 echo = texture2D(uEchoSampler4, p).rgb;
+    float age = 5.0 / max(count, 1.0);
+    vec4 echoTransform = uEchoTransform4;
+    vec4 echoShape = uEchoShape4;
+    float phase = echoPhase(4.0);
+    vec3 echoCoordinates = getEchoCoordinates(
+        p + vec2(-uRgbOffset, 0.0), 4.0, count,
+        echoTransform, echoShape, phase
+    );
+    float opacity = uAlgorithmVersion >= 4.0 ? echoShape.y : 1.0;
+    float weight = intensity * decay * decay * decay * decay * opacity
+        * echoCoordinates.z;
+    vec2 echoUv = echoCoordinates.xy;
+    vec3 echoSample = texture2D(uEchoSampler4, echoUv).rgb;
+    if (uAlgorithmVersion >= 4.0 && uTrailBlur > 0.0001) {
+      vec2 smearUv = clamp(
+          echoUv - echoShape.zw * uTrailBlur * 0.012 * age,
+          vec2(0.0), vec2(1.0)
+      );
+      echoSample = softenEchoSample(
+          echoSample, texture2D(uEchoSampler4, smearUv).rgb, 4.0
+      );
+    }
+    vec3 echo = styleEcho(echoSample, 4.0, phase);
     blendSum += echo * weight;
     blendWeight += weight;
     if (uBlendMode > 0.5 && uBlendMode < 1.5) {
