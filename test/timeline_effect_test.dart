@@ -461,13 +461,13 @@ void main() {
       expect(restored.last.position, 1);
     });
 
-    test('creates FX001 using the v2 schema with contextual controls', () {
+    test('creates FX001 using the v3 schema with contextual controls', () {
       final effect = CineRokEffectInstance.create(
         CineRokEffectRegistry.rgbSplit,
         0,
       );
 
-      expect(effect.algorithmVersion, 2);
+      expect(effect.algorithmVersion, 3);
       expect(effect.parameters['falloff'], 1.5);
       expect(effect.parameters['edgeMode'], 1);
       expect(effect.parameters['pulseMinimum'], 20);
