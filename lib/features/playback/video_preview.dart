@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
 
@@ -28,6 +29,15 @@ class VideoPreview extends StatelessWidget {
     this.previewResolutionDivisor = 1,
     this.outputFrameRate = 30,
     this.effectPreset = 'none',
+    this.isSelectingRegion = false,
+    this.selectionStrokes = const [],
+    this.selectionBrushSize = 0.05,
+    this.maskOverlay,
+    this.onSelectionPointAdded,
+    this.onSelectionStrokeEnded,
+    this.onMaskDragStarted,
+    this.onMaskPositionChanged,
+    this.onMaskDragEnded,
     super.key,
   });
 
@@ -38,6 +48,15 @@ class VideoPreview extends StatelessWidget {
   final ThumbnailService thumbnailService;
   final String Function(String?) effectPresetForClip;
   final String effectPreset;
+  final bool isSelectingRegion;
+  final List<List<Offset>> selectionStrokes;
+  final double selectionBrushSize;
+  final Map<String, Object?>? maskOverlay;
+  final ValueChanged<Offset>? onSelectionPointAdded;
+  final VoidCallback? onSelectionStrokeEnded;
+  final ValueChanged<Offset>? onMaskDragStarted;
+  final ValueChanged<Offset>? onMaskPositionChanged;
+  final VoidCallback? onMaskDragEnded;
   final int previewResolutionDivisor;
   final double outputFrameRate;
 
@@ -45,6 +64,10 @@ class VideoPreview extends StatelessWidget {
   Widget build(BuildContext context) {
     final clip = controller.clipAt(controller.playheadUs);
     final asset = clip == null ? null : controller.assetForClip(clip);
+    final imageOverlays = controller.imageOverlayClipsAt(
+      controller.playheadUs,
+      clip,
+    );
     final active = controller.activeController;
     final effectStack = CineRokEffectStack.decode(effectPreset);
     final hasActiveGlitch = effectStack.any(
@@ -123,6 +146,71 @@ class VideoPreview extends StatelessWidget {
                   )
                 else
                   const _MissingPreview(),
+                for (final overlay in imageOverlays)
+                  if (controller.assetForClip(overlay) case final overlayAsset?)
+                    Positioned.fill(
+                      child: Opacity(
+                        opacity: overlay.opacity.clamp(0.0, 1.0),
+                        child: Transform.rotate(
+                          angle: overlay.rotationDegrees * math.pi / 180,
+                          child: Transform.scale(
+                            scale: overlay.cropScale,
+                            child: Image.file(
+                              File(overlayAsset.path),
+                              fit: BoxFit.contain,
+                              errorBuilder: (_, _, _) =>
+                                  const _MissingPreview(),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                if (isSelectingRegion)
+                  Positioned(
+                    left: 8,
+                    top: 8,
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.72),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 7,
+                          ),
+                          child: Text(
+                            'Brush over the object; draw more strokes if needed',
+                            style: TextStyle(fontSize: 11),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                if (!isSelectingRegion && maskOverlay != null)
+                  Positioned(
+                    left: 8,
+                    top: 8,
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.72),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 7,
+                          ),
+                          child: Text(
+                            'Drag the mask to reposition it',
+                            style: TextStyle(fontSize: 11),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 if (controller.playbackError != null)
                   Align(
                     alignment: Alignment.bottomCenter,
@@ -173,12 +261,82 @@ class VideoPreview extends StatelessWidget {
                           (controller.playheadUs - textClip.timelineStartUs) /
                           1000000,
                     ),
+                  if (maskOverlay != null || selectionStrokes.isNotEmpty)
+                    IgnorePointer(
+                      child: CustomPaint(
+                        painter: _EffectMaskOverlayPainter(
+                          mask: maskOverlay,
+                          selectionStrokes: selectionStrokes,
+                          brushSize: selectionBrushSize,
+                          isSelectingRegion: isSelectingRegion,
+                        ),
+                      ),
+                    ),
+                  if (isSelectingRegion)
+                    Positioned.fill(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onPanStart: (details) =>
+                            _addSelectionPoint(details.localPosition, size),
+                        onPanUpdate: (details) =>
+                            _addSelectionPoint(details.localPosition, size),
+                        onPanEnd: (_) => onSelectionStrokeEnded?.call(),
+                        onPanCancel: onSelectionStrokeEnded,
+                        child: const MouseRegion(
+                          cursor: SystemMouseCursors.precise,
+                          child: SizedBox.expand(),
+                        ),
+                      ),
+                    ),
+                  if (!isSelectingRegion &&
+                      maskOverlay != null &&
+                      onMaskPositionChanged != null)
+                    Positioned.fill(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onPanStart: (details) {
+                          final point = _normalizedPreviewPoint(
+                            details.localPosition,
+                            size,
+                          );
+                          onMaskDragStarted?.call(point);
+                          onMaskPositionChanged?.call(point);
+                        },
+                        onPanUpdate: (details) => onMaskPositionChanged?.call(
+                          _normalizedPreviewPoint(details.localPosition, size),
+                        ),
+                        onPanEnd: (_) => onMaskDragEnded?.call(),
+                        onPanCancel: onMaskDragEnded,
+                        child: const MouseRegion(
+                          cursor: SystemMouseCursors.move,
+                          child: SizedBox.expand(),
+                        ),
+                      ),
+                    ),
                 ],
               ),
             ),
           );
         },
       ),
+    );
+  }
+
+  void _addSelectionPoint(Offset localPosition, Size size) {
+    if (size.isEmpty) return;
+    onSelectionPointAdded?.call(
+      Offset(
+        (localPosition.dx / size.width).clamp(0.0, 1.0),
+        (localPosition.dy / size.height).clamp(0.0, 1.0),
+      ),
+    );
+  }
+
+  Offset _normalizedPreviewPoint(Offset localPosition, Size size) {
+    if (size.isEmpty) return Offset.zero;
+    return Offset(
+      (localPosition.dx / size.width).clamp(0.0, 1.0),
+      (localPosition.dy / size.height).clamp(0.0, 1.0),
     );
   }
 
@@ -208,6 +366,119 @@ class VideoPreview extends StatelessWidget {
       return active.value.aspectRatio;
     }
     return 16 / 9;
+  }
+}
+
+class _EffectMaskOverlayPainter extends CustomPainter {
+  const _EffectMaskOverlayPainter({
+    required this.mask,
+    required this.selectionStrokes,
+    required this.brushSize,
+    required this.isSelectingRegion,
+  });
+
+  final Map<String, Object?>? mask;
+  final List<List<Offset>> selectionStrokes;
+  final double brushSize;
+  final bool isSelectingRegion;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final data = mask;
+    if (data != null) {
+      final x = ((data['centerX'] as num?)?.toDouble() ?? 0.5) * size.width;
+      final y = ((data['centerY'] as num?)?.toDouble() ?? 0.5) * size.height;
+      final rx = ((data['radiusX'] as num?)?.toDouble() ?? 0.25) * size.width;
+      final ry = ((data['radiusY'] as num?)?.toDouble() ?? 0.25) * size.height;
+      final rect = Rect.fromCenter(
+        center: Offset(x, y),
+        width: rx * 2,
+        height: ry * 2,
+      );
+      final type = data['type'] as String? ?? 'ellipse';
+      final path = switch (type) {
+        'rectangle' => Path()..addRect(rect),
+        'circle' =>
+          Path()..addOval(Rect.fromCircle(center: Offset(x, y), radius: rx)),
+        _ => Path()..addOval(rect),
+      };
+      canvas.drawPath(path, Paint()..color = const Color(0x2638D6C0));
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = const Color(0xFF38D6C0)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5,
+      );
+      final feather =
+          ((data['feather'] as num?)?.toDouble() ?? 0.08) * size.shortestSide;
+      if (feather > 0) {
+        canvas.drawPath(
+          path,
+          Paint()
+            ..color = const Color(0x8838D6C0)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = feather.clamp(1.0, 20.0).toDouble(),
+        );
+      }
+    }
+    if (selectionStrokes.isNotEmpty) {
+      final strokeWidth = (size.width * brushSize).clamp(6.0, 80.0).toDouble();
+      final selectionPaint = Paint()
+        ..color = isSelectingRegion
+            ? const Color(0x8878CFFF)
+            : const Color(0x8838D6C0)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeWidth
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..isAntiAlias = true;
+      final edgePaint = Paint()
+        ..color = isSelectingRegion
+            ? const Color(0xCC78CFFF)
+            : const Color(0xCC38D6C0)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..isAntiAlias = true;
+      for (final stroke in selectionStrokes) {
+        if (stroke.isEmpty) continue;
+        final points = stroke
+            .map(
+              (point) => Offset(point.dx * size.width, point.dy * size.height),
+            )
+            .toList(growable: false);
+        if (points.length == 1) {
+          canvas.drawCircle(points.single, strokeWidth / 2, selectionPaint);
+          canvas.drawCircle(points.single, strokeWidth / 2, edgePaint);
+          continue;
+        }
+        final path = Path()..moveTo(points.first.dx, points.first.dy);
+        for (final point in points.skip(1)) {
+          path.lineTo(point.dx, point.dy);
+        }
+        canvas.drawPath(path, selectionPaint);
+        canvas.drawPath(path, edgePaint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _EffectMaskOverlayPainter oldDelegate) =>
+      oldDelegate.mask != mask ||
+      oldDelegate.brushSize != brushSize ||
+      oldDelegate.isSelectingRegion != isSelectingRegion ||
+      oldDelegate.selectionStrokes.length != selectionStrokes.length ||
+      !_strokesEqual(oldDelegate.selectionStrokes, selectionStrokes);
+
+  bool _strokesEqual(List<List<Offset>> first, List<List<Offset>> second) {
+    if (identical(first, second)) return true;
+    if (first.length != second.length) return false;
+    for (var index = 0; index < first.length; index++) {
+      if (!listEquals(first[index], second[index])) return false;
+    }
+    return true;
   }
 }
 

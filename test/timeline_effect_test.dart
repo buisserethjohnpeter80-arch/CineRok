@@ -21,7 +21,7 @@ void main() {
     });
 
     test(
-      'registers seven stable FX008 presets and persists their V6 controls',
+      'registers seven stable FX008 presets and persists their V10 controls',
       () {
         const expectedIds = [
           'ghost_echo',
@@ -33,7 +33,7 @@ void main() {
           'pop_art_echo',
         ];
         final definition = CineRokEffectRegistry.echoMotionTrails;
-        expect(definition.algorithmVersion, 6);
+        expect(definition.algorithmVersion, 10);
         expect(EchoMotionPreset.all.map((preset) => preset.id), expectedIds);
         expect(
           definition.parameters
@@ -51,11 +51,11 @@ void main() {
         );
 
         final initial = CineRokEffectInstance.create(definition, 2);
-        expect(initial.algorithmVersion, 6);
+        expect(initial.algorithmVersion, 10);
         for (var index = 0; index < EchoMotionPreset.all.length; index++) {
           final preset = EchoMotionPreset.all[index];
           final configured = initial.copyWith(
-            algorithmVersion: 6,
+            algorithmVersion: 10,
             presetId: preset.id,
             parameters: {...definition.defaultParameters, ...preset.defaults},
           );
@@ -70,7 +70,7 @@ void main() {
             restored.parameters['animationCycle'],
             preset.defaults['animationCycle'],
           );
-          expect(restored.algorithmVersion, 6);
+          expect(restored.algorithmVersion, 10);
           expect(restored.position, 2);
         }
       },

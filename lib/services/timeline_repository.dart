@@ -304,6 +304,15 @@ class TimelineRepository {
     await _database.database.insert('clips', clip.toMap());
   }
 
+  Future<void> updateClipMediaAsset(String clipId, String mediaAssetId) async {
+    await _database.database.update(
+      'clips',
+      {'media_asset_id': mediaAssetId},
+      where: 'id = ?',
+      whereArgs: [clipId],
+    );
+  }
+
   Future<void> insertClipAndUpdateDuration(
     Clip clip,
     String sequenceId,

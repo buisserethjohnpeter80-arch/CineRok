@@ -795,6 +795,12 @@ class EchoMotionPreset {
   ];
   static const commonParameterKeys = [
     ...legacyParameterKeys,
+    'trailDurationMs',
+    'fadeCurve',
+    'syncToBpm',
+    'bpm',
+    'beatDivision',
+    'beatOffset',
     'copyScale',
     'offsetX',
     'offsetY',
@@ -824,6 +830,12 @@ class EchoMotionPreset {
         'preset': 0,
         'echoCount': 5,
         'echoSpacingMs': 90,
+        'trailDurationMs': 450,
+        'fadeCurve': 1,
+        'syncToBpm': 0,
+        'bpm': 120,
+        'beatDivision': 2,
+        'beatOffset': 0,
         'startingIntensity': 68,
         'decay': 74,
         'motionIsolation': 68,
@@ -841,13 +853,20 @@ class EchoMotionPreset {
     EchoMotionPreset(
       id: 'rgb_echo',
       name: 'RGB Echo',
-      description: 'Bold red, green and blue separation for energetic movement.',
+      description:
+          'Bold red, green and blue separation for energetic movement.',
       visibleParameterKeys: [...animatedParameterKeys, 'rgbOffset'],
       legacyVisibleParameterKeys: [...legacyParameterKeys, 'rgbOffset'],
       defaults: {
         'preset': 1,
         'echoCount': 5,
         'echoSpacingMs': 65,
+        'trailDurationMs': 325,
+        'fadeCurve': 1,
+        'syncToBpm': 0,
+        'bpm': 120,
+        'beatDivision': 2,
+        'beatOffset': 0,
         'startingIntensity': 82,
         'decay': 70,
         'motionIsolation': 55,
@@ -866,13 +885,20 @@ class EchoMotionPreset {
     EchoMotionPreset(
       id: 'spiral_echo',
       name: 'Spiral Echo',
-      description: 'Rotated, expanding copies create a controlled circular trail.',
+      description:
+          'Rotated, expanding copies create a controlled circular trail.',
       visibleParameterKeys: [...animatedParameterKeys, 'spiralRotation'],
       legacyVisibleParameterKeys: [...legacyParameterKeys, 'spiralRotation'],
       defaults: {
         'preset': 2,
         'echoCount': 4,
         'echoSpacingMs': 90,
+        'trailDurationMs': 360,
+        'fadeCurve': 1,
+        'syncToBpm': 0,
+        'bpm': 120,
+        'beatDivision': 2,
+        'beatOffset': 0,
         'startingIntensity': 58,
         'decay': 68,
         'motionIsolation': 42,
@@ -892,13 +918,19 @@ class EchoMotionPreset {
       id: 'extreme_echo',
       name: 'Extreme Echo',
       description:
-        'Dense, bright trails for fast action and high-impact moments.',
+          'Dense, bright trails for fast action and high-impact moments.',
       visibleParameterKeys: animatedParameterKeys,
       legacyVisibleParameterKeys: legacyParameterKeys,
       defaults: {
         'preset': 3,
         'echoCount': 5,
         'echoSpacingMs': 55,
+        'trailDurationMs': 275,
+        'fadeCurve': 0,
+        'syncToBpm': 0,
+        'bpm': 120,
+        'beatDivision': 2,
+        'beatOffset': 0,
         'startingIntensity': 82,
         'decay': 82,
         'motionIsolation': 20,
@@ -917,13 +949,20 @@ class EchoMotionPreset {
     EchoMotionPreset(
       id: 'soft_echo',
       name: 'Soft Echo',
-      description: 'A restrained, softened trail for subtle cinematic movement.',
+      description:
+          'A restrained, softened trail for subtle cinematic movement.',
       visibleParameterKeys: animatedParameterKeys,
       legacyVisibleParameterKeys: legacyParameterKeys,
       defaults: {
         'preset': 4,
         'echoCount': 3,
         'echoSpacingMs': 110,
+        'trailDurationMs': 330,
+        'fadeCurve': 1,
+        'syncToBpm': 0,
+        'bpm': 120,
+        'beatDivision': 2,
+        'beatOffset': 0,
         'startingIntensity': 38,
         'decay': 58,
         'motionIsolation': 68,
@@ -941,13 +980,20 @@ class EchoMotionPreset {
     EchoMotionPreset(
       id: 'liquid_echo',
       name: 'Liquid Echo',
-      description: 'Fluid ripples bend each copy for a liquid motion treatment.',
+      description:
+          'Fluid ripples bend each copy for a liquid motion treatment.',
       visibleParameterKeys: [...animatedParameterKeys, 'liquidFlow'],
       legacyVisibleParameterKeys: legacyParameterKeys,
       defaults: {
         'preset': 5,
         'echoCount': 4,
         'echoSpacingMs': 85,
+        'trailDurationMs': 340,
+        'fadeCurve': 1,
+        'syncToBpm': 0,
+        'bpm': 120,
+        'beatDivision': 2,
+        'beatOffset': 0,
         'startingIntensity': 54,
         'decay': 72,
         'motionIsolation': 48,
@@ -973,6 +1019,12 @@ class EchoMotionPreset {
         'preset': 6,
         'echoCount': 5,
         'echoSpacingMs': 65,
+        'trailDurationMs': 325,
+        'fadeCurve': 1,
+        'syncToBpm': 0,
+        'bpm': 120,
+        'beatDivision': 2,
+        'beatOffset': 0,
         'startingIntensity': 78,
         'decay': 70,
         'motionIsolation': 32,
@@ -2651,7 +2703,7 @@ class CineRokEffectRegistry {
     id: 'FX008',
     name: 'Echo & Motion Trails',
     category: 'Motion',
-    algorithmVersion: 6,
+    algorithmVersion: 10,
     parameters: [
       EffectParameterDefinition(
         key: 'preset',
@@ -2691,6 +2743,16 @@ class CineRokEffectRegistry {
             'Larger delays spread the trail farther across the motion.',
       ),
       EffectParameterDefinition(
+        key: 'trailDurationMs',
+        label: 'Trail Duration',
+        minimum: 100,
+        maximum: 2500,
+        defaultValue: 400,
+        unit: ' ms',
+        kind: EffectParameterKind.integer,
+        description: 'Total time covered by all trail copies.',
+      ),
+      EffectParameterDefinition(
         key: 'startingIntensity',
         label: 'First Copy Strength',
         minimum: 0,
@@ -2709,14 +2771,62 @@ class CineRokEffectRegistry {
         description: 'Higher values keep older copies visible for longer.',
       ),
       EffectParameterDefinition(
+        key: 'fadeCurve',
+        label: 'Fade Profile',
+        minimum: 0,
+        maximum: 2,
+        defaultValue: 1,
+        kind: EffectParameterKind.choice,
+        choices: ['Linear', 'Smooth', 'Quick Fade'],
+        description: 'Controls how trail strength drops from copy to copy.',
+      ),
+      EffectParameterDefinition(
+        key: 'syncToBpm',
+        label: 'Sync to BPM',
+        minimum: 0,
+        maximum: 1,
+        defaultValue: 0,
+        kind: EffectParameterKind.choice,
+        choices: ['Off', 'On'],
+        description: 'Locks one motion cycle to each music beat.',
+      ),
+      EffectParameterDefinition(
+        key: 'bpm',
+        label: 'BPM',
+        minimum: 40,
+        maximum: 240,
+        defaultValue: 120,
+        kind: EffectParameterKind.integer,
+        description: 'Set the music tempo manually.',
+      ),
+      EffectParameterDefinition(
+        key: 'beatDivision',
+        label: 'Beat Division',
+        minimum: 0,
+        maximum: 4,
+        defaultValue: 2,
+        kind: EffectParameterKind.choice,
+        choices: ['1/4 Beat', '1/2 Beat', '1 Beat', '2 Beats', '4 Beats'],
+        description: 'Set how many beats each animation cycle spans.',
+      ),
+      EffectParameterDefinition(
+        key: 'beatOffset',
+        label: 'Beat Offset',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 0,
+        unit: '%',
+        kind: EffectParameterKind.integer,
+        description: 'Shift the cycle to line it up with the music.',
+      ),
+      EffectParameterDefinition(
         key: 'motionIsolation',
         label: 'Motion Isolation',
         minimum: 0,
         maximum: 100,
         defaultValue: 55,
         unit: '%',
-        description:
-            'Reduces trail opacity in areas that changed very little between frames.',
+        description: 'Reduces trail opacity in areas that changed very little between frames.',
       ),
       EffectParameterDefinition(
         key: 'blendMode',
@@ -2750,22 +2860,21 @@ class CineRokEffectRegistry {
       ),
       EffectParameterDefinition(
         key: 'offsetX',
-        label: 'Horizontal Offset',
+        label: 'Trail Position X',
         minimum: -100,
         maximum: 100,
         defaultValue: 0,
         unit: '%',
-        description: 'Sets the oldest copy shift across the frame; 0% keeps copies aligned.',
+        description: 'Moves older copies horizontally; 0% keeps them aligned.',
       ),
       EffectParameterDefinition(
         key: 'offsetY',
-        label: 'Vertical Offset',
+        label: 'Trail Position Y',
         minimum: -100,
         maximum: 100,
         defaultValue: 0,
         unit: '%',
-        description:
-            'Sets the oldest copy shift up or down; 0% keeps copies aligned.',
+        description: 'Moves older copies vertically; 0% keeps them aligned.',
       ),
       EffectParameterDefinition(
         key: 'spiralRotation',
@@ -2890,6 +2999,7 @@ class CineRokEffectInstance {
     this.enabled = true,
     this.position = 0,
     this.runtimeTimeOffsetUs,
+    this.mask,
   });
 
   final String instanceId;
@@ -2902,6 +3012,7 @@ class CineRokEffectInstance {
   final bool enabled;
   final int position;
   final int? runtimeTimeOffsetUs;
+  final Map<String, Object?>? mask;
 
   EffectDefinition? get definition => CineRokEffectRegistry.byId(effectId);
 
@@ -2915,6 +3026,8 @@ class CineRokEffectInstance {
     bool? enabled,
     int? position,
     int? runtimeTimeOffsetUs,
+    Map<String, Object?>? mask,
+    bool clearMask = false,
   }) => CineRokEffectInstance(
     instanceId: instanceId ?? this.instanceId,
     effectId: effectId,
@@ -2926,6 +3039,7 @@ class CineRokEffectInstance {
     enabled: enabled ?? this.enabled,
     position: position ?? this.position,
     runtimeTimeOffsetUs: runtimeTimeOffsetUs ?? this.runtimeTimeOffsetUs,
+    mask: clearMask ? null : (mask ?? this.mask),
   );
 
   Map<String, Object?> toMap() => {
@@ -2954,6 +3068,7 @@ class CineRokEffectInstance {
     'enabled': enabled,
     'position': position,
     if (runtimeTimeOffsetUs != null) 'runtimeTimeOffsetUs': runtimeTimeOffsetUs,
+    if (mask != null) 'mask': mask,
   };
 
   factory CineRokEffectInstance.create(
@@ -3142,6 +3257,9 @@ class CineRokEffectInstance {
           : 0,
       runtimeTimeOffsetUs: map['runtimeTimeOffsetUs'] is num
           ? (map['runtimeTimeOffsetUs']! as num).toInt()
+          : null,
+      mask: map['mask'] is Map
+          ? Map<String, Object?>.from(map['mask']! as Map)
           : null,
     );
   }

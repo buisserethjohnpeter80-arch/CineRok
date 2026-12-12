@@ -319,7 +319,7 @@ internal class CineRokEchoFrameHistory(
         const val MINIMUM_FRAME_DELTA_US = 1_000L
         const val DEFAULT_FRAME_DELTA_US = 33_333L
         const val MINIMUM_ECHO_SPACING_US = 20_000L
-        const val MAXIMUM_ECHO_SPACING_US = 500_000L
+        const val MAXIMUM_ECHO_SPACING_US = 2_500_000L
         const val MAXIMUM_FRAME_GAP_US = 1_000_000L
 
         fun createCopyProgram(context: Context): GlProgram = try {

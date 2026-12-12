@@ -163,7 +163,8 @@ class CineRokPlaybackController extends ChangeNotifier {
   }
 
   Clip? clipAt(int positionUs) {
-    // Show the highest visible video track, independent of clip insertion order.
+    // Keep a video as the preview's base whenever one is active. PNG image
+    // layers above it are composited separately by VideoPreview.
     final trackById = {for (final track in tracks) track.id: track};
     final activeVisuals = clips.where((clip) {
       if (clip.type != ClipType.video && clip.type != ClipType.image) {
@@ -182,7 +183,56 @@ class CineRokPlaybackController extends ChangeNotifier {
       if (trackOrder != 0) return trackOrder;
       return second.timelineStartUs.compareTo(first.timelineStartUs);
     });
+    final activeVideos = activeVisuals
+        .where((clip) => clip.type == ClipType.video)
+        .toList(growable: false);
+    if (activeVideos.isNotEmpty) return activeVideos.first;
+    return activeVisuals.lastOrNull;
+  }
+
+  Clip? topVisualClipAt(int positionUs) {
+    final trackById = {for (final track in tracks) track.id: track};
+    final activeVisuals = clips.where((clip) {
+      if ((clip.type != ClipType.video && clip.type != ClipType.image) ||
+          !clip.containsTimelinePosition(positionUs)) {
+        return false;
+      }
+      final track = trackById[clip.trackId];
+      return track != null && track.type == TrackType.video && track.isVisible;
+    }).toList();
+    activeVisuals.sort((first, second) {
+      final trackOrder = trackById[second.trackId]!.order.compareTo(
+        trackById[first.trackId]!.order,
+      );
+      if (trackOrder != 0) return trackOrder;
+      return second.timelineStartUs.compareTo(first.timelineStartUs);
+    });
     return activeVisuals.firstOrNull;
+  }
+
+  List<Clip> imageOverlayClipsAt(int positionUs, Clip? baseClip) {
+    if (baseClip == null) return const [];
+    final trackById = {for (final track in tracks) track.id: track};
+    final baseOrder = trackById[baseClip.trackId]?.order ?? -1;
+    final overlays = clips.where((clip) {
+      if (clip.type != ClipType.image ||
+          !clip.containsTimelinePosition(positionUs)) {
+        return false;
+      }
+      final track = trackById[clip.trackId];
+      return track != null &&
+          track.type == TrackType.video &&
+          track.isVisible &&
+          (clip.id != baseClip.id && track.order > baseOrder);
+    }).toList();
+    overlays.sort((first, second) {
+      final trackOrder = trackById[first.trackId]!.order.compareTo(
+        trackById[second.trackId]!.order,
+      );
+      if (trackOrder != 0) return trackOrder;
+      return first.timelineStartUs.compareTo(second.timelineStartUs);
+    });
+    return overlays;
   }
 
   Future<void> play() async {

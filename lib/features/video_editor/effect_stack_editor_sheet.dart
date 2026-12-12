@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../models/timeline_effect.dart';
 import '../../theme/app_theme.dart';
 import '../playback/playback_controller.dart';
+import 'effect_mask_editor_controller.dart';
 
 class EffectStackEditorSheet extends StatefulWidget {
   const EffectStackEditorSheet({
@@ -12,6 +13,8 @@ class EffectStackEditorSheet extends StatefulWidget {
     required this.onPreviewChanged,
     required this.playbackController,
     required this.onClose,
+    required this.maskEditorController,
+    required this.maskKeyframeTimeUs,
     super.key,
   });
 
@@ -19,6 +22,8 @@ class EffectStackEditorSheet extends StatefulWidget {
   final ValueChanged<List<CineRokEffectInstance>> onPreviewChanged;
   final CineRokPlaybackController playbackController;
   final Future<void> Function() onClose;
+  final EffectMaskEditorController maskEditorController;
+  final int Function() maskKeyframeTimeUs;
 
   @override
   State<EffectStackEditorSheet> createState() => _EffectStackEditorSheetState();
@@ -39,6 +44,74 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
     super.initState();
     _effects = [...widget.initialEffects];
     if (_effects.isNotEmpty) _selectedIndex = 0;
+    widget.maskEditorController.onAddKeyframe = _addMaskKeyframe;
+    widget.maskEditorController.addListener(_maskEditorChanged);
+    _syncMaskEditorController();
+  }
+
+  @override
+  void dispose() {
+    widget.maskEditorController.removeListener(_maskEditorChanged);
+    widget.maskEditorController.onAddKeyframe = null;
+    widget.maskEditorController.setCanEdit(false);
+    super.dispose();
+  }
+
+  CineRokEffectInstance? get _selectedEffect =>
+      _selectedIndex != null && _selectedIndex! < _effects.length
+      ? _effects[_selectedIndex!]
+      : null;
+
+  void _maskEditorChanged() {
+    final index = _selectedIndex;
+    final mask = widget.maskEditorController.activeMask;
+    if (!widget.maskEditorController.canEditMask ||
+        index == null ||
+        index >= _effects.length ||
+        mask == null) {
+      return;
+    }
+    final effect = _effects[index];
+    if (effect.effectId != 'FX008' || identical(effect.mask, mask)) return;
+    setState(() => _effects[index] = effect.copyWith(mask: mask));
+    widget.onPreviewChanged(List.unmodifiable(_effects));
+  }
+
+  void _syncMaskEditorController() {
+    final effect = _selectedEffect;
+    final canEdit = effect?.effectId == 'FX008';
+    widget.maskEditorController.setCanEdit(canEdit);
+    widget.maskEditorController.updateMask(canEdit ? effect?.mask : null);
+  }
+
+  void _addMaskKeyframe() {
+    final index = _selectedIndex;
+    final point = widget.maskEditorController.selectedPoint;
+    if (index == null || index >= _effects.length || point == null) return;
+    final effect = _effects[index];
+    final oldMask = effect.mask;
+    if (effect.effectId != 'FX008' || oldMask == null) return;
+    final localTimeUs = widget
+        .maskKeyframeTimeUs()
+        .clamp(0, 0x7fffffffffffffff)
+        .toInt();
+    final keyframes = [
+      for (final entry in (oldMask['keyframes'] as List?) ?? const [])
+        if (entry is Map && entry['timeUs'] != localTimeUs)
+          Map<String, Object?>.from(entry),
+      <String, Object?>{
+        'timeUs': localTimeUs,
+        'centerX': point.dx,
+        'centerY': point.dy,
+      },
+    ]..sort((a, b) => (a['timeUs'] as num).compareTo(b['timeUs'] as num));
+    _update(
+      effect.copyWith(
+        algorithmVersion:
+            CineRokEffectRegistry.echoMotionTrails.algorithmVersion,
+        mask: {...oldMask, 'keyframes': keyframes},
+      ),
+    );
   }
 
   @override
@@ -161,6 +234,7 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
                                 _selectedIndex = _selectedIndex! + 1;
                               }
                             });
+                            _syncMaskEditorController();
                             widget.onPreviewChanged(
                               List.unmodifiable(_effects),
                             );
@@ -177,10 +251,13 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
                                       _effects[i].definition?.name ?? 'Effect',
                                     ),
                                     selected: _selectedIndex == i,
-                                    onSelected: (_) => setState(() {
-                                      _selectedIndex = i;
-                                      _isAdjusting = false;
-                                    }),
+                                    onSelected: (_) {
+                                      setState(() {
+                                        _selectedIndex = i;
+                                        _isAdjusting = false;
+                                      });
+                                      _syncMaskEditorController();
+                                    },
                                   ),
                                 ),
                               ),
@@ -378,14 +455,43 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
         : hasCurrentPreset
         ? preset.legacyVisibleParameterKeys
         : EchoMotionPreset.legacyParameterKeys;
+    final displayParameterKeys = visibleParameterKeys
+        .where(
+          (key) =>
+              !(effect.algorithmVersion < 6 && key == 'motionIsolation') &&
+              !(effect.algorithmVersion < 7 &&
+                  (key == 'trailDurationMs' || key == 'fadeCurve')) &&
+              !(effect.algorithmVersion < 8 &&
+                  (key == 'syncToBpm' || key == 'bpm')) &&
+              !(effect.algorithmVersion < 9 &&
+                  (key == 'beatDivision' || key == 'beatOffset')) &&
+              !(effect.algorithmVersion >= 7 && key == 'echoSpacingMs') &&
+              !(effect.algorithmVersion >= 8 &&
+                  key == 'bpm' &&
+                  (effect.parameters['syncToBpm'] ?? 0) < 0.5) &&
+              !(effect.algorithmVersion >= 8 &&
+                  key == 'animationCycle' &&
+                  (effect.parameters['syncToBpm'] ?? 0) >= 0.5) &&
+              !(effect.algorithmVersion >= 9 &&
+                  (key == 'beatDivision' || key == 'beatOffset') &&
+                  (effect.parameters['syncToBpm'] ?? 0) < 0.5),
+        )
+        .toList(growable: false);
     const primaryKeys = {
       'echoCount',
-      'echoSpacingMs',
+      'trailDurationMs',
       'startingIntensity',
       'decay',
       'motionIsolation',
+      'fadeCurve',
+      'syncToBpm',
+      'bpm',
+      'beatDivision',
+      'beatOffset',
+      'offsetX',
+      'offsetY',
     };
-    final advancedKeys = visibleParameterKeys
+    final advancedKeys = displayParameterKeys
         .where((key) => !primaryKeys.contains(key))
         .toList(growable: false);
     return ListView(
@@ -432,8 +538,9 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
           ),
         ),
         for (final key in primaryKeys)
-          if (visibleParameterKeys.contains(key) && byKey.containsKey(key))
+          if (displayParameterKeys.contains(key) && byKey.containsKey(key))
             _parameterControl(effect, byKey[key]!),
+        if (effect.mask != null) _maskSettings(effect),
         if (advancedKeys.isNotEmpty)
           ExpansionTile(
             tilePadding: EdgeInsets.zero,
@@ -442,7 +549,8 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
             subtitle: const Text('Fine tune color, motion and trail shape'),
             children: [
               for (final key in advancedKeys)
-                if (byKey.containsKey(key)) _parameterControl(effect, byKey[key]!),
+                if (byKey.containsKey(key))
+                  _parameterControl(effect, byKey[key]!),
             ],
           ),
         _slider(
@@ -461,6 +569,93 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
             'Balances the complete trail against the original frame.',
             style: TextStyle(color: AppColors.secondaryText, fontSize: 11),
           ),
+        ),
+      ],
+    );
+  }
+
+  Widget _maskSettings(CineRokEffectInstance effect) {
+    final mask = effect.mask!;
+    final type = mask['type']?.toString() ?? 'ellipse';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Divider(),
+        Row(
+          children: [
+            const Expanded(child: Text('Manual mask')),
+            TextButton.icon(
+              onPressed: () => _update(effect.copyWith(clearMask: true)),
+              icon: const Icon(Icons.delete_outline, size: 16),
+              label: const Text('Remove'),
+            ),
+          ],
+        ),
+        const Padding(
+          padding: EdgeInsets.only(bottom: 6),
+          child: Text(
+            'Mask shape',
+            style: TextStyle(color: AppColors.secondaryText, fontSize: 11),
+          ),
+        ),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            for (final item in const [
+              ('ellipse', Icons.panorama_fish_eye, 'Ellipse'),
+              ('circle', Icons.circle_outlined, 'Circle'),
+              ('rectangle', Icons.crop_square, 'Rectangle'),
+            ])
+              ChoiceChip(
+                avatar: Icon(item.$2, size: 16),
+                label: Text(item.$3),
+                selected: type == item.$1,
+                onSelected: (_) =>
+                    _update(effect.copyWith(mask: {...mask, 'type': item.$1})),
+              ),
+          ],
+        ),
+        const Padding(
+          padding: EdgeInsets.only(top: 4),
+          child: Text(
+            'Tap the preview to reposition the mask.',
+            style: TextStyle(color: AppColors.secondaryText, fontSize: 11),
+          ),
+        ),
+        _slider(
+          title: 'Horizontal size',
+          value: (mask['radiusX'] as num?)?.toDouble() ?? 0.25,
+          minimum: 0.03,
+          maximum: 0.5,
+          divisions: 47,
+          suffix: '%',
+          displayValue:
+              '${(((mask['radiusX'] as num?)?.toDouble() ?? 0.25) * 100).round()}%',
+          onChanged: (value) =>
+              _update(effect.copyWith(mask: {...mask, 'radiusX': value})),
+        ),
+        _slider(
+          title: 'Vertical size',
+          value: (mask['radiusY'] as num?)?.toDouble() ?? 0.25,
+          minimum: 0.03,
+          maximum: 0.5,
+          divisions: 47,
+          displayValue:
+              '${(((mask['radiusY'] as num?)?.toDouble() ?? 0.25) * 100).round()}%',
+          onChanged: (value) =>
+              _update(effect.copyWith(mask: {...mask, 'radiusY': value})),
+        ),
+        _slider(
+          title: 'Edge feather',
+          value: (mask['feather'] as num?)?.toDouble() ?? 0.04,
+          minimum: 0,
+          maximum: 0.25,
+          divisions: 50,
+          displayValue:
+              '${(((mask['feather'] as num?)?.toDouble() ?? 0.04) * 100).round()}%',
+          onChanged: (value) =>
+              _update(effect.copyWith(mask: {...mask, 'feather': value})),
         ),
       ],
     );
@@ -1311,6 +1506,7 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
         _selectedIndex = existingIndex;
         _isAdjusting = false;
       });
+      _syncMaskEditorController();
       return;
     }
     setState(() {
@@ -1318,6 +1514,7 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
       _selectedIndex = _effects.length - 1;
       _isAdjusting = false;
     });
+    _syncMaskEditorController();
     widget.onPreviewChanged(List.unmodifiable(_effects));
   }
 
@@ -1538,6 +1735,7 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
       updated = updated.copyWith(algorithmVersion: definition.algorithmVersion);
     }
     setState(() => _effects[index] = updated);
+    _syncMaskEditorController();
     widget.onPreviewChanged(List.unmodifiable(_effects));
   }
 
@@ -1575,6 +1773,7 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
           : index.clamp(0, _effects.length - 1);
       _isAdjusting = false;
     });
+    _syncMaskEditorController();
     widget.onPreviewChanged(List.unmodifiable(_effects));
   }
 }

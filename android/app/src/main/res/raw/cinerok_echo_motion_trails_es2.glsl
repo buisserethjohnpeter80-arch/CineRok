@@ -30,6 +30,11 @@ uniform float uLiquidFlow;
 uniform float uHalftoneSize;
 uniform float uPosterizeLevels;
 uniform float uMotionIsolation;
+uniform float uFadeCurve;
+uniform float uMaskType;
+uniform vec4 uMaskBounds;
+uniform float uMaskFeather;
+uniform float uMaskAspect;
 uniform vec4 uEchoTransform0;
 uniform vec4 uEchoTransform1;
 uniform vec4 uEchoTransform2;
@@ -145,6 +150,39 @@ float echoPhase(float echoIndex) {
   return fract(uEchoBasePhase + echoIndex * 0.173) * 6.28318530718;
 }
 
+float trailFadeWeight(float echoIndex, float count, float decay) {
+  if (echoIndex < 0.5) return 1.0;
+  if (uAlgorithmVersion < 7.0) return pow(decay, echoIndex);
+  float age = echoIndex / max(count - 1.0, 1.0);
+  float fadeProgress = age;
+  if (uFadeCurve > 0.5 && uFadeCurve < 1.5) {
+    fadeProgress = smoothstep(0.0, 1.0, age);
+  } else if (uFadeCurve >= 1.5) {
+    fadeProgress = sqrt(age);
+  }
+  return 1.0 - fadeProgress * (1.0 - decay);
+}
+
+float effectMaskCoverage(vec2 uv) {
+  if (uMaskType < 0.5 || uAlgorithmVersion < 10.0) return 1.0;
+  vec2 delta = uv - uMaskBounds.xy;
+  float distanceFromCenter;
+  if (uMaskType < 1.5) {
+    distanceFromCenter = length(vec2(delta.x, delta.y / max(uMaskAspect, 0.0001)))
+        / max(uMaskBounds.z, 0.0001);
+  } else if (uMaskType < 2.5) {
+    distanceFromCenter = length(delta / max(uMaskBounds.zw, vec2(0.0001)));
+  } else {
+    distanceFromCenter = max(
+        abs(delta.x) / max(uMaskBounds.z, 0.0001),
+        abs(delta.y) / max(uMaskBounds.w, 0.0001)
+    );
+  }
+  float feather = clamp(uMaskFeather, 0.0, 0.5);
+  if (feather <= 0.0001) return 1.0 - step(1.0, distanceFromCenter);
+  return 1.0 - smoothstep(1.0 - feather, 1.0 + feather, distanceFromCenter);
+}
+
 vec3 transformEchoUvV4(
     vec2 uv,
     float echoIndex,
@@ -224,7 +262,8 @@ void main() {
         echoTransform, echoShape, phase
     );
     float opacity = uAlgorithmVersion >= 4.0 ? echoShape.y : 1.0;
-    float weight = intensity * opacity * echoCoordinates.z;
+    float weight = intensity * trailFadeWeight(0.0, count, decay)
+        * opacity * echoCoordinates.z;
     vec2 echoUv = echoCoordinates.xy;
     vec3 echoSample = texture2D(uEchoSampler0, echoUv).rgb;
     if (uAlgorithmVersion >= 6.0) {
@@ -261,7 +300,8 @@ void main() {
         echoTransform, echoShape, phase
     );
     float opacity = uAlgorithmVersion >= 4.0 ? echoShape.y : 1.0;
-    float weight = intensity * decay * opacity * echoCoordinates.z;
+    float weight = intensity * trailFadeWeight(1.0, count, decay)
+        * opacity * echoCoordinates.z;
     vec2 echoUv = echoCoordinates.xy;
     vec3 echoSample = texture2D(uEchoSampler1, echoUv).rgb;
     if (uAlgorithmVersion >= 6.0) {
@@ -298,7 +338,8 @@ void main() {
         echoTransform, echoShape, phase
     );
     float opacity = uAlgorithmVersion >= 4.0 ? echoShape.y : 1.0;
-    float weight = intensity * decay * decay * opacity * echoCoordinates.z;
+    float weight = intensity * trailFadeWeight(2.0, count, decay)
+        * opacity * echoCoordinates.z;
     vec2 echoUv = echoCoordinates.xy;
     vec3 echoSample = texture2D(uEchoSampler2, echoUv).rgb;
     if (uAlgorithmVersion >= 6.0) {
@@ -335,7 +376,8 @@ void main() {
         echoTransform, echoShape, phase
     );
     float opacity = uAlgorithmVersion >= 4.0 ? echoShape.y : 1.0;
-    float weight = intensity * decay * decay * decay * opacity * echoCoordinates.z;
+    float weight = intensity * trailFadeWeight(3.0, count, decay)
+        * opacity * echoCoordinates.z;
     vec2 echoUv = echoCoordinates.xy;
     vec3 echoSample = texture2D(uEchoSampler3, echoUv).rgb;
     if (uAlgorithmVersion >= 6.0) {
@@ -372,8 +414,8 @@ void main() {
         echoTransform, echoShape, phase
     );
     float opacity = uAlgorithmVersion >= 4.0 ? echoShape.y : 1.0;
-    float weight = intensity * decay * decay * decay * decay * opacity
-        * echoCoordinates.z;
+    float weight = intensity * trailFadeWeight(4.0, count, decay)
+        * opacity * echoCoordinates.z;
     vec2 echoUv = echoCoordinates.xy;
     vec3 echoSample = texture2D(uEchoSampler4, echoUv).rgb;
     if (uAlgorithmVersion >= 6.0) {
@@ -404,5 +446,9 @@ void main() {
   vec3 effected = uBlendMode < 0.5
       ? blendSum / max(blendWeight, 0.0001)
       : composite;
-  gl_FragColor = vec4(mix(sharp.rgb, effected, mixAmount), sharp.a);
+  vec3 withEffect = mix(sharp.rgb, effected, mixAmount);
+  gl_FragColor = vec4(
+      mix(currentSource, withEffect, effectMaskCoverage(p)),
+      sharp.a
+  );
 }

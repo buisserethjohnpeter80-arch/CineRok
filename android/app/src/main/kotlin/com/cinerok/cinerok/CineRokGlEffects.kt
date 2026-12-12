@@ -679,7 +679,13 @@ internal class CineRokEchoMotionTrailsEffect(
                         .roundToInt()
                     val startingIntensity = parameter(parameters, "startingIntensity", 55f, 0f, 100f)
                     val mix = parameter(data, "mix", 1f, 0f, 1f)
-                    val spacingMs = parameter(parameters, "echoSpacingMs", 80f, 20f, 500f)
+                    val algorithmVersion = (data["algorithmVersion"] as? Number)?.toInt() ?: 1
+                    val spacingMs = if (algorithmVersion >= 7) {
+                        parameter(parameters, "trailDurationMs", 400f, 100f, 2500f) /
+                            echoCount.coerceAtLeast(1)
+                    } else {
+                        parameter(parameters, "echoSpacingMs", 80f, 20f, 500f)
+                    }
                     selection = if (startingIntensity <= 0.0001f || mix <= 0.0001f) {
                         history.bypass(inputTextureId)
                     } else {
@@ -695,14 +701,86 @@ internal class CineRokEchoMotionTrailsEffect(
                     }
                 },
                 releaseEffectResources = { history.release() },
-            ) { program, presentationTimeUs, _, _ ->
+            ) { program, presentationTimeUs, width, height ->
                 val data = effectData.get()
                 val parameters = data["parameters"] as? Map<*, *> ?: emptyMap<Any, Any>()
                 val algorithmVersion = ((data["algorithmVersion"] as? Number)?.toFloat() ?: 1f)
                     .takeIf(Float::isFinite)?.coerceAtLeast(1f) ?: 1f
-                val animationCycle = parameter(parameters, "animationCycle", 2.8f, 0.5f, 8f)
+                val bpmSyncEnabled = algorithmVersion >= 8f &&
+                    parameter(parameters, "syncToBpm", 0f, 0f, 1f) >= 0.5f
+                val beatDivision = if (algorithmVersion >= 9f) {
+                    when (parameter(parameters, "beatDivision", 2f, 0f, 4f).roundToInt()) {
+                        0 -> 0.25f
+                        1 -> 0.5f
+                        3 -> 2f
+                        4 -> 4f
+                        else -> 1f
+                    }
+                } else {
+                    1f
+                }
+                val animationCycle = if (bpmSyncEnabled) {
+                    60f / parameter(parameters, "bpm", 120f, 40f, 240f) * beatDivision
+                } else {
+                    parameter(parameters, "animationCycle", 2.8f, 0.5f, 8f)
+                }
                 val timelineUs = timeAt(data, presentationTimeUs).coerceAtLeast(0L)
+                val mask = data["mask"] as? Map<*, *>
+                val maskType = if (algorithmVersion >= 10f) {
+                    when (mask?.get("type") as? String) {
+                        "circle" -> 1f
+                        "ellipse" -> 2f
+                        "rectangle" -> 3f
+                        else -> 0f
+                    }
+                } else {
+                    0f
+                }
+                var maskCenterX = ((mask?.get("centerX") as? Number)?.toFloat() ?: 0.5f)
+                    .coerceIn(0f, 1f)
+                var maskCenterY = ((mask?.get("centerY") as? Number)?.toFloat() ?: 0.5f)
+                    .coerceIn(0f, 1f)
+                if (maskType > 0f) {
+                    val keyframes = (mask?.get("keyframes") as? List<*>)
+                        .orEmpty()
+                        .mapNotNull { entry ->
+                            val frame = entry as? Map<*, *> ?: return@mapNotNull null
+                            val timeUs = (frame["timeUs"] as? Number)?.toLong()
+                                ?: return@mapNotNull null
+                            val x = (frame["centerX"] as? Number)?.toFloat()
+                                ?: return@mapNotNull null
+                            val y = (frame["centerY"] as? Number)?.toFloat()
+                                ?: return@mapNotNull null
+                            Triple(timeUs, x, y)
+                        }
+                        .sortedBy { it.first }
+                    val before = keyframes.lastOrNull { it.first <= timelineUs }
+                    val after = keyframes.firstOrNull { it.first > timelineUs }
+                    when {
+                        before == null && after != null -> {
+                            maskCenterX = after.second
+                            maskCenterY = after.third
+                        }
+                        before != null && after == null -> {
+                            maskCenterX = before.second
+                            maskCenterY = before.third
+                        }
+                        before != null && after != null -> {
+                            val span = (after.first - before.first).coerceAtLeast(1L)
+                            val amount = ((timelineUs - before.first).toFloat() / span)
+                                .coerceIn(0f, 1f)
+                            maskCenterX = before.second + (after.second - before.second) * amount
+                            maskCenterY = before.third + (after.third - before.third) * amount
+                        }
+                    }
+                }
                 val cycleUs = (animationCycle * 1_000_000f).toLong().coerceAtLeast(1L)
+                val beatOffset = if (bpmSyncEnabled && algorithmVersion >= 9f) {
+                    parameter(parameters, "beatOffset", 0f, 0f, 100f) / 100f
+                } else {
+                    0f
+                }
+                val cycleOffsetUs = (cycleUs.toDouble() * beatOffset.toDouble()).toLong()
                 val echoCount = parameter(
                     parameters, "echoCount", 4f, 1f, MAX_ECHOES.toFloat(),
                 ).roundToInt()
@@ -714,11 +792,33 @@ internal class CineRokEchoMotionTrailsEffect(
                 val offsetY = parameter(parameters, "offsetY", 0f, -100f, 100f) / 100f
                 val spiralRotation = parameter(parameters, "spiralRotation", 0f, -45f, 45f)
                 val echoStyle = parameter(parameters, "preset", 0f, 0f, 6f).roundToInt()
-                val cyclePhase = (timelineUs % cycleUs).toDouble() / cycleUs
+                val cyclePhase = ((timelineUs % cycleUs + cycleOffsetUs) % cycleUs)
+                    .toDouble() / cycleUs
                 val validTexture = selection.fallbackTextureId
                     .takeIf { it != 0 } ?: currentInputTextureId
                 val animatedRenderer = algorithmVersion >= 4f && validTexture != 0
                 program.setFloatUniform("uEchoBasePhase", cyclePhase.toFloat())
+                program.setFloatUniform("uMaskType", maskType)
+                program.setFloatsUniform(
+                    "uMaskBounds",
+                    floatArrayOf(
+                        maskCenterX,
+                        maskCenterY,
+                        ((mask?.get("radiusX") as? Number)?.toFloat() ?: 0.25f)
+                            .coerceIn(0.01f, 1f),
+                        ((mask?.get("radiusY") as? Number)?.toFloat() ?: 0.25f)
+                            .coerceIn(0.01f, 1f),
+                    ),
+                )
+                program.setFloatUniform(
+                    "uMaskFeather",
+                    ((mask?.get("feather") as? Number)?.toFloat() ?: 0.04f)
+                        .coerceIn(0f, 0.5f),
+                )
+                program.setFloatUniform(
+                    "uMaskAspect",
+                    width.toFloat() / height.coerceAtLeast(1).toFloat(),
+                )
                 program.setFloatUniform(
                     "uMotionIsolation",
                     if (algorithmVersion >= 6f) {
@@ -784,6 +884,14 @@ internal class CineRokEchoMotionTrailsEffect(
                     echoStyle.toFloat(),
                 )
                 program.setFloatUniform("uAlgorithmVersion", algorithmVersion)
+                program.setFloatUniform(
+                    "uFadeCurve",
+                    if (algorithmVersion >= 7f) {
+                        parameter(parameters, "fadeCurve", 1f, 0f, 2f)
+                    } else {
+                        0f
+                    },
+                )
                 program.setFloatUniform(
                     "uRgbOffset",
                     parameter(parameters, "rgbOffset", 0f, 0f, 5f) / 100f,

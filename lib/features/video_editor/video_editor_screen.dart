@@ -31,6 +31,7 @@ import '../playback/video_preview.dart';
 import '../timeline/timeline_engine.dart';
 import 'text_clip_editor_sheet.dart';
 import 'effect_stack_editor_sheet.dart';
+import 'effect_mask_editor_controller.dart';
 
 enum _TrackMediaChoice { gallery, camera, audioLibrary, recordVoice }
 
@@ -50,6 +51,12 @@ enum _ClipAction {
   rotation,
   reverse,
   effect,
+  cutSelection,
+  maskSelection,
+  maskEllipse,
+  maskCircle,
+  maskRectangle,
+  clearSelection,
   editEffects,
   editText,
   toggleSnapping,
@@ -84,6 +91,14 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
   final ThumbnailService _thumbnailService = ThumbnailService();
   final ExportManager _exportManager = const ExportManager();
   final GlobalKey _previewCaptureKey = GlobalKey();
+  final EffectMaskEditorController _maskEditorController =
+      EffectMaskEditorController();
+  _TimelineSnapshot? _maskDragBefore;
+  String? _maskDragClipId;
+  Offset _maskDragOffset = Offset.zero;
+  bool _maskDragChanged = false;
+  bool _resumePlaybackAfterMaskDrag = false;
+  int _maskDragLocalTimeUs = 0;
   double _pixelsPerSecond = 180;
   // Auto keeps normal previews at Full and lowers FX003 preview work to 1/2.
   // The export path never reads this preview-only quality choice.
@@ -117,6 +132,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _maskEditorController.addListener(_maskEditorChanged);
     _aspectRatio = widget.project.aspectRatio;
     _mediaAssets = widget.project.media;
     _loadTimeline();
@@ -276,6 +292,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       _tracks = snapshot.tracks;
       _clips = snapshot.clips;
       _effectsByClip = snapshot.effectsByClip;
+      _previewEffectsByClip.clear();
       _aspectRatio = snapshot.sequence.aspectRatio;
       _selectedClip = snapshot.clips
           .where((clip) => clip.id == snapshot.selectedClipId)
@@ -288,6 +305,17 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     playback.updateSequence(snapshot.sequence);
     await playback.updateTracks(snapshot.tracks);
     await _seek(snapshot.playheadUs.clamp(0, snapshot.sequence.durationUs));
+    if (_maskEditorController.keepMaskVisible) {
+      final previewClip = playback.topVisualClipAt(playback.playheadUs);
+      final restoredMask =
+          CineRokEffectStack.decode(snapshot.effectsByClip[previewClip?.id])
+              .where(
+                (effect) => effect.effectId == 'FX008' && effect.mask != null,
+              )
+              .lastOrNull
+              ?.mask;
+      _maskEditorController.updateMask(restoredMask);
+    }
   }
 
   void _playbackChanged() {
@@ -321,6 +349,10 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
         _playback!.playheadUs,
       );
     }
+  }
+
+  void _maskEditorChanged() {
+    if (mounted) setState(() {});
   }
 
   void _togglePlayback() {
@@ -358,6 +390,8 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
 
   @override
   void dispose() {
+    _maskEditorController.removeListener(_maskEditorChanged);
+    _maskEditorController.dispose();
     WidgetsBinding.instance.removeObserver(this);
     if (_route is PageRoute<dynamic>) {
       cinerokRouteObserver.unsubscribe(this);
@@ -465,6 +499,23 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
                             effectPresetForClip: _textEffectPresetForClip,
                             previewResolutionDivisor: _previewResolutionDivisor,
                             outputFrameRate: _sequence?.frameRate ?? 30,
+                            isSelectingRegion:
+                                _maskEditorController.isPaintingSelection,
+                            selectionStrokes: List.unmodifiable([
+                              for (final stroke
+                                  in _maskEditorController.selectionStrokes)
+                                List<Offset>.unmodifiable(stroke),
+                            ]),
+                            selectionBrushSize:
+                                _maskEditorController.selectionBrushSize,
+                            onSelectionPointAdded:
+                                _maskEditorController.addBrushPoint,
+                            onSelectionStrokeEnded:
+                                _maskEditorController.finishSelectionStroke,
+                            maskOverlay: _maskEditorController.activeMask,
+                            onMaskDragStarted: _beginMaskDrag,
+                            onMaskPositionChanged: _moveMaskToPreviewPoint,
+                            onMaskDragEnded: _finishMaskDrag,
                           ),
                         ),
                       ),
@@ -480,6 +531,14 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
                       previewResolutionDivisor: _previewResolutionDivisor,
                       onPreviewResolutionChanged: (divisor) =>
                           setState(() => _previewResolutionDivisor = divisor),
+                      maskEditorController: _maskEditorController,
+                      canSelectRegion: switch (_playback!
+                          .clipAt(_playback!.playheadUs)
+                          ?.type) {
+                        timeline.ClipType.image ||
+                        timeline.ClipType.video => true,
+                        _ => false,
+                      },
                     ),
                     Expanded(
                       flex: 6,
@@ -488,6 +547,9 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
                               initialEffects:
                                   effectEditorSession.initialEffects,
                               playbackController: _playback!,
+                              maskEditorController: _maskEditorController,
+                              maskKeyframeTimeUs:
+                                  effectEditorSession.maskKeyframeTimeUs,
                               onPreviewChanged:
                                   effectEditorSession.onPreviewChanged,
                               onClose: _closeEffectEditor,
@@ -497,6 +559,9 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
                               tracks: _tracks,
                               clips: _clips,
                               selectedClip: _selectedClip,
+                              previewClip: _playback!.topVisualClipAt(
+                                _playback!.playheadUs,
+                              ),
                               selectedTrack: _selectedTrack,
                               pixelsPerSecond: _pixelsPerSecond,
                               snappingEnabled: _snappingEnabled,
@@ -534,6 +599,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
                               onAddEffect: _addEffectFromTrack,
                               onClipAction: _handleClipAction,
                               canPaste: _canPasteClipboard,
+                              selectionController: _maskEditorController,
                             ),
                     ),
                     if (_effectEditorSession == null)
@@ -682,6 +748,24 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
         _showActionMessage('Reverse playback is not available yet.');
       case _ClipAction.effect:
         if (clip != null) await _chooseClipEffect(clip);
+      case _ClipAction.cutSelection:
+        await _cutSelectedImageRegion(_selectionTargetClip);
+      case _ClipAction.maskSelection:
+        break;
+      case _ClipAction.maskEllipse:
+      case _ClipAction.maskCircle:
+      case _ClipAction.maskRectangle:
+        final maskClip = _selectionTargetClip;
+        if (maskClip != null) {
+          final shape = switch (action) {
+            _ClipAction.maskCircle => 'circle',
+            _ClipAction.maskRectangle => 'rectangle',
+            _ => 'ellipse',
+          };
+          await _applyMaskToClip(maskClip, shape: shape);
+        }
+      case _ClipAction.clearSelection:
+        _maskEditorController.clearSelection();
       case _ClipAction.editEffects:
         if (clip != null && clip.type == timeline.ClipType.effect) {
           await _chooseClipEffect(clip);
@@ -691,6 +775,648 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       case _ClipAction.toggleSnapping:
         setState(() => _snappingEnabled = !_snappingEnabled);
     }
+  }
+
+  timeline.Clip? get _selectionTargetClip {
+    final playheadUs = _playback?.playheadUs ?? 0;
+    final previewClip = _playback?.topVisualClipAt(playheadUs);
+    if (previewClip != null) return previewClip;
+    return _selectedClip;
+  }
+
+  Future<void> _applyMaskToClip(
+    timeline.Clip clip, {
+    required String shape,
+  }) async {
+    final points = List<Offset>.of(_maskEditorController.selectionPoints);
+    if (clip.type != timeline.ClipType.image &&
+        clip.type != timeline.ClipType.video) {
+      _showActionMessage('Select a photo or video before applying a mask.');
+      return;
+    }
+    final effects = [...CineRokEffectStack.decode(_effectsByClip[clip.id])];
+    var maskIndex = effects.lastIndexWhere(
+      (effect) => effect.effectId == 'FX008',
+    );
+    if (maskIndex < 0) {
+      effects.add(
+        CineRokEffectInstance.create(
+          CineRokEffectRegistry.echoMotionTrails,
+          effects.length,
+        ),
+      );
+      maskIndex = effects.length - 1;
+    }
+    if (maskIndex > 0) {
+      final maskEffect = effects.removeAt(maskIndex);
+      effects.insert(0, maskEffect);
+      for (var index = 0; index < effects.length; index++) {
+        effects[index] = effects[index].copyWith(position: index);
+      }
+      maskIndex = 0;
+    }
+
+    final currentMask = effects[maskIndex].mask;
+    final selectionMask = points.isEmpty
+        ? <String, Object?>{
+            'centerX': 0.5,
+            'centerY': 0.5,
+            'radiusX': 0.25,
+            'radiusY': 0.25,
+            'feather': 0.04,
+            'keyframes': const <Object?>[],
+            ...?currentMask,
+            'type': shape,
+          }
+        : _maskFromBrushSelection(points, shape);
+    effects[maskIndex] = effects[maskIndex].copyWith(
+      algorithmVersion: CineRokEffectRegistry.echoMotionTrails.algorithmVersion,
+      enabled: true,
+      mask: selectionMask,
+    );
+
+    final before = _captureTimelineSnapshot();
+    _previewAndQueueEffectSave(clip, effects);
+    final saved = await _flushEffectAutosave();
+    if (!saved) {
+      if (before != null && mounted) await _restoreTimelineSnapshot(before);
+      return;
+    }
+    if (before != null) _recordUndo(before);
+    _maskEditorController.setKeepMaskVisible(true);
+    _maskEditorController.updateMask(selectionMask);
+    if (points.isNotEmpty || _maskEditorController.isPaintingSelection) {
+      _maskEditorController.clearSelection();
+    }
+    _showActionMessage(
+      '${shape[0].toUpperCase()}${shape.substring(1)} mask applied.',
+    );
+  }
+
+  void _beginMaskDrag(Offset pointerPosition) {
+    final clip = _selectionTargetClip;
+    if (clip == null) return;
+    final track = _tracks.where((item) => item.id == clip.trackId).firstOrNull;
+    if (track == null || track.isLocked) return;
+    final effects = CineRokEffectStack.decode(_effectsByClip[clip.id]);
+    final maskEffect = effects
+        .where((item) => item.effectId == 'FX008' && item.mask != null)
+        .lastOrNull;
+    final mask = maskEffect?.mask;
+    if (mask == null) return;
+    _maskEditorController.setKeepMaskVisible(true);
+    _maskDragBefore = _captureTimelineSnapshot();
+    _maskDragClipId = clip.id;
+    _maskDragChanged = false;
+    _resumePlaybackAfterMaskDrag = _playback?.isPlaying ?? false;
+    if (_resumePlaybackAfterMaskDrag && _playback != null) {
+      unawaited(_playback!.pause());
+    }
+    final localTimeUs =
+        (_playback?.playheadUs ?? clip.timelineStartUs) - clip.timelineStartUs;
+    _maskDragLocalTimeUs = localTimeUs;
+    final center = _maskCenterAtTime(mask, localTimeUs);
+    _maskDragOffset = Offset(
+      center.dx - pointerPosition.dx,
+      center.dy - pointerPosition.dy,
+    );
+  }
+
+  void _moveMaskToPreviewPoint(Offset pointerPosition) {
+    final clipId = _maskDragClipId;
+    if (clipId == null) return;
+    final clip = _clips.where((item) => item.id == clipId).firstOrNull;
+    if (clip == null) return;
+    final effects = [...CineRokEffectStack.decode(_effectsByClip[clipId])];
+    final maskIndex = effects.lastIndexWhere(
+      (item) => item.effectId == 'FX008' && item.mask != null,
+    );
+    if (maskIndex < 0) return;
+    final oldMask = effects[maskIndex].mask!;
+    final radiusX = ((oldMask['radiusX'] as num?)?.toDouble() ?? 0.25)
+        .clamp(0.0, 0.5)
+        .toDouble();
+    final radiusY = ((oldMask['radiusY'] as num?)?.toDouble() ?? 0.25)
+        .clamp(0.0, 0.5)
+        .toDouble();
+    final verticalRadius = oldMask['type'] == 'circle'
+        ? (radiusX * _previewAspectRatio()).clamp(0.0, 0.5).toDouble()
+        : radiusY;
+    final desiredX = (pointerPosition.dx + _maskDragOffset.dx)
+        .clamp(radiusX, 1 - radiusX)
+        .toDouble();
+    final desiredY = (pointerPosition.dy + _maskDragOffset.dy)
+        .clamp(verticalRadius, 1 - verticalRadius)
+        .toDouble();
+    final previousCenter = _maskCenterAtTime(oldMask, _maskDragLocalTimeUs);
+    final deltaX = desiredX - previousCenter.dx;
+    final deltaY = desiredY - previousCenter.dy;
+    if (deltaX.abs() < 0.0001 && deltaY.abs() < 0.0001) {
+      return;
+    }
+    _maskDragChanged = true;
+    final baseCenterX = ((oldMask['centerX'] as num?)?.toDouble() ?? 0.5);
+    final baseCenterY = ((oldMask['centerY'] as num?)?.toDouble() ?? 0.5);
+    final oldKeyframes = oldMask['keyframes'];
+    final nextKeyframes = oldKeyframes is List
+        ? [
+            for (final entry in oldKeyframes)
+              if (entry is Map)
+                <String, Object?>{
+                  ...Map<String, Object?>.from(entry),
+                  if (entry['centerX'] is num)
+                    'centerX': ((entry['centerX'] as num).toDouble() + deltaX)
+                        .clamp(radiusX, 1 - radiusX),
+                  if (entry['centerY'] is num)
+                    'centerY': ((entry['centerY'] as num).toDouble() + deltaY)
+                        .clamp(verticalRadius, 1 - verticalRadius),
+                },
+          ]
+        : const <Object?>[];
+    final nextMask = {
+      ...oldMask,
+      'centerX': (baseCenterX + deltaX).clamp(radiusX, 1 - radiusX),
+      'centerY': (baseCenterY + deltaY).clamp(
+        verticalRadius,
+        1 - verticalRadius,
+      ),
+      if (oldKeyframes is List) 'keyframes': nextKeyframes,
+    };
+    effects[maskIndex] = effects[maskIndex].copyWith(mask: nextMask);
+    _maskEditorController.updateMask(nextMask);
+    _previewAndQueueEffectSave(clip, effects);
+  }
+
+  Offset _maskCenterAtTime(Map<String, Object?> mask, int localTimeUs) {
+    var center = Offset(
+      (mask['centerX'] as num?)?.toDouble() ?? 0.5,
+      (mask['centerY'] as num?)?.toDouble() ?? 0.5,
+    );
+    final keyframes =
+        (mask['keyframes'] as List? ?? const [])
+            .whereType<Map>()
+            .map(Map<String, Object?>.from)
+            .where(
+              (frame) =>
+                  frame['timeUs'] is num &&
+                  frame['centerX'] is num &&
+                  frame['centerY'] is num,
+            )
+            .toList()
+          ..sort(
+            (first, second) =>
+                (first['timeUs'] as num).compareTo(second['timeUs'] as num),
+          );
+    Map<String, Object?>? before;
+    Map<String, Object?>? after;
+    for (final frame in keyframes) {
+      if ((frame['timeUs'] as num).toInt() <= localTimeUs) {
+        before = frame;
+      } else {
+        after = frame;
+        break;
+      }
+    }
+    if (before == null && after != null) {
+      center = Offset(
+        (after['centerX'] as num).toDouble(),
+        (after['centerY'] as num).toDouble(),
+      );
+    } else if (before != null && after == null) {
+      center = Offset(
+        (before['centerX'] as num).toDouble(),
+        (before['centerY'] as num).toDouble(),
+      );
+    } else if (before != null && after != null) {
+      final beforeTime = (before['timeUs'] as num).toInt();
+      final afterTime = (after['timeUs'] as num).toInt();
+      final span = math.max(1, afterTime - beforeTime);
+      final amount = ((localTimeUs - beforeTime) / span)
+          .clamp(0.0, 1.0)
+          .toDouble();
+      final beforeX = (before['centerX'] as num).toDouble();
+      final beforeY = (before['centerY'] as num).toDouble();
+      center = Offset(
+        beforeX + ((after['centerX'] as num).toDouble() - beforeX) * amount,
+        beforeY + ((after['centerY'] as num).toDouble() - beforeY) * amount,
+      );
+    }
+    return center;
+  }
+
+  Future<void> _finishMaskDrag() async {
+    final before = _maskDragBefore;
+    final changed = _maskDragChanged;
+    final resumePlayback = _resumePlaybackAfterMaskDrag;
+    _maskDragBefore = null;
+    _maskDragClipId = null;
+    _maskDragOffset = Offset.zero;
+    _maskDragChanged = false;
+    _resumePlaybackAfterMaskDrag = false;
+    if (before == null || !changed) {
+      if (resumePlayback) await _resumePlaybackAfterMaskDragIfNeeded();
+      return;
+    }
+    final saved = await _flushEffectAutosave();
+    if (!saved) {
+      if (mounted) await _restoreTimelineSnapshot(before);
+      if (resumePlayback) await _resumePlaybackAfterMaskDragIfNeeded();
+      return;
+    }
+    _recordUndo(before);
+    if (resumePlayback) await _resumePlaybackAfterMaskDragIfNeeded();
+  }
+
+  Future<void> _resumePlaybackAfterMaskDragIfNeeded() async {
+    final playback = _playback;
+    if (!mounted || playback == null || playback.isPlaying) return;
+    try {
+      await playback.play();
+    } catch (_) {
+      // A failed resume should not invalidate the saved mask position.
+    }
+  }
+
+  Map<String, Object?> _maskFromBrushSelection(
+    List<Offset> points,
+    String shape,
+  ) {
+    var minX = points.first.dx;
+    var maxX = points.first.dx;
+    var minY = points.first.dy;
+    var maxY = points.first.dy;
+    for (final point in points.skip(1)) {
+      minX = math.min(minX, point.dx);
+      maxX = math.max(maxX, point.dx);
+      minY = math.min(minY, point.dy);
+      maxY = math.max(maxY, point.dy);
+    }
+    final horizontalBrushRadius = _maskEditorController.selectionBrushSize / 2;
+    final verticalBrushRadius = horizontalBrushRadius * _previewAspectRatio();
+    minX = (minX - horizontalBrushRadius).clamp(0.0, 1.0).toDouble();
+    maxX = (maxX + horizontalBrushRadius).clamp(0.0, 1.0).toDouble();
+    minY = (minY - verticalBrushRadius).clamp(0.0, 1.0).toDouble();
+    maxY = (maxY + verticalBrushRadius).clamp(0.0, 1.0).toDouble();
+    return {
+      'type': shape,
+      'centerX': (minX + maxX) / 2,
+      'centerY': (minY + maxY) / 2,
+      'radiusX': ((maxX - minX) / 2).clamp(0.03, 0.5),
+      'radiusY': ((maxY - minY) / 2).clamp(0.03, 0.5),
+      'feather': 0.04,
+      'keyframes': const <Object?>[],
+    };
+  }
+
+  Future<void> _cutSelectedImageRegion(timeline.Clip? clip) async {
+    final sourceClip = clip;
+    final strokes = _maskEditorController.selectionStrokes
+        .map((stroke) => List<Offset>.of(stroke))
+        .where((stroke) => stroke.isNotEmpty)
+        .toList();
+    if (strokes.isEmpty) {
+      _showActionMessage('Brush over the area you want to cut first.');
+      return;
+    }
+    if (sourceClip?.type != timeline.ClipType.image) {
+      _showActionMessage('Cut Image currently works on photo clips.');
+      return;
+    }
+    if (sourceClip == null) return;
+    final repository = widget.projectService.timelineRepository;
+    final sequence = _sequence;
+    final asset = _mediaAssets
+        .where((item) => item.id == sourceClip.mediaAssetId)
+        .firstOrNull;
+    if (repository == null || sequence == null || asset == null) {
+      _showActionMessage('The selected image is unavailable.');
+      return;
+    }
+
+    final temporaryFiles = <File>[];
+    ui.Image? sourceImage;
+    ui.Image? cutoutImage;
+    ui.Image? backgroundImage;
+    Track? createdLayerTrack;
+    timeline.Clip? createdCutoutClip;
+    var sourceAssetReplaced = false;
+    try {
+      final codec = await ui.instantiateImageCodec(
+        await File(asset.path).readAsBytes(),
+      );
+      final frame = await codec.getNextFrame();
+      sourceImage = frame.image;
+      codec.dispose();
+
+      final canvasRatio = _selectionCanvasRatio(sourceImage);
+      final imageRatio = sourceImage.width / sourceImage.height;
+      final canvasSize = Size(canvasRatio, 1);
+      final imageSize = Size(
+        sourceImage.width.toDouble(),
+        sourceImage.height.toDouble(),
+      );
+      final fitted = applyBoxFit(BoxFit.contain, imageSize, canvasSize);
+      final fittedRect = Alignment.center.inscribe(
+        fitted.destination,
+        Offset.zero & canvasSize,
+      );
+      final radians = sourceClip.rotationDegrees * math.pi / 180;
+      final cosine = math.cos(radians);
+      final sine = math.sin(radians);
+      final cropScale = sourceClip.cropScale.clamp(1.0, 3.0);
+      final sourceStrokes = <List<Offset>>[];
+      for (final stroke in strokes) {
+        final sourceStroke = <Offset>[];
+        for (final point in stroke) {
+          final centeredX = point.dx - 0.5;
+          final centeredY = point.dy - 0.5;
+          final imageX =
+              ((cosine * centeredX + sine * centeredY) / cropScale + 0.5) *
+              canvasSize.width;
+          final imageY =
+              ((-sine * centeredX + cosine * centeredY) / cropScale + 0.5) *
+              canvasSize.height;
+          final u = (imageX - fittedRect.left) / fittedRect.width;
+          final v = (imageY - fittedRect.top) / fittedRect.height;
+          if (u < 0 || u > 1 || v < 0 || v > 1) {
+            _showActionMessage('Keep the brush strokes inside the image.');
+            return;
+          }
+          sourceStroke.add(
+            Offset(u * sourceImage.width, v * sourceImage.height),
+          );
+        }
+        sourceStrokes.add(sourceStroke);
+      }
+      if (!imageRatio.isFinite) return;
+
+      final brushWidth =
+          (_maskEditorController.selectionBrushSize *
+                  canvasSize.width /
+                  fittedRect.width *
+                  sourceImage.width)
+              .clamp(
+                1.0,
+                math.max(sourceImage.width, sourceImage.height).toDouble(),
+              )
+              .toDouble();
+      final selectionPath = Path();
+      final singlePointStrokes = <Offset>[];
+      for (final stroke in sourceStrokes) {
+        if (stroke.length == 1) {
+          singlePointStrokes.add(stroke.single);
+        } else {
+          selectionPath.moveTo(stroke.first.dx, stroke.first.dy);
+          for (final point in stroke.skip(1)) {
+            selectionPath.lineTo(point.dx, point.dy);
+          }
+        }
+      }
+      final cutoutBrushPaint = Paint()
+        ..color = Colors.white
+        ..isAntiAlias = true
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = brushWidth
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..blendMode = BlendMode.dstIn;
+      final cutoutDotPaint = Paint()
+        ..color = Colors.white
+        ..isAntiAlias = true
+        ..blendMode = BlendMode.dstIn;
+      final backgroundBrushPaint = Paint()
+        ..color = Colors.white
+        ..isAntiAlias = true
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = brushWidth
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..blendMode = BlendMode.dstOut;
+      final backgroundDotPaint = Paint()
+        ..color = Colors.white
+        ..isAntiAlias = true
+        ..blendMode = BlendMode.dstOut;
+
+      final cutoutRecorder = ui.PictureRecorder();
+      final cutoutCanvas = Canvas(cutoutRecorder);
+      final imageRect = Rect.fromLTWH(
+        0,
+        0,
+        sourceImage.width.toDouble(),
+        sourceImage.height.toDouble(),
+      );
+      cutoutCanvas.saveLayer(imageRect, Paint());
+      cutoutCanvas.drawImage(
+        sourceImage,
+        Offset.zero,
+        Paint()..isAntiAlias = true,
+      );
+      cutoutCanvas.drawPath(selectionPath, cutoutBrushPaint);
+      for (final point in singlePointStrokes) {
+        cutoutCanvas.drawCircle(point, brushWidth / 2, cutoutDotPaint);
+      }
+      cutoutCanvas.restore();
+      final cutoutPicture = cutoutRecorder.endRecording();
+      cutoutImage = await cutoutPicture.toImage(
+        sourceImage.width,
+        sourceImage.height,
+      );
+      cutoutPicture.dispose();
+
+      final backgroundRecorder = ui.PictureRecorder();
+      final backgroundCanvas = Canvas(backgroundRecorder);
+      backgroundCanvas.saveLayer(imageRect, Paint());
+      backgroundCanvas.drawImage(
+        sourceImage,
+        Offset.zero,
+        Paint()..isAntiAlias = true,
+      );
+      backgroundCanvas.drawPath(selectionPath, backgroundBrushPaint);
+      for (final point in singlePointStrokes) {
+        backgroundCanvas.drawCircle(point, brushWidth / 2, backgroundDotPaint);
+      }
+      backgroundCanvas.restore();
+      final backgroundPicture = backgroundRecorder.endRecording();
+      backgroundImage = await backgroundPicture.toImage(
+        sourceImage.width,
+        sourceImage.height,
+      );
+      backgroundPicture.dispose();
+
+      final cutoutPng = await cutoutImage.toByteData(
+        format: ui.ImageByteFormat.png,
+      );
+      final backgroundPng = await backgroundImage.toByteData(
+        format: ui.ImageByteFormat.png,
+      );
+      if (cutoutPng == null || backgroundPng == null) {
+        throw StateError('Could not create the separated image layers.');
+      }
+
+      final timestamp = DateTime.now().microsecondsSinceEpoch;
+      final tempDirectory = await getTemporaryDirectory();
+      final backgroundFile = File(
+        path.join(tempDirectory.path, 'cinerok_background_$timestamp.png'),
+      );
+      final cutoutFile = File(
+        path.join(tempDirectory.path, 'cinerok_cutout_$timestamp.png'),
+      );
+      temporaryFiles.addAll([backgroundFile, cutoutFile]);
+      await backgroundFile.writeAsBytes(
+        backgroundPng.buffer.asUint8List(
+          backgroundPng.offsetInBytes,
+          backgroundPng.lengthInBytes,
+        ),
+      );
+      await cutoutFile.writeAsBytes(
+        cutoutPng.buffer.asUint8List(
+          cutoutPng.offsetInBytes,
+          cutoutPng.lengthInBytes,
+        ),
+      );
+      final project = Project(
+        id: widget.project.id,
+        name: widget.project.name,
+        createdAt: widget.project.createdAt,
+        updatedAt: widget.project.updatedAt,
+        media: _mediaAssets,
+        durationMs: widget.project.durationMs,
+        thumbnailPath: widget.project.thumbnailPath,
+        aspectRatio: _aspectRatio,
+        playheadUs: _playback?.playheadUs ?? widget.project.playheadUs,
+      );
+      final addedAssets = await widget.projectService.addMediaToProject(
+        project,
+        [
+          SelectedMedia(
+            sourcePath: backgroundFile.path,
+            name: '${path.basenameWithoutExtension(asset.name)}_background.png',
+            type: MediaType.image,
+          ),
+          SelectedMedia(
+            sourcePath: cutoutFile.path,
+            name: '${path.basenameWithoutExtension(asset.name)}_cutout.png',
+            type: MediaType.image,
+          ),
+        ],
+      );
+      if (addedAssets.length != 2) {
+        throw StateError('The separated image layers were not saved.');
+      }
+
+      final before = _captureTimelineSnapshot();
+      final updatedSourceClip = sourceClip.copyWith(
+        mediaAssetId: addedAssets.first.id,
+      );
+      final overlayTrack = await repository.addTrack(sequence, TrackType.video);
+      createdLayerTrack = overlayTrack;
+      final overlayClip = timeline.Clip(
+        id: '${addedAssets.last.id}_layer',
+        trackId: overlayTrack.id,
+        mediaAssetId: addedAssets.last.id,
+        type: timeline.ClipType.image,
+        name: '${path.basenameWithoutExtension(asset.name)} Cutout',
+        timelineStartUs: sourceClip.timelineStartUs,
+        sourceInUs: 0,
+        sourceOutUs: sourceClip.timelineDurationUs,
+      );
+      createdCutoutClip = overlayClip;
+      await repository.insertClip(overlayClip);
+      await repository.updateClipMediaAsset(
+        sourceClip.id,
+        addedAssets.first.id,
+      );
+      sourceAssetReplaced = true;
+      final refreshed = await repository.load(widget.project.id);
+      final updatedClips =
+          refreshed?.clips ??
+          [
+            for (final item in _clips)
+              if (item.id == updatedSourceClip.id) updatedSourceClip else item,
+            overlayClip,
+          ];
+      final updatedTracks = refreshed?.tracks ?? [..._tracks, overlayTrack];
+      if (!mounted) return;
+      _recordUndo(before);
+      setState(() {
+        _mediaAssets = [..._mediaAssets, ...addedAssets];
+        _clips = updatedClips;
+        _tracks = updatedTracks;
+        _selectedClip = overlayClip;
+        _selectedTrack = overlayTrack;
+      });
+      _playback?.updateMedia(_mediaAssets);
+      _playback?.updateClips(updatedClips);
+      await _playback?.updateTracks(updatedTracks);
+      await _playback?.seek(_playback!.playheadUs, loadOnly: true);
+      _maskEditorController.clearSelection();
+      _showActionMessage('Selection and background separated into two layers.');
+    } catch (error) {
+      try {
+        if (sourceAssetReplaced) {
+          await repository.updateClipMediaAsset(sourceClip.id, asset.id);
+        }
+        final cutoutClip = createdCutoutClip;
+        if (cutoutClip != null) await repository.deleteClip(cutoutClip.id);
+        final layerTrack = createdLayerTrack;
+        if (layerTrack != null) await repository.deleteTrack(layerTrack);
+      } catch (_) {
+        // Preserve the original cutout error if best-effort cleanup fails.
+      }
+      _showActionMessage('Could not cut out the selected image: $error');
+    } finally {
+      sourceImage?.dispose();
+      cutoutImage?.dispose();
+      backgroundImage?.dispose();
+      for (final temporaryFile in temporaryFiles) {
+        if (!await temporaryFile.exists()) continue;
+        try {
+          await temporaryFile.delete();
+        } on FileSystemException {
+          // Temporary cutout files can be cleaned up by the operating system.
+        }
+      }
+    }
+  }
+
+  double _selectionCanvasRatio(ui.Image image) {
+    if (_aspectRatio == 'original') {
+      final active = _playback?.activeController;
+      if (active?.value.isInitialized == true &&
+          active!.value.aspectRatio > 0) {
+        return active.value.aspectRatio;
+      }
+      return 16 / 9;
+    }
+    final parts = _aspectRatio.split(':');
+    if (parts.length == 2) {
+      final width = double.tryParse(parts[0]);
+      final height = double.tryParse(parts[1]);
+      if (width != null && height != null && width > 0 && height > 0) {
+        return width / height;
+      }
+    }
+    return image.width / image.height;
+  }
+
+  double _previewAspectRatio() {
+    if (_aspectRatio == 'original') {
+      final active = _playback?.activeController;
+      if (active?.value.isInitialized == true &&
+          active!.value.aspectRatio > 0) {
+        return active.value.aspectRatio;
+      }
+      return 16 / 9;
+    }
+    final parts = _aspectRatio.split(':');
+    if (parts.length == 2) {
+      final width = double.tryParse(parts[0]);
+      final height = double.tryParse(parts[1]);
+      if (width != null && height != null && width > 0 && height > 0) {
+        return width / height;
+      }
+    }
+    return 16 / 9;
   }
 
   Future<void> _trimClip(timeline.Clip updated) async {
@@ -1256,16 +1982,53 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     }
   }
 
-  Future<void> _chooseClipEffect(timeline.Clip clip) async {
+  Future<void> _chooseClipEffect(
+    timeline.Clip clip, {
+    Map<String, Object?>? selectionMask,
+  }) async {
     final before = _captureTimelineSnapshot();
     if (!clip.containsTimelinePosition(_playback?.playheadUs ?? 0)) {
       await _seek(clip.timelineStartUs);
       if (!mounted) return;
     }
-    final initialEffects = CineRokEffectStack.decode(_effectsByClip[clip.id]);
+    final initialEffects = [
+      ...CineRokEffectStack.decode(_effectsByClip[clip.id]),
+    ];
+    if (selectionMask != null) {
+      var maskIndex = initialEffects.lastIndexWhere(
+        (effect) => effect.effectId == 'FX008',
+      );
+      if (maskIndex < 0) {
+        initialEffects.add(
+          CineRokEffectInstance.create(
+            CineRokEffectRegistry.echoMotionTrails,
+            initialEffects.length,
+          ),
+        );
+        maskIndex = initialEffects.length - 1;
+      }
+      if (maskIndex > 0) {
+        final maskEffect = initialEffects.removeAt(maskIndex);
+        initialEffects.insert(0, maskEffect);
+        for (var index = 0; index < initialEffects.length; index++) {
+          initialEffects[index] = initialEffects[index].copyWith(
+            position: index,
+          );
+        }
+        maskIndex = 0;
+      }
+      initialEffects[maskIndex] = initialEffects[maskIndex].copyWith(
+        algorithmVersion:
+            CineRokEffectRegistry.echoMotionTrails.algorithmVersion,
+        mask: selectionMask,
+      );
+    }
     _openEffectEditor(
       _EffectEditorSession(
         initialEffects: initialEffects,
+        maskKeyframeTimeUs: () =>
+            (_playback?.playheadUs ?? clip.timelineStartUs) -
+            clip.timelineStartUs,
         onPreviewChanged: (effects) {
           if (mounted) _previewAndQueueEffectSave(clip, effects);
         },
@@ -1280,6 +2043,9 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
         },
       ),
     );
+    if (selectionMask != null) {
+      _previewAndQueueEffectSave(clip, initialEffects);
+    }
   }
 
   Future<void> _addEffectFromTrack(Track track, int timelineUs) async {
@@ -1428,6 +2194,8 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     _openEffectEditor(
       _EffectEditorSession(
         initialEffects: const [],
+        maskKeyframeTimeUs: () =>
+            (_playback?.playheadUs ?? effectStartUs) - effectStartUs,
         onPreviewChanged: (previewEffects) {
           if (!mounted) return;
           latestEffects = previewEffects;
@@ -2635,6 +3403,8 @@ class _PlaybackControls extends StatefulWidget {
     required this.onCaptureFrame,
     required this.previewResolutionDivisor,
     required this.onPreviewResolutionChanged,
+    required this.maskEditorController,
+    required this.canSelectRegion,
   });
 
   final CineRokPlaybackController playback;
@@ -2646,6 +3416,8 @@ class _PlaybackControls extends StatefulWidget {
   final Future<void> Function() onCaptureFrame;
   final int previewResolutionDivisor;
   final ValueChanged<int> onPreviewResolutionChanged;
+  final EffectMaskEditorController maskEditorController;
+  final bool canSelectRegion;
 
   @override
   State<_PlaybackControls> createState() => _PlaybackControlsState();
@@ -2658,72 +3430,218 @@ class _PlaybackControlsState extends State<_PlaybackControls> {
   Widget build(BuildContext context) {
     final playback = widget.playback;
     final sequenceDurationUs = widget.sequenceDurationUs;
-    return SizedBox(
-      height: 52,
-      child: Row(
-        children: [
-          const SizedBox(width: 8),
-          IconButton(
-            tooltip: 'Previous clip',
-            onPressed: widget.onPrevious,
-            icon: const Icon(Icons.skip_previous, size: 21),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(
+          height: 52,
+          child: Row(
+            children: [
+              const SizedBox(width: 8),
+              IconButton(
+                tooltip: 'Previous clip',
+                onPressed: widget.onPrevious,
+                icon: const Icon(Icons.skip_previous, size: 21),
+              ),
+              IconButton(
+                tooltip: playback.isPlaying ? 'Pause' : 'Play',
+                onPressed: widget.onPlayPause,
+                icon: Icon(
+                  playback.isPlaying ? Icons.pause : Icons.play_arrow,
+                  color: AppColors.primary,
+                  size: 25,
+                ),
+              ),
+              IconButton(
+                tooltip: 'Next clip',
+                onPressed: widget.onNext,
+                icon: const Icon(Icons.skip_next, size: 21),
+              ),
+              IconButton(
+                tooltip: 'Capture frame',
+                onPressed: _capturing
+                    ? null
+                    : () async {
+                        setState(() => _capturing = true);
+                        try {
+                          await widget.onCaptureFrame();
+                        } finally {
+                          if (mounted) setState(() => _capturing = false);
+                        }
+                      },
+                icon: _capturing
+                    ? const SizedBox.square(
+                        dimension: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.photo_camera_outlined, size: 20),
+              ),
+              if (widget.canSelectRegion) ...[
+                IconButton(
+                  tooltip: widget.maskEditorController.isPaintingSelection
+                      ? 'Finish brush selection'
+                      : 'Brush to select an area',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: widget.maskEditorController.toggleBrushSelection,
+                  color: widget.maskEditorController.isPaintingSelection
+                      ? AppColors.primary
+                      : null,
+                  icon: Icon(
+                    widget.maskEditorController.isPaintingSelection
+                        ? Icons.check_circle_outline
+                        : Icons.brush,
+                    size: 19,
+                  ),
+                ),
+              ],
+              if (widget.canSelectRegion &&
+                  widget.maskEditorController.selectionPoints.isNotEmpty)
+                IconButton(
+                  tooltip: 'Clear brush selection',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: widget.maskEditorController.clearSelection,
+                  icon: const Icon(Icons.close, size: 19),
+                ),
+              if (widget.maskEditorController.canEditMask) ...[
+                IconButton(
+                  tooltip: 'Add mask keyframe',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: widget.maskEditorController.activeMask == null
+                      ? null
+                      : widget.maskEditorController.addKeyframe,
+                  icon: const Icon(Icons.add_location_alt_outlined, size: 19),
+                ),
+              ],
+              Flexible(
+                child: Text(
+                  '${_formatTime(playback.playheadUs)} / '
+                  '${_formatTime(sequenceDurationUs)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: AppColors.secondaryText,
+                    fontSize: 10,
+                  ),
+                ),
+              ),
+              _PreviewResolutionMenu(
+                divisor: widget.previewResolutionDivisor,
+                onChanged: widget.onPreviewResolutionChanged,
+              ),
+              IconButton(
+                tooltip: 'Fullscreen preview',
+                onPressed: widget.onFullscreen,
+                icon: const Icon(Icons.fullscreen, size: 21),
+              ),
+            ],
           ),
-          IconButton(
-            tooltip: playback.isPlaying ? 'Pause' : 'Play',
-            onPressed: widget.onPlayPause,
-            icon: Icon(
-              playback.isPlaying ? Icons.pause : Icons.play_arrow,
-              color: AppColors.primary,
-              size: 25,
-            ),
-          ),
-          IconButton(
-            tooltip: 'Next clip',
-            onPressed: widget.onNext,
-            icon: const Icon(Icons.skip_next, size: 21),
-          ),
-          IconButton(
-            tooltip: 'Capture frame',
-            onPressed: _capturing
-                ? null
-                : () async {
-                    setState(() => _capturing = true);
-                    try {
-                      await widget.onCaptureFrame();
-                    } finally {
-                      if (mounted) setState(() => _capturing = false);
-                    }
-                  },
-            icon: _capturing
-                ? const SizedBox.square(
-                    dimension: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.photo_camera_outlined, size: 20),
-          ),
-          Flexible(
-            child: Text(
-              '${_formatTime(playback.playheadUs)} / '
-              '${_formatTime(sequenceDurationUs)}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                color: AppColors.secondaryText,
-                fontSize: 10,
+        ),
+        if (widget.canSelectRegion &&
+            widget.maskEditorController.isPaintingSelection)
+          SizedBox(
+            height: 46,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: Row(
+                children: [
+                  const Text(
+                    'Size',
+                    style: TextStyle(
+                      color: AppColors.secondaryText,
+                      fontSize: 11,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: AppColors.secondaryText.withValues(
+                            alpha: 0.55,
+                          ),
+                        ),
+                      ),
+                      child: Center(
+                        child: Container(
+                          width:
+                              (widget.maskEditorController.selectionBrushSize *
+                                      130)
+                                  .clamp(4.0, 16.0)
+                                  .toDouble(),
+                          height:
+                              (widget.maskEditorController.selectionBrushSize *
+                                      130)
+                                  .clamp(4.0, 16.0)
+                                  .toDouble(),
+                          decoration: const BoxDecoration(
+                            color: AppColors.primary,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Decrease brush size',
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 32,
+                      height: 32,
+                    ),
+                    padding: EdgeInsets.zero,
+                    onPressed:
+                        widget.maskEditorController.selectionBrushSize <= 0.02
+                        ? null
+                        : () =>
+                              widget.maskEditorController.setSelectionBrushSize(
+                                widget.maskEditorController.selectionBrushSize -
+                                    0.01,
+                              ),
+                    icon: const Icon(Icons.remove, size: 18),
+                  ),
+                  Expanded(
+                    child: Slider(
+                      value: widget.maskEditorController.selectionBrushSize,
+                      min: 0.02,
+                      max: 0.12,
+                      divisions: 10,
+                      onChanged:
+                          widget.maskEditorController.setSelectionBrushSize,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Increase brush size',
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 32,
+                      height: 32,
+                    ),
+                    padding: EdgeInsets.zero,
+                    onPressed:
+                        widget.maskEditorController.selectionBrushSize >= 0.12
+                        ? null
+                        : () =>
+                              widget.maskEditorController.setSelectionBrushSize(
+                                widget.maskEditorController.selectionBrushSize +
+                                    0.01,
+                              ),
+                    icon: const Icon(Icons.add, size: 18),
+                  ),
+                  Text(
+                    '${(widget.maskEditorController.selectionBrushSize * 100).round()}%',
+                    style: const TextStyle(
+                      color: AppColors.secondaryText,
+                      fontSize: 10,
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
-          _PreviewResolutionMenu(
-            divisor: widget.previewResolutionDivisor,
-            onChanged: widget.onPreviewResolutionChanged,
-          ),
-          IconButton(
-            tooltip: 'Fullscreen preview',
-            onPressed: widget.onFullscreen,
-            icon: const Icon(Icons.fullscreen, size: 21),
-          ),
-        ],
-      ),
+      ],
     );
   }
 
@@ -2744,6 +3662,7 @@ class _TimelineArea extends StatefulWidget {
     required this.tracks,
     required this.clips,
     required this.selectedClip,
+    required this.previewClip,
     required this.selectedTrack,
     required this.pixelsPerSecond,
     required this.snappingEnabled,
@@ -2765,12 +3684,14 @@ class _TimelineArea extends StatefulWidget {
     required this.onAddEffect,
     required this.onClipAction,
     required this.canPaste,
+    required this.selectionController,
   });
 
   final Sequence sequence;
   final List<Track> tracks;
   final List<timeline.Clip> clips;
   final timeline.Clip? selectedClip;
+  final timeline.Clip? previewClip;
   final Track? selectedTrack;
   final double pixelsPerSecond;
   final bool snappingEnabled;
@@ -2792,6 +3713,7 @@ class _TimelineArea extends StatefulWidget {
   final Future<void> Function(Track, int) onAddEffect;
   final Future<void> Function(_ClipAction) onClipAction;
   final bool canPaste;
+  final EffectMaskEditorController selectionController;
 
   @override
   State<_TimelineArea> createState() => _TimelineAreaState();
@@ -2820,6 +3742,8 @@ class _TimelineAreaState extends State<_TimelineArea> {
   double _pendingZoomScale = 180;
   bool _zoomScrollScheduled = false;
   bool _isPinching = false;
+  bool _clipActionsExpanded = false;
+  bool _maskOptionsExpanded = false;
   timeline.Clip? _trimPreviewClip;
   timeline.Clip? _trimOriginalClip;
   bool _trimmingLeft = false;
@@ -3139,95 +4063,127 @@ class _TimelineAreaState extends State<_TimelineArea> {
     }
   }
 
-  Future<void> _showClipActions() async {
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      backgroundColor: AppColors.surface,
-      builder: (sheetContext) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.72,
-            ),
-            child: ListView(
-              shrinkWrap: true,
-              children: [
-                Text(
-                  widget.selectedClip?.name ?? 'Timeline actions',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                if (widget.selectedClip != null) ...[
-                  _actionSection(sheetContext, 'Edit', [
-                    _ClipAction.cut,
-                    _ClipAction.copy,
-                    if (widget.canPaste) _ClipAction.paste,
-                    _ClipAction.duplicate,
-                    _ClipAction.split,
-                    _ClipAction.delete,
-                  ]),
-                  if (widget.selectedClip!.type == timeline.ClipType.effect)
-                    _actionSection(sheetContext, 'Effects', [
-                      _ClipAction.editEffects,
-                    ])
-                  else if (widget.selectedClip!.type == timeline.ClipType.text)
-                    _actionSection(sheetContext, 'Text', [
-                      _ClipAction.editText,
-                      _ClipAction.effect,
-                    ])
-                  else
-                    _actionSection(sheetContext, 'Adjust', [
-                      if (widget.selectedClip!.type != timeline.ClipType.image)
-                        _ClipAction.volume,
-                      _ClipAction.speed,
-                      if (widget.selectedClip!.type ==
-                              timeline.ClipType.video ||
-                          widget.selectedClip!.type ==
-                              timeline.ClipType.image) ...[
-                        _ClipAction.crop,
-                        _ClipAction.opacity,
-                        _ClipAction.rotation,
-                        _ClipAction.effect,
-                      ],
-                      _ClipAction.reverse,
-                    ]),
-                ] else
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 12),
-                    child: Text(
-                      'Select a clip to see its editing tools.',
-                      style: TextStyle(color: AppColors.secondaryText),
-                    ),
-                  ),
-                if (widget.selectedClip == null && widget.canPaste)
-                  _actionSection(sheetContext, 'Clipboard', [
-                    _ClipAction.paste,
-                  ]),
-                const Divider(height: 24),
-                SwitchListTile.adaptive(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Snap to timeline'),
-                  value: widget.snappingEnabled,
-                  onChanged: (_) {
-                    Navigator.pop(sheetContext);
-                    widget.onClipAction(_ClipAction.toggleSnapping);
-                  },
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
+  void _showClipActions() {
+    setState(() {
+      _clipActionsExpanded = !_clipActionsExpanded;
+      if (!_clipActionsExpanded) _maskOptionsExpanded = false;
+    });
   }
+
+  Widget _buildClipActionsPanel() => AnimatedSize(
+    duration: const Duration(milliseconds: 180),
+    curve: Curves.easeOutCubic,
+    alignment: Alignment.topCenter,
+    child: _clipActionsExpanded
+        ? ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 146),
+            child: Container(
+              width: double.infinity,
+              color: AppColors.surface,
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      widget.selectedClip?.name ?? 'Timeline actions',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (widget.previewClip != null) ...[
+                      _actionSection('Mask', [_ClipAction.maskSelection]),
+                      if (_maskOptionsExpanded) ...[
+                        const Padding(
+                          padding: EdgeInsets.only(top: 2, bottom: 4),
+                          child: Text(
+                            'Centered by default. Brush-select an area to place it there.',
+                            style: TextStyle(
+                              color: AppColors.secondaryText,
+                              fontSize: 10,
+                            ),
+                          ),
+                        ),
+                        _actionSection('Choose shape', [
+                          _ClipAction.maskEllipse,
+                          _ClipAction.maskCircle,
+                          _ClipAction.maskRectangle,
+                        ]),
+                      ],
+                    ],
+                    if (widget.selectionController.hasClosedSelection &&
+                        widget.previewClip != null)
+                      _actionSection('Selected area', [
+                        _ClipAction.cutSelection,
+                        _ClipAction.clearSelection,
+                      ]),
+                    if (widget.selectedClip != null) ...[
+                      _actionSection('Edit', [
+                        _ClipAction.cut,
+                        _ClipAction.copy,
+                        if (widget.canPaste) _ClipAction.paste,
+                        _ClipAction.duplicate,
+                        _ClipAction.split,
+                        _ClipAction.delete,
+                      ]),
+                      if (widget.selectedClip!.type == timeline.ClipType.effect)
+                        _actionSection('Effects', [_ClipAction.editEffects])
+                      else if (widget.selectedClip!.type ==
+                          timeline.ClipType.text)
+                        _actionSection('Text', [
+                          _ClipAction.editText,
+                          _ClipAction.effect,
+                        ])
+                      else
+                        _actionSection('Adjust', [
+                          if (widget.selectedClip!.type !=
+                              timeline.ClipType.image)
+                            _ClipAction.volume,
+                          _ClipAction.speed,
+                          if (widget.selectedClip!.type ==
+                                  timeline.ClipType.video ||
+                              widget.selectedClip!.type ==
+                                  timeline.ClipType.image) ...[
+                            _ClipAction.crop,
+                            _ClipAction.opacity,
+                            _ClipAction.rotation,
+                            _ClipAction.effect,
+                          ],
+                          _ClipAction.reverse,
+                        ]),
+                    ] else if (widget.previewClip == null &&
+                        !widget.selectionController.hasClosedSelection)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 8),
+                        child: Text(
+                          'Select a clip to see its editing tools.',
+                          style: TextStyle(color: AppColors.secondaryText),
+                        ),
+                      ),
+                    if (widget.selectedClip == null && widget.canPaste)
+                      _actionSection('Clipboard', [_ClipAction.paste]),
+                    SwitchListTile.adaptive(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      title: const Text('Snap to timeline'),
+                      value: widget.snappingEnabled,
+                      onChanged: (_) {
+                        setState(() => _clipActionsExpanded = false);
+                        unawaited(
+                          widget.onClipAction(_ClipAction.toggleSnapping),
+                        );
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          )
+        : const SizedBox.shrink(),
+  );
 
   Future<void> _showAddTrackOptions() async {
     await showModalBottomSheet<void>(
@@ -3271,11 +4227,7 @@ class _TimelineAreaState extends State<_TimelineArea> {
     );
   }
 
-  Widget _actionSection(
-    BuildContext sheetContext,
-    String title,
-    List<_ClipAction> actions,
-  ) => Column(
+  Widget _actionSection(String title, List<_ClipAction> actions) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       Padding(
@@ -3299,8 +4251,15 @@ class _TimelineAreaState extends State<_TimelineArea> {
               action: action,
               enabled: _isActionAvailable(action),
               onPressed: () {
-                Navigator.pop(sheetContext);
-                widget.onClipAction(action);
+                if (action == _ClipAction.maskSelection) {
+                  setState(() => _maskOptionsExpanded = !_maskOptionsExpanded);
+                  return;
+                }
+                setState(() {
+                  _clipActionsExpanded = false;
+                  _maskOptionsExpanded = false;
+                });
+                unawaited(widget.onClipAction(action));
               },
             ),
         ],
@@ -3309,6 +4268,31 @@ class _TimelineAreaState extends State<_TimelineArea> {
   );
 
   bool _isActionAvailable(_ClipAction action) {
+    if (action == _ClipAction.maskSelection ||
+        action == _ClipAction.maskEllipse ||
+        action == _ClipAction.maskCircle ||
+        action == _ClipAction.maskRectangle) {
+      final clip = widget.previewClip;
+      if (clip == null ||
+          (clip.type != timeline.ClipType.image &&
+              clip.type != timeline.ClipType.video)) {
+        return false;
+      }
+      final track = widget.tracks
+          .where((item) => item.id == clip.trackId)
+          .firstOrNull;
+      return track != null && !track.isLocked;
+    }
+    if (action == _ClipAction.clearSelection) {
+      return widget.selectionController.selectionPoints.isNotEmpty;
+    }
+    if (action == _ClipAction.cutSelection) {
+      final clip = widget.previewClip;
+      if (!widget.selectionController.hasClosedSelection || clip == null) {
+        return false;
+      }
+      return clip.type == timeline.ClipType.image;
+    }
     if (action == _ClipAction.reverse) return false;
     if (action == _ClipAction.paste) return widget.canPaste;
     final clip = widget.selectedClip;
@@ -3374,6 +4358,7 @@ class _TimelineAreaState extends State<_TimelineArea> {
               ],
             ),
           ),
+          _buildClipActionsPanel(),
           Expanded(
             child: LayoutBuilder(
               builder: (context, constraints) {
@@ -4013,6 +4998,12 @@ class _ClipActionChip extends StatelessWidget {
 
   String get _label => switch (action) {
     _ClipAction.cut => 'Cut',
+    _ClipAction.cutSelection => 'Cut image',
+    _ClipAction.maskSelection => 'Mask',
+    _ClipAction.maskEllipse => 'Ellipse',
+    _ClipAction.maskCircle => 'Circle',
+    _ClipAction.maskRectangle => 'Rectangle',
+    _ClipAction.clearSelection => 'Clear selection',
     _ClipAction.copy => 'Copy',
     _ClipAction.paste => 'Paste',
     _ClipAction.duplicate => 'Duplicate',
@@ -4032,6 +5023,12 @@ class _ClipActionChip extends StatelessWidget {
 
   IconData get _icon => switch (action) {
     _ClipAction.cut => Icons.content_cut,
+    _ClipAction.cutSelection => Icons.content_cut,
+    _ClipAction.maskSelection => Icons.crop_free,
+    _ClipAction.maskEllipse => Icons.panorama_fish_eye,
+    _ClipAction.maskCircle => Icons.circle_outlined,
+    _ClipAction.maskRectangle => Icons.crop_square,
+    _ClipAction.clearSelection => Icons.close,
     _ClipAction.copy => Icons.copy_outlined,
     _ClipAction.paste => Icons.content_paste,
     _ClipAction.duplicate => Icons.control_point_duplicate,
@@ -4235,11 +5232,13 @@ class _PendingEffectSave {
 class _EffectEditorSession {
   const _EffectEditorSession({
     required this.initialEffects,
+    required this.maskKeyframeTimeUs,
     required this.onPreviewChanged,
     required this.onClose,
   });
 
   final List<CineRokEffectInstance> initialEffects;
+  final int Function() maskKeyframeTimeUs;
   final ValueChanged<List<CineRokEffectInstance>> onPreviewChanged;
   final Future<void> Function() onClose;
 }

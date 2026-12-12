@@ -107,6 +107,7 @@ class Clip {
   Clip copyWith({
     String? id,
     String? trackId,
+    String? mediaAssetId,
     String? name,
     int? timelineStartUs,
     int? sourceInUs,
@@ -122,7 +123,7 @@ class Clip {
   }) => Clip(
     id: id ?? this.id,
     trackId: trackId ?? this.trackId,
-    mediaAssetId: mediaAssetId,
+    mediaAssetId: mediaAssetId ?? this.mediaAssetId,
     type: type,
     name: name ?? this.name,
     timelineStartUs: timelineStartUs ?? this.timelineStartUs,
