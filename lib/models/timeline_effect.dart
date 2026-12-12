@@ -798,6 +798,7 @@ class EchoMotionPreset {
     'copyScale',
     'offsetX',
     'offsetY',
+    'motionIsolation',
   ];
   static const animatedParameterKeys = [
     ...commonParameterKeys,
@@ -806,20 +807,26 @@ class EchoMotionPreset {
     'animationCycle',
     'trailBlur',
   ];
+  static const popArtParameterKeys = [
+    ...animatedParameterKeys,
+    'halftoneSize',
+    'posterizeLevels',
+  ];
 
   static const all = <EchoMotionPreset>[
     EchoMotionPreset(
       id: 'ghost_echo',
       name: 'Ghost Echo',
-      description: 'Soft monochrome after-images with a natural fade.',
+      description: 'A clean monochrome trail for portraits and smooth motion.',
       visibleParameterKeys: animatedParameterKeys,
       legacyVisibleParameterKeys: legacyParameterKeys,
       defaults: {
         'preset': 0,
-        'echoCount': 4,
-        'echoSpacingMs': 80,
-        'startingIntensity': 55,
-        'decay': 65,
+        'echoCount': 5,
+        'echoSpacingMs': 90,
+        'startingIntensity': 68,
+        'decay': 74,
+        'motionIsolation': 68,
         'blendMode': 0,
         'rgbOffset': 0,
         'copyScale': 100,
@@ -834,15 +841,16 @@ class EchoMotionPreset {
     EchoMotionPreset(
       id: 'rgb_echo',
       name: 'RGB Echo',
-      description: 'Deep, separated color trails with a stronger RGB edge.',
+      description: 'Bold red, green and blue separation for energetic movement.',
       visibleParameterKeys: [...animatedParameterKeys, 'rgbOffset'],
       legacyVisibleParameterKeys: [...legacyParameterKeys, 'rgbOffset'],
       defaults: {
         'preset': 1,
-        'echoCount': 4,
-        'echoSpacingMs': 75,
-        'startingIntensity': 72,
-        'decay': 58,
+        'echoCount': 5,
+        'echoSpacingMs': 65,
+        'startingIntensity': 82,
+        'decay': 70,
+        'motionIsolation': 55,
         'blendMode': 0,
         'rgbOffset': 4,
         'spiralRotation': 0,
@@ -858,7 +866,7 @@ class EchoMotionPreset {
     EchoMotionPreset(
       id: 'spiral_echo',
       name: 'Spiral Echo',
-      description: 'Rotated and expanding echoes create a curved motion trail.',
+      description: 'Rotated, expanding copies create a controlled circular trail.',
       visibleParameterKeys: [...animatedParameterKeys, 'spiralRotation'],
       legacyVisibleParameterKeys: [...legacyParameterKeys, 'spiralRotation'],
       defaults: {
@@ -867,6 +875,7 @@ class EchoMotionPreset {
         'echoSpacingMs': 90,
         'startingIntensity': 58,
         'decay': 68,
+        'motionIsolation': 42,
         'blendMode': 1,
         'rgbOffset': 0,
         'spiralRotation': 16,
@@ -883,7 +892,7 @@ class EchoMotionPreset {
       id: 'extreme_echo',
       name: 'Extreme Echo',
       description:
-          'Dense, high-energy trails with controlled highlight buildup.',
+        'Dense, bright trails for fast action and high-impact moments.',
       visibleParameterKeys: animatedParameterKeys,
       legacyVisibleParameterKeys: legacyParameterKeys,
       defaults: {
@@ -892,6 +901,7 @@ class EchoMotionPreset {
         'echoSpacingMs': 55,
         'startingIntensity': 82,
         'decay': 82,
+        'motionIsolation': 20,
         'blendMode': 1,
         'rgbOffset': 0,
         'spiralRotation': 0,
@@ -907,7 +917,7 @@ class EchoMotionPreset {
     EchoMotionPreset(
       id: 'soft_echo',
       name: 'Soft Echo',
-      description: 'A gentle animated trail with light blur and slow recovery.',
+      description: 'A restrained, softened trail for subtle cinematic movement.',
       visibleParameterKeys: animatedParameterKeys,
       legacyVisibleParameterKeys: legacyParameterKeys,
       defaults: {
@@ -916,6 +926,7 @@ class EchoMotionPreset {
         'echoSpacingMs': 110,
         'startingIntensity': 38,
         'decay': 58,
+        'motionIsolation': 68,
         'blendMode': 0,
         'rgbOffset': 0,
         'copyScale': 100,
@@ -930,7 +941,7 @@ class EchoMotionPreset {
     EchoMotionPreset(
       id: 'liquid_echo',
       name: 'Liquid Echo',
-      description: 'Fluid colored copies ripple and blend as they travel.',
+      description: 'Fluid ripples bend each copy for a liquid motion treatment.',
       visibleParameterKeys: [...animatedParameterKeys, 'liquidFlow'],
       legacyVisibleParameterKeys: legacyParameterKeys,
       defaults: {
@@ -939,6 +950,7 @@ class EchoMotionPreset {
         'echoSpacingMs': 85,
         'startingIntensity': 54,
         'decay': 72,
+        'motionIsolation': 48,
         'blendMode': 0,
         'rgbOffset': 0,
         'copyScale': 112,
@@ -949,6 +961,34 @@ class EchoMotionPreset {
         'animationCycle': 2.6,
         'trailBlur': 24,
         'liquidFlow': 62,
+      },
+    ),
+    EchoMotionPreset(
+      id: 'pop_art_echo',
+      name: 'Pop Art Echo',
+      description: 'Bold posterized color with a printed halftone dot pattern.',
+      visibleParameterKeys: popArtParameterKeys,
+      legacyVisibleParameterKeys: legacyParameterKeys,
+      defaults: {
+        'preset': 6,
+        'echoCount': 5,
+        'echoSpacingMs': 65,
+        'startingIntensity': 78,
+        'decay': 70,
+        'motionIsolation': 32,
+        'blendMode': 1,
+        'rgbOffset': 2.5,
+        'spiralRotation': 0,
+        'copyScale': 100,
+        'offsetX': 0,
+        'offsetY': 0,
+        'motionPath': 2,
+        'motionAmount': 34,
+        'animationCycle': 1.8,
+        'trailBlur': 0,
+        'liquidFlow': 0,
+        'halftoneSize': 9,
+        'posterizeLevels': 4,
       },
     ),
   ];
@@ -2611,13 +2651,13 @@ class CineRokEffectRegistry {
     id: 'FX008',
     name: 'Echo & Motion Trails',
     category: 'Motion',
-    algorithmVersion: 4,
+    algorithmVersion: 6,
     parameters: [
       EffectParameterDefinition(
         key: 'preset',
         label: 'Look',
         minimum: 0,
-        maximum: 5,
+        maximum: 6,
         defaultValue: 0,
         kind: EffectParameterKind.choice,
         choices: [
@@ -2627,6 +2667,7 @@ class CineRokEffectRegistry {
           'Extreme Echo',
           'Soft Echo',
           'Liquid Echo',
+          'Pop Art Echo',
         ],
       ),
       EffectParameterDefinition(
@@ -2666,6 +2707,16 @@ class CineRokEffectRegistry {
         defaultValue: 65,
         unit: '%',
         description: 'Higher values keep older copies visible for longer.',
+      ),
+      EffectParameterDefinition(
+        key: 'motionIsolation',
+        label: 'Motion Isolation',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 55,
+        unit: '%',
+        description:
+            'Reduces trail opacity in areas that changed very little between frames.',
       ),
       EffectParameterDefinition(
         key: 'blendMode',
@@ -2779,6 +2830,25 @@ class CineRokEffectRegistry {
         unit: '%',
         description:
             'Controls the smooth ripple applied to Liquid Echo copies.',
+      ),
+      EffectParameterDefinition(
+        key: 'halftoneSize',
+        label: 'Dot Size',
+        minimum: 3,
+        maximum: 24,
+        defaultValue: 9,
+        unit: 'px',
+        kind: EffectParameterKind.integer,
+        description: 'Sets the size of the printed halftone dots.',
+      ),
+      EffectParameterDefinition(
+        key: 'posterizeLevels',
+        label: 'Color Levels',
+        minimum: 2,
+        maximum: 8,
+        defaultValue: 4,
+        kind: EffectParameterKind.integer,
+        description: 'Fewer levels create flatter, bolder pop-art colors.',
       ),
     ],
   );

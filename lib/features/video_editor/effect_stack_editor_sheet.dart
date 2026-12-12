@@ -378,6 +378,16 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
         : hasCurrentPreset
         ? preset.legacyVisibleParameterKeys
         : EchoMotionPreset.legacyParameterKeys;
+    const primaryKeys = {
+      'echoCount',
+      'echoSpacingMs',
+      'startingIntensity',
+      'decay',
+      'motionIsolation',
+    };
+    final advancedKeys = visibleParameterKeys
+        .where((key) => !primaryKeys.contains(key))
+        .toList(growable: false);
     return ListView(
       children: [
         if (defaultTargetPlatform != TargetPlatform.android)
@@ -402,6 +412,7 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
                   'extreme_echo' => Icons.flash_on,
                   'soft_echo' => Icons.blur_on,
                   'liquid_echo' => Icons.water_drop,
+                  'pop_art_echo' => Icons.grid_on,
                   _ => Icons.blur_on,
                 }, size: 17),
                 label: Text(item.name),
@@ -420,8 +431,20 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
             ),
           ),
         ),
-        for (final key in visibleParameterKeys)
-          if (byKey.containsKey(key)) _parameterControl(effect, byKey[key]!),
+        for (final key in primaryKeys)
+          if (visibleParameterKeys.contains(key) && byKey.containsKey(key))
+            _parameterControl(effect, byKey[key]!),
+        if (advancedKeys.isNotEmpty)
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            childrenPadding: EdgeInsets.zero,
+            title: const Text('Advanced'),
+            subtitle: const Text('Fine tune color, motion and trail shape'),
+            children: [
+              for (final key in advancedKeys)
+                if (byKey.containsKey(key)) _parameterControl(effect, byKey[key]!),
+            ],
+          ),
         _slider(
           title: 'Overall Effect Mix',
           value: effect.mix,
@@ -1405,6 +1428,11 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
     final cameraShakePreset = current.effectId == 'FX007'
         ? CameraShakePreset.fromId(current.presetId)
         : null;
+    final echoMotionPreset = current.effectId == 'FX008'
+        ? (current.presetId != null
+              ? EchoMotionPreset.fromId(current.presetId)
+              : EchoMotionPreset.fromIndex(current.parameters['preset']))
+        : null;
     if (preset != null) {
       defaults
         ..addAll(preset.defaults)
@@ -1418,6 +1446,7 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
     }
     if (lensPreset != null) defaults.addAll(lensPreset.defaults);
     if (cameraShakePreset != null) defaults.addAll(cameraShakePreset.defaults);
+    if (echoMotionPreset != null) defaults.addAll(echoMotionPreset.defaults);
     _update(
       current.copyWith(
         algorithmVersion: definition.algorithmVersion,
@@ -1426,6 +1455,7 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
             glitchPreset?.id ??
             lensPreset?.id ??
             cameraShakePreset?.id ??
+            echoMotionPreset?.id ??
             current.presetId,
         presetVersion: lensPreset != null
             ? (lensPreset.motionClass == EffectMotionClass.dynamicEffect

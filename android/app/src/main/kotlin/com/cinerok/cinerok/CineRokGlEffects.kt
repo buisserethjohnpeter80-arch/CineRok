@@ -713,12 +713,28 @@ internal class CineRokEchoMotionTrailsEffect(
                 val offsetX = parameter(parameters, "offsetX", 0f, -100f, 100f) / 100f
                 val offsetY = parameter(parameters, "offsetY", 0f, -100f, 100f) / 100f
                 val spiralRotation = parameter(parameters, "spiralRotation", 0f, -45f, 45f)
-                val echoStyle = parameter(parameters, "preset", 0f, 0f, 5f).roundToInt()
+                val echoStyle = parameter(parameters, "preset", 0f, 0f, 6f).roundToInt()
                 val cyclePhase = (timelineUs % cycleUs).toDouble() / cycleUs
                 val validTexture = selection.fallbackTextureId
                     .takeIf { it != 0 } ?: currentInputTextureId
                 val animatedRenderer = algorithmVersion >= 4f && validTexture != 0
                 program.setFloatUniform("uEchoBasePhase", cyclePhase.toFloat())
+                program.setFloatUniform(
+                    "uMotionIsolation",
+                    if (algorithmVersion >= 6f) {
+                        parameter(parameters, "motionIsolation", 55f, 0f, 100f) / 100f
+                    } else {
+                        0f
+                    },
+                )
+                program.setFloatUniform(
+                    "uHalftoneSize",
+                    parameter(parameters, "halftoneSize", 9f, 3f, 24f),
+                )
+                program.setFloatUniform(
+                    "uPosterizeLevels",
+                    parameter(parameters, "posterizeLevels", 4f, 2f, 8f),
+                )
                 for (index in 0 until MAX_ECHOES) {
                     val textureId = selection.textureIds.getOrNull(index)
                         ?.takeIf { selection.valid.getOrNull(index) == true && it != 0 }

@@ -27,6 +27,9 @@ uniform float uSpiralRotation;
 uniform float uSpiralSpread;
 uniform float uTrailBlur;
 uniform float uLiquidFlow;
+uniform float uHalftoneSize;
+uniform float uPosterizeLevels;
+uniform float uMotionIsolation;
 uniform vec4 uEchoTransform0;
 uniform vec4 uEchoTransform1;
 uniform vec4 uEchoTransform2;
@@ -40,6 +43,35 @@ uniform vec4 uEchoShape4;
 uniform float uEchoBasePhase;
 uniform float uMix;
 varying vec2 vTexSamplingCoord;
+
+vec3 popArt(vec3 source, vec2 pixelPosition) {
+  float luminance = clamp(dot(source, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
+  float levels = clamp(uPosterizeLevels, 2.0, 8.0);
+  float stepped = floor(luminance * (levels - 1.0) + 0.5) / (levels - 1.0);
+  vec3 ink;
+  if (stepped < 0.25) {
+    ink = vec3(0.025, 0.035, 0.16);
+  } else if (stepped < 0.5) {
+    ink = vec3(0.02, 0.62, 0.78);
+  } else if (stepped < 0.75) {
+    ink = vec3(0.88, 0.035, 0.28);
+  } else {
+    ink = vec3(1.0, 0.86, 0.12);
+  }
+  float cellSize = max(uHalftoneSize, 3.0);
+  vec2 cell = fract(pixelPosition / cellSize) - 0.5;
+  float dotRadius = (1.0 - clamp(luminance, 0.0, 1.0)) * 0.48;
+  float dotInk = 1.0 - smoothstep(dotRadius - 0.035, dotRadius + 0.035, length(cell));
+  return mix(ink, vec3(0.025, 0.02, 0.08), dotInk * 0.82);
+}
+
+float motionVisibility(vec3 current, vec3 previous) {
+  float difference = max(
+      max(abs(current.r - previous.r), abs(current.g - previous.g)),
+      abs(current.b - previous.b)
+  );
+  return smoothstep(0.035, 0.18, difference);
+}
 
 vec3 styleEcho(vec3 source, float echoIndex, float cyclePhase) {
   if (uAlgorithmVersion < 1.5) return source;
@@ -155,6 +187,7 @@ vec3 softenEchoSample(vec3 centerSample, vec3 smearSample, float echoIndex) {
 void main() {
   vec2 p = vTexSamplingCoord;
   vec4 sharp = texture2D(uTexSampler, p);
+  vec3 currentSource = sharp.rgb;
   float count = clamp(uEchoCount, 0.0, 5.0);
   float intensity = clamp(uStartingIntensity, 0.0, 1.0);
   float decay = clamp(uDecay, 0.0, 1.0);
@@ -162,6 +195,9 @@ void main() {
   if (count < 0.5 || intensity <= 0.0001 || mixAmount <= 0.0001) {
     gl_FragColor = sharp;
     return;
+  }
+  if (uAlgorithmVersion >= 5.0 && uEchoStyle > 5.5) {
+    sharp.rgb = popArt(sharp.rgb, gl_FragCoord.xy);
   }
 
   vec3 blendSum = sharp.rgb;
@@ -181,6 +217,9 @@ void main() {
     float weight = intensity * opacity * echoCoordinates.z;
     vec2 echoUv = echoCoordinates.xy;
     vec3 echoSample = texture2D(uEchoSampler0, echoUv).rgb;
+    if (uAlgorithmVersion >= 6.0) {
+      weight *= mix(1.0, motionVisibility(currentSource, echoSample), uMotionIsolation);
+    }
     if (uAlgorithmVersion >= 4.0 && uTrailBlur > 0.0001) {
       vec2 smearUv = clamp(
           echoUv - echoShape.zw * uTrailBlur * 0.012 * age,
@@ -191,6 +230,9 @@ void main() {
       );
     }
     vec3 echo = styleEcho(echoSample, 0.0, phase);
+    if (uAlgorithmVersion >= 5.0 && uEchoStyle > 5.5) {
+      echo = popArt(echoSample, gl_FragCoord.xy);
+    }
     blendSum += echo * weight;
     blendWeight += weight;
     if (uBlendMode > 0.5 && uBlendMode < 1.5) {
@@ -212,6 +254,9 @@ void main() {
     float weight = intensity * decay * opacity * echoCoordinates.z;
     vec2 echoUv = echoCoordinates.xy;
     vec3 echoSample = texture2D(uEchoSampler1, echoUv).rgb;
+    if (uAlgorithmVersion >= 6.0) {
+      weight *= mix(1.0, motionVisibility(currentSource, echoSample), uMotionIsolation);
+    }
     if (uAlgorithmVersion >= 4.0 && uTrailBlur > 0.0001) {
       vec2 smearUv = clamp(
           echoUv - echoShape.zw * uTrailBlur * 0.012 * age,
@@ -222,6 +267,9 @@ void main() {
       );
     }
     vec3 echo = styleEcho(echoSample, 1.0, phase);
+    if (uAlgorithmVersion >= 5.0 && uEchoStyle > 5.5) {
+      echo = popArt(echoSample, gl_FragCoord.xy);
+    }
     blendSum += echo * weight;
     blendWeight += weight;
     if (uBlendMode > 0.5 && uBlendMode < 1.5) {
@@ -243,6 +291,9 @@ void main() {
     float weight = intensity * decay * decay * opacity * echoCoordinates.z;
     vec2 echoUv = echoCoordinates.xy;
     vec3 echoSample = texture2D(uEchoSampler2, echoUv).rgb;
+    if (uAlgorithmVersion >= 6.0) {
+      weight *= mix(1.0, motionVisibility(currentSource, echoSample), uMotionIsolation);
+    }
     if (uAlgorithmVersion >= 4.0 && uTrailBlur > 0.0001) {
       vec2 smearUv = clamp(
           echoUv - echoShape.zw * uTrailBlur * 0.012 * age,
@@ -253,6 +304,9 @@ void main() {
       );
     }
     vec3 echo = styleEcho(echoSample, 2.0, phase);
+    if (uAlgorithmVersion >= 5.0 && uEchoStyle > 5.5) {
+      echo = popArt(echoSample, gl_FragCoord.xy);
+    }
     blendSum += echo * weight;
     blendWeight += weight;
     if (uBlendMode > 0.5 && uBlendMode < 1.5) {
@@ -274,6 +328,9 @@ void main() {
     float weight = intensity * decay * decay * decay * opacity * echoCoordinates.z;
     vec2 echoUv = echoCoordinates.xy;
     vec3 echoSample = texture2D(uEchoSampler3, echoUv).rgb;
+    if (uAlgorithmVersion >= 6.0) {
+      weight *= mix(1.0, motionVisibility(currentSource, echoSample), uMotionIsolation);
+    }
     if (uAlgorithmVersion >= 4.0 && uTrailBlur > 0.0001) {
       vec2 smearUv = clamp(
           echoUv - echoShape.zw * uTrailBlur * 0.012 * age,
@@ -284,6 +341,9 @@ void main() {
       );
     }
     vec3 echo = styleEcho(echoSample, 3.0, phase);
+    if (uAlgorithmVersion >= 5.0 && uEchoStyle > 5.5) {
+      echo = popArt(echoSample, gl_FragCoord.xy);
+    }
     blendSum += echo * weight;
     blendWeight += weight;
     if (uBlendMode > 0.5 && uBlendMode < 1.5) {
@@ -306,6 +366,9 @@ void main() {
         * echoCoordinates.z;
     vec2 echoUv = echoCoordinates.xy;
     vec3 echoSample = texture2D(uEchoSampler4, echoUv).rgb;
+    if (uAlgorithmVersion >= 6.0) {
+      weight *= mix(1.0, motionVisibility(currentSource, echoSample), uMotionIsolation);
+    }
     if (uAlgorithmVersion >= 4.0 && uTrailBlur > 0.0001) {
       vec2 smearUv = clamp(
           echoUv - echoShape.zw * uTrailBlur * 0.012 * age,
@@ -316,6 +379,9 @@ void main() {
       );
     }
     vec3 echo = styleEcho(echoSample, 4.0, phase);
+    if (uAlgorithmVersion >= 5.0 && uEchoStyle > 5.5) {
+      echo = popArt(echoSample, gl_FragCoord.xy);
+    }
     blendSum += echo * weight;
     blendWeight += weight;
     if (uBlendMode > 0.5 && uBlendMode < 1.5) {
