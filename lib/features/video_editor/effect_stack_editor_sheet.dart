@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/material.dart';
@@ -6,6 +8,7 @@ import '../../models/timeline_effect.dart';
 import '../../theme/app_theme.dart';
 import '../playback/playback_controller.dart';
 import 'effect_mask_editor_controller.dart';
+import 'mask_shape_picker.dart';
 
 class EffectStackEditorSheet extends StatefulWidget {
   const EffectStackEditorSheet({
@@ -303,34 +306,24 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
                   ),
                 ),
                 const SizedBox(height: 8),
-                SizedBox(
-                  height: 102,
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
+                Expanded(
+                  child: GridView.builder(
+                    padding: EdgeInsets.zero,
                     itemCount: CineRokEffectRegistry.all.length,
-                    separatorBuilder: (_, _) => const SizedBox(width: 8),
+                    gridDelegate:
+                        const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 4,
+                          crossAxisSpacing: 8,
+                          mainAxisSpacing: 8,
+                          childAspectRatio: 1.05,
+                        ),
                     itemBuilder: (context, index) {
                       final effect = CineRokEffectRegistry.all[index];
-                      return SizedBox(
-                        width: 102,
-                        child: _effectCard(
-                          effect,
-                          selected: selected?.effectId == effect.id,
-                        ),
+                      return _effectCard(
+                        effect,
+                        selected: selected?.effectId == effect.id,
                       );
                     },
-                  ),
-                ),
-                const Expanded(
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      'Tap a card to select an effect, then choose Adjust to fine-tune it.',
-                      style: TextStyle(
-                        color: AppColors.secondaryText,
-                        fontSize: 11,
-                      ),
-                    ),
                   ),
                 ),
               ],
@@ -383,6 +376,9 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
     }
     if (effect.effectId == 'FX008') {
       return _echoMotionSettings(effect, definition);
+    }
+    if (effect.effectId == 'FX013') {
+      return _lightSettings(effect, definition);
     }
     final rgbMode = effect.effectId == 'FX001'
         ? RGBModePreset.fromIndex(effect.parameters['mode'])
@@ -441,6 +437,73 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
     );
   }
 
+  Widget _lightSettings(
+    CineRokEffectInstance effect,
+    EffectDefinition definition,
+  ) {
+    final isLeak = (effect.parameters['preset'] ?? 0).round() == 1;
+    return ListView(
+      padding: const EdgeInsets.only(bottom: 12),
+      children: [
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: AppColors.divider),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                isLeak ? Icons.wb_sunny_outlined : Icons.flash_on,
+                color: AppColors.primary,
+                size: 22,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      isLeak ? 'Light Leak' : 'White Flash',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      isLeak
+                          ? 'A soft colored glow drifts in from the frame edge.'
+                          : 'A timed white pulse with a smooth fade.',
+                      style: const TextStyle(
+                        color: AppColors.secondaryText,
+                        fontSize: 11,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        for (final parameter in definition.parameters)
+          if (parameter.key == 'preset' ||
+              (isLeak && parameter.key.startsWith('leak')) ||
+              (!isLeak && !parameter.key.startsWith('leak')))
+            _parameterControl(effect, parameter),
+        _slider(
+          title: 'Mix',
+          value: effect.mix,
+          minimum: 0,
+          maximum: 1,
+          divisions: 100,
+          suffix: '%',
+          displayValue: '${(effect.mix * 100).round()}%',
+          onChanged: (value) => _update(effect.copyWith(mix: value)),
+        ),
+      ],
+    );
+  }
+
   Widget _echoMotionSettings(
     CineRokEffectInstance effect,
     EffectDefinition definition,
@@ -490,6 +553,12 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
       'beatOffset',
       'offsetX',
       'offsetY',
+      'leftCopies',
+      'rightCopies',
+      'spacingX',
+      'startOpacity',
+      'opacityDecay',
+      'symmetry',
     };
     final advancedKeys = displayParameterKeys
         .where((key) => !primaryKeys.contains(key))
@@ -519,6 +588,7 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
                   'soft_echo' => Icons.blur_on,
                   'liquid_echo' => Icons.water_drop,
                   'pop_art_echo' => Icons.grid_on,
+                  'symmetric_echo' => Icons.compare_arrows,
                   _ => Icons.blur_on,
                 }, size: 17),
                 label: Text(item.name),
@@ -537,6 +607,15 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
             ),
           ),
         ),
+        if (preset.id == 'symmetric_echo')
+          const ListTile(
+            contentPadding: EdgeInsets.zero,
+            enabled: false,
+            title: Text('Time Delay'),
+            subtitle: Text(
+              'Unavailable until the renderer can guarantee frames come from this clip.',
+            ),
+          ),
         for (final key in primaryKeys)
           if (displayParameterKeys.contains(key) && byKey.containsKey(key))
             _parameterControl(effect, byKey[key]!),
@@ -553,6 +632,7 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
                   _parameterControl(effect, byKey[key]!),
             ],
           ),
+        if (preset.id == 'symmetric_echo') _symmetricEchoCopyControls(effect),
         _slider(
           title: 'Overall Effect Mix',
           value: effect.mix,
@@ -574,6 +654,178 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
     );
   }
 
+  Widget _symmetricEchoCopyControls(CineRokEffectInstance effect) {
+    final parameters = effect.parameters;
+    final leftCount = (parameters['leftEnabled'] ?? 1) >= 0.5
+        ? (parameters['leftCopies'] ?? 5).round()
+        : 0;
+    final rightCount = (parameters['rightEnabled'] ?? 1) >= 0.5
+        ? (parameters['rightCopies'] ?? 5).round()
+        : 0;
+    return ExpansionTile(
+      tilePadding: EdgeInsets.zero,
+      childrenPadding: EdgeInsets.zero,
+      title: const Text('Copy Controls'),
+      subtitle: const Text('Optional adjustments for individual copies'),
+      children: [
+        for (final side in const ['Left', 'Right'])
+          for (
+            var index = 1;
+            index <= (side == 'Left' ? leftCount : rightCount);
+            index++
+          )
+            _symmetricEchoCopyControl(effect, side, index),
+      ],
+    );
+  }
+
+  Widget _symmetricEchoCopyControl(
+    CineRokEffectInstance effect,
+    String side,
+    int index,
+  ) {
+    final prefix = '${side.toLowerCase()}Copy$index';
+    final parameters = effect.parameters;
+    final overridden = (parameters['${prefix}Override'] ?? 0) >= 0.5;
+    return ExpansionTile(
+      tilePadding: const EdgeInsets.only(left: 8),
+      childrenPadding: const EdgeInsets.only(left: 12),
+      title: Row(
+        children: [
+          Expanded(child: Text('$side Copy $index')),
+          Switch(
+            value: overridden,
+            onChanged: (value) =>
+                _setEchoCopyOverride(effect, side, index, value),
+          ),
+        ],
+      ),
+      subtitle: Text(overridden ? 'Custom values' : 'Using preset values'),
+      children: [
+        if (overridden) ...[
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Enabled'),
+            value: (parameters['${prefix}Enabled'] ?? 1) >= 0.5,
+            onChanged: (value) => _updateEffectParameter(
+              effect,
+              '${prefix}Enabled',
+              value ? 1 : 0,
+            ),
+          ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: () => _resetEchoCopy(effect, prefix),
+              icon: const Icon(Icons.restart_alt, size: 16),
+              label: const Text('Reset Copy'),
+            ),
+          ),
+          for (final control in const [
+            ('Opacity', 'Opacity', 0.0, 100.0, '%'),
+            ('Position X', 'PositionX', -100.0, 100.0, '%'),
+            ('Position Y', 'PositionY', -100.0, 100.0, '%'),
+            ('Scale', 'Scale', 10.0, 200.0, '%'),
+            ('Rotation', 'Rotation', -180.0, 180.0, '°'),
+          ])
+            _slider(
+              title: control.$1,
+              value:
+                  parameters['$prefix${control.$2}'] ??
+                  (control.$2 == 'Opacity'
+                      ? (parameters['startOpacity'] ?? 80)
+                      : control.$2 == 'Scale'
+                      ? 100
+                      : 0),
+              minimum: control.$3,
+              maximum: control.$4,
+              divisions: (control.$4 - control.$3).round(),
+              suffix: control.$5,
+              displayValue:
+                  '${(parameters['$prefix${control.$2}'] ?? (control.$2 == 'Opacity'
+                          ? (parameters['startOpacity'] ?? 80)
+                          : control.$2 == 'Scale'
+                          ? 100
+                          : 0)).round()}${control.$5}',
+              onChanged: (value) =>
+                  _updateEffectParameter(effect, '$prefix${control.$2}', value),
+            ),
+        ],
+      ],
+    );
+  }
+
+  void _resetEchoCopy(CineRokEffectInstance effect, String prefix) {
+    final parameters = <String, double>{...effect.parameters}
+      ..removeWhere(
+        (key, _) => [
+          'Override',
+          'Enabled',
+          'Opacity',
+          'PositionX',
+          'PositionY',
+          'Scale',
+          'Rotation',
+        ].any((suffix) => key == '$prefix$suffix'),
+      );
+    _update(effect.copyWith(parameters: parameters));
+  }
+
+  void _setEchoCopyOverride(
+    CineRokEffectInstance effect,
+    String side,
+    int index,
+    bool enabled,
+  ) {
+    final prefix = '${side.toLowerCase()}Copy$index';
+    final parameters = <String, double>{...effect.parameters};
+    if (enabled) {
+      final stepX = (parameters['spacingX'] ?? 8) * index / 100;
+      final stepY = (parameters['spacingY'] ?? 0) * index / 100;
+      final angle = (parameters['directionAngle'] ?? 0) * math.pi / 180;
+      final directionX = stepX * math.cos(angle) - stepY * math.sin(angle);
+      final directionY = stepX * math.sin(angle) + stepY * math.cos(angle);
+      final sideSign = side == 'Left' ? -1.0 : 1.0;
+      final symmetry = (parameters['symmetry'] ?? 1) >= 0.5;
+      final scale = math.max(
+        10.0,
+        100 - index * (parameters['scaleDecay'] ?? 0),
+      );
+      final opacity =
+          (parameters['startOpacity'] ?? 80) *
+          math.pow((parameters['opacityDecay'] ?? 75) / 100, index - 1);
+      parameters.addAll({
+        '${prefix}Override': 1,
+        '${prefix}Enabled': 1,
+        '${prefix}Opacity': opacity.toDouble(),
+        '${prefix}PositionX': (directionX * sideSign * 100)
+            .clamp(-100, 100)
+            .toDouble(),
+        '${prefix}PositionY': (directionY * sideSign * 100)
+            .clamp(-100, 100)
+            .toDouble(),
+        '${prefix}Scale': scale.toDouble(),
+        '${prefix}Rotation':
+            (parameters['rotationStep'] ?? 0) *
+            index *
+            (symmetry ? sideSign : 1),
+      });
+    } else {
+      parameters.removeWhere(
+        (key, _) => [
+          'Override',
+          'Enabled',
+          'Opacity',
+          'PositionX',
+          'PositionY',
+          'Scale',
+          'Rotation',
+        ].any((suffix) => key == '$prefix$suffix'),
+      );
+    }
+    _update(effect.copyWith(parameters: parameters));
+  }
+
   Widget _maskSettings(CineRokEffectInstance effect) {
     final mask = effect.mask!;
     final type = mask['type']?.toString() ?? 'ellipse';
@@ -592,34 +844,25 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
           ],
         ),
         const Padding(
-          padding: EdgeInsets.only(bottom: 6),
+          padding: EdgeInsets.only(bottom: 8),
           child: Text(
             'Mask shape',
-            style: TextStyle(color: AppColors.secondaryText, fontSize: 11),
+            style: TextStyle(
+              color: AppColors.secondaryText,
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+            ),
           ),
         ),
-        Wrap(
-          spacing: 8,
-          runSpacing: 4,
-          children: [
-            for (final item in const [
-              ('ellipse', Icons.panorama_fish_eye, 'Ellipse'),
-              ('circle', Icons.circle_outlined, 'Circle'),
-              ('rectangle', Icons.crop_square, 'Rectangle'),
-            ])
-              ChoiceChip(
-                avatar: Icon(item.$2, size: 16),
-                label: Text(item.$3),
-                selected: type == item.$1,
-                onSelected: (_) =>
-                    _update(effect.copyWith(mask: {...mask, 'type': item.$1})),
-              ),
-          ],
+        MaskShapePicker(
+          selectedType: type,
+          onSelected: (nextType) =>
+              _update(effect.copyWith(mask: {...mask, 'type': nextType})),
         ),
         const Padding(
           padding: EdgeInsets.only(top: 4),
           child: Text(
-            'Tap the preview to reposition the mask.',
+            'Drag to move the mask. Pinch with two fingers to resize it.',
             style: TextStyle(color: AppColors.secondaryText, fontSize: 11),
           ),
         ),
@@ -1393,36 +1636,53 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
               );
               return;
             }
-            _update(
-              effect.copyWith(
-                parameters: {...effect.parameters, parameter.key: next},
-              ),
-            );
+            _updateEffectParameter(effect, parameter.key, next);
           },
         ),
       );
     }
+    var controlMaximum = parameter.maximum;
+    if (effect.effectId == 'FX013') {
+      final duration = effect.parameters['durationMs'] ?? 180;
+      final attack = effect.parameters['attackMs'] ?? 0;
+      final hold = effect.parameters['holdMs'] ?? 0;
+      if (parameter.key == 'attackMs') {
+        controlMaximum = math
+            .min(parameter.maximum, math.max(0, duration - hold - 1))
+            .toDouble();
+      } else if (parameter.key == 'holdMs') {
+        controlMaximum = math
+            .min(parameter.maximum, math.max(0, duration - attack - 1))
+            .toDouble();
+      }
+    }
     final slider = _slider(
       title: parameter.label,
-      value: value,
+      value: value.clamp(parameter.minimum, controlMaximum).toDouble(),
       minimum: parameter.minimum,
-      maximum: parameter.maximum,
+      maximum: controlMaximum,
       suffix: parameter.unit,
-      divisions: parameter.kind == EffectParameterKind.integer
-          ? (parameter.maximum - parameter.minimum).round()
+      divisions: effect.effectId == 'FX013' &&
+              parameter.key == 'flashAtSeconds'
+          ? 300
+          : effect.effectId == 'FX013' && parameter.key == 'leakSpeed'
+          ? 32
+          : parameter.kind == EffectParameterKind.integer
+          ? (controlMaximum - parameter.minimum).round()
           : 100,
-      onChanged: (next) => _update(
-        effect.copyWith(
-          parameters: {
-            ...effect.parameters,
-            parameter.key: parameter.kind == EffectParameterKind.integer
-                ? next.roundToDouble()
-                : next,
-          },
-        ),
+      onChanged: (next) => _updateEffectParameter(
+        effect,
+        parameter.key,
+        parameter.kind == EffectParameterKind.integer
+            ? next.roundToDouble()
+            : next,
       ),
-      displayValue:
-          (effect.effectId == 'FX001' || effect.effectId == 'FX003') &&
+      displayValue: effect.effectId == 'FX013' &&
+              parameter.key == 'flashAtSeconds'
+          ? '${value.toStringAsFixed(1)} s'
+          : effect.effectId == 'FX013' && parameter.key == 'leakSpeed'
+          ? '${value.toStringAsFixed(2)} cycles/s'
+          : (effect.effectId == 'FX001' || effect.effectId == 'FX003') &&
               parameter.key == 'speed'
           ? '${(value * 100).round()}%'
           : null,
@@ -1444,6 +1704,58 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
         ),
       ],
     );
+  }
+
+  void _updateEffectParameter(
+    CineRokEffectInstance effect,
+    String key,
+    double value,
+  ) {
+    final parameters = <String, double>{...effect.parameters, key: value};
+    if (effect.effectId == 'FX013') {
+      final duration = parameters['durationMs'] ?? 180;
+      if (key == 'durationMs') {
+        final attack = math
+            .min(parameters['attackMs'] ?? 0, math.max(0, duration - 1))
+            .toDouble();
+        parameters['attackMs'] = attack;
+        parameters['holdMs'] = math
+            .min(
+              parameters['holdMs'] ?? 0,
+              math.max(0, duration - attack - 1),
+            )
+            .toDouble();
+      } else if (key == 'attackMs') {
+        parameters['attackMs'] = math
+            .min(
+              value,
+              math.max(0, duration - (parameters['holdMs'] ?? 0) - 1),
+            )
+            .toDouble();
+      } else if (key == 'holdMs') {
+        parameters['holdMs'] = math
+            .min(
+              value,
+              math.max(0, duration - (parameters['attackMs'] ?? 0) - 1),
+            )
+            .toDouble();
+      }
+    }
+    final isSymmetricEcho =
+        effect.effectId == 'FX008' &&
+        (effect.parameters['preset'] ?? 0).round() == 7;
+    if (isSymmetricEcho && key == 'symmetry' && value >= 0.5) {
+      parameters['rightCopies'] = parameters['leftCopies'] ?? 5;
+    } else if (isSymmetricEcho &&
+        (parameters['symmetry'] ?? 0) >= 0.5 &&
+        key == 'leftCopies') {
+      parameters['rightCopies'] = value;
+    } else if (isSymmetricEcho &&
+        (parameters['symmetry'] ?? 0) >= 0.5 &&
+        key == 'rightCopies') {
+      parameters['leftCopies'] = value;
+    }
+    _update(effect.copyWith(parameters: parameters));
   }
 
   void _updateRgbMode(CineRokEffectInstance effect, double nextMode) {
@@ -1538,21 +1850,21 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
             ),
           ),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Icon(
                   _effectIcon(effect.id),
                   color: AppColors.primary,
-                  size: 22,
+                  size: 20,
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 3),
                 Text(
                   effect.name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 10),
+                  style: const TextStyle(fontSize: 9),
                 ),
                 const SizedBox(height: 2),
                 if (isApplied)
@@ -1572,7 +1884,7 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
                         fontWeight: FontWeight.w700,
                       ),
                       padding: const EdgeInsets.symmetric(horizontal: 4),
-                      minimumSize: const Size(0, 30),
+                      minimumSize: const Size(0, 24),
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       visualDensity: VisualDensity.compact,
                     ),
@@ -1599,6 +1911,7 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
     'FX003' => Icons.broken_image_outlined,
     'FX004' => Icons.motion_photos_on_outlined,
     'FX012' => Icons.lens_blur_outlined,
+    'FX013' => Icons.flash_on,
     'FX007' => Icons.vibration,
     _ => Icons.auto_awesome_outlined,
   };

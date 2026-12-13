@@ -37,6 +37,7 @@ class VideoPreview extends StatelessWidget {
     this.onSelectionStrokeEnded,
     this.onMaskDragStarted,
     this.onMaskPositionChanged,
+    this.onMaskScaleChanged,
     this.onMaskDragEnded,
     super.key,
   });
@@ -56,6 +57,7 @@ class VideoPreview extends StatelessWidget {
   final VoidCallback? onSelectionStrokeEnded;
   final ValueChanged<Offset>? onMaskDragStarted;
   final ValueChanged<Offset>? onMaskPositionChanged;
+  final ValueChanged<double>? onMaskScaleChanged;
   final VoidCallback? onMaskDragEnded;
   final int previewResolutionDivisor;
   final double outputFrameRate;
@@ -204,7 +206,7 @@ class VideoPreview extends StatelessWidget {
                             vertical: 7,
                           ),
                           child: Text(
-                            'Drag the mask to reposition it',
+                            'Drag to move  ·  Pinch to resize',
                             style: TextStyle(fontSize: 11),
                           ),
                         ),
@@ -294,19 +296,24 @@ class VideoPreview extends StatelessWidget {
                     Positioned.fill(
                       child: GestureDetector(
                         behavior: HitTestBehavior.opaque,
-                        onPanStart: (details) {
+                        onScaleStart: (details) {
                           final point = _normalizedPreviewPoint(
-                            details.localPosition,
+                            details.localFocalPoint,
                             size,
                           );
                           onMaskDragStarted?.call(point);
                           onMaskPositionChanged?.call(point);
                         },
-                        onPanUpdate: (details) => onMaskPositionChanged?.call(
-                          _normalizedPreviewPoint(details.localPosition, size),
-                        ),
-                        onPanEnd: (_) => onMaskDragEnded?.call(),
-                        onPanCancel: onMaskDragEnded,
+                        onScaleUpdate: (details) {
+                          onMaskPositionChanged?.call(
+                            _normalizedPreviewPoint(
+                              details.localFocalPoint,
+                              size,
+                            ),
+                          );
+                          onMaskScaleChanged?.call(details.scale);
+                        },
+                        onScaleEnd: (_) => onMaskDragEnded?.call(),
                         child: const MouseRegion(
                           cursor: SystemMouseCursors.move,
                           child: SizedBox.expand(),
@@ -396,19 +403,36 @@ class _EffectMaskOverlayPainter extends CustomPainter {
         height: ry * 2,
       );
       final type = data['type'] as String? ?? 'ellipse';
+      final handleRect = type == 'circle'
+          ? Rect.fromCircle(center: Offset(x, y), radius: rx)
+          : rect;
       final path = switch (type) {
         'rectangle' => Path()..addRect(rect),
         'circle' =>
           Path()..addOval(Rect.fromCircle(center: Offset(x, y), radius: rx)),
         _ => Path()..addOval(rect),
       };
-      canvas.drawPath(path, Paint()..color = const Color(0x2638D6C0));
+      final outsidePath = Path()
+        ..fillType = PathFillType.evenOdd
+        ..addRect(Offset.zero & size)
+        ..addPath(path, Offset.zero);
+      canvas.drawPath(outsidePath, Paint()..color = const Color(0x26000000));
+      canvas.drawPath(path, Paint()..color = const Color(0x1838D6C0));
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = Colors.white
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.0
+          ..isAntiAlias = true,
+      );
       canvas.drawPath(
         path,
         Paint()
           ..color = const Color(0xFF38D6C0)
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.5,
+          ..strokeWidth = 1.0
+          ..isAntiAlias = true,
       );
       final feather =
           ((data['feather'] as num?)?.toDouble() ?? 0.08) * size.shortestSide;
@@ -416,11 +440,42 @@ class _EffectMaskOverlayPainter extends CustomPainter {
         canvas.drawPath(
           path,
           Paint()
-            ..color = const Color(0x8838D6C0)
+            ..color = const Color(0x5538D6C0)
             ..style = PaintingStyle.stroke
-            ..strokeWidth = feather.clamp(1.0, 20.0).toDouble(),
+            ..strokeWidth = feather.clamp(1.0, 14.0).toDouble()
+            ..isAntiAlias = true,
         );
       }
+      final handles = type == 'rectangle'
+          ? <Offset>[
+              handleRect.topLeft,
+              handleRect.topCenter,
+              handleRect.topRight,
+              handleRect.centerRight,
+              handleRect.bottomRight,
+              handleRect.bottomCenter,
+              handleRect.bottomLeft,
+              handleRect.centerLeft,
+            ]
+          : <Offset>[
+              Offset(x, handleRect.top),
+              Offset(handleRect.right, y),
+              Offset(x, handleRect.bottom),
+              Offset(handleRect.left, y),
+            ];
+      for (final handle in handles) {
+        canvas.drawCircle(handle, 6, Paint()..color = const Color(0xFF111318));
+        canvas.drawCircle(handle, 4.5, Paint()..color = Colors.white);
+        canvas.drawCircle(
+          handle,
+          4.5,
+          Paint()
+            ..color = const Color(0xFF38D6C0)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.5,
+        );
+      }
+      canvas.drawCircle(Offset(x, y), 2.5, Paint()..color = Colors.white);
     }
     if (selectionStrokes.isNotEmpty) {
       final strokeWidth = (size.width * brushSize).clamp(6.0, 80.0).toDouble();
@@ -570,6 +625,81 @@ class _TextClipOverlay extends StatelessWidget {
       final parameters = effect.parameters;
       double value(String key, double fallback) => parameters[key] ?? fallback;
       switch (effect.effectId) {
+        case 'FX013':
+          final effectTimeSeconds = math
+              .max(
+                0.0,
+                clipTimeSeconds -
+                    (effect.runtimeTimeOffsetUs ?? 0) / 1000000,
+              )
+              .toDouble();
+          if (value('preset', 0).round() == 1) {
+            final phaseCycles =
+                (effectTimeSeconds * value('leakSpeed', 0.08)) % 1;
+            final color = switch (value('leakColor', 0).round()) {
+              1 => const Color(0xFFFF941F),
+              2 => const Color(0xFFFF1408),
+              3 => const Color(0xFF2626FF),
+              _ => const Color(0xFFFF4712),
+            };
+            result = CustomPaint(
+              foregroundPainter: _LightLeakPainter(
+                position: value('leakPosition', 0).round().clamp(0, 4).toInt(),
+                color: color,
+                intensity: value('leakIntensity', 52) / 100 * effect.mix,
+                spread: value('leakSpread', 65) / 100,
+                movement: value('leakMovement', 42) / 100,
+                softness: value('leakSoftness', 68) / 100,
+                phaseCycles: phaseCycles.toDouble(),
+              ),
+              child: result,
+            );
+          } else {
+            final elapsedSeconds =
+                effectTimeSeconds - value('flashAtSeconds', 0);
+            final duration = (value('durationMs', 180) / 1000)
+                .clamp(0.04, 1.0)
+                .toDouble();
+            final attack = (value('attackMs', 0) / 1000)
+                .clamp(0.0, math.max(0.0, duration - 0.001))
+                .toDouble();
+            final hold = (value('holdMs', 0) / 1000)
+                .clamp(0.0, math.max(0.0, duration - attack - 0.001))
+                .toDouble();
+            final release = math
+                .max(0.0, duration - attack - hold)
+                .toDouble();
+            double smooth(double t) {
+              final x = t.clamp(0.0, 1.0).toDouble();
+              return x * x * (3 - 2 * x);
+            }
+
+            final envelope = elapsedSeconds < 0 || elapsedSeconds >= duration
+                ? 0.0
+                : attack > 0 && elapsedSeconds < attack
+                ? smooth(elapsedSeconds / attack)
+                : elapsedSeconds < attack + hold
+                ? 1.0
+                : release > 0
+                ? 1 - smooth((elapsedSeconds - attack - hold) / release)
+                : 0.0;
+            final amount = (envelope * value('intensity', 90) / 100 * effect.mix)
+                .clamp(0.0, 1.0)
+                .toDouble();
+            if (amount > 0) {
+              result = Stack(
+                fit: StackFit.expand,
+                children: [
+                  result,
+                  IgnorePointer(
+                    child: ColoredBox(
+                      color: Colors.white.withValues(alpha: amount),
+                    ),
+                  ),
+                ],
+              );
+            }
+          }
         case 'FX007':
           final effectTimeSeconds = math
               .max(
@@ -1131,6 +1261,154 @@ double _textHash(int value) {
         phaseOffset + (reverse ? -1 : 1) * safeTime * safeSpeed * 2 * math.pi;
   }
   return (amplitude * math.cos(angle), amplitude * math.sin(angle), 1 + radial);
+}
+
+class _LightLeakPainter extends CustomPainter {
+  const _LightLeakPainter({
+    required this.position,
+    required this.color,
+    required this.intensity,
+    required this.spread,
+    required this.movement,
+    required this.softness,
+    required this.phaseCycles,
+  });
+
+  final int position;
+  final Color color;
+  final double intensity;
+  final double spread;
+  final double movement;
+  final double softness;
+  final double phaseCycles;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty || intensity <= 0) return;
+    final bounds = Offset.zero & size;
+    final phase = phaseCycles * math.pi * 2;
+    final pulse = 0.88 + 0.12 * (0.5 + 0.5 * math.sin(phase));
+    final alpha = (intensity * pulse).clamp(0.0, 1.0).toDouble();
+    final animatedSpread =
+        (spread * (0.82 + 0.18 * math.sin(phase * 2) * movement))
+        .clamp(0.1, 0.98)
+        .toDouble();
+    final offset = math.sin(phase) * movement * 0.36;
+
+    final coreColor = Color.lerp(color, const Color(0xFFFFC98A), 0.38)!;
+
+    void drawLayer(
+      Alignment begin,
+      Alignment end,
+      Color tint,
+      double width,
+      double opacity,
+    ) {
+      final safeWidth = width.clamp(0.1, 0.99).toDouble();
+      final softStart =
+          safeWidth * (0.72 - softness.clamp(0.1, 1.0).toDouble() * 0.4);
+      final gradient = LinearGradient(
+        begin: begin,
+        end: end,
+        colors: [
+          tint.withValues(alpha: alpha * opacity * 0.55),
+          tint.withValues(alpha: alpha * opacity),
+          tint.withValues(alpha: alpha * opacity * 0.42),
+          tint.withValues(alpha: alpha * opacity * 0.04),
+          tint.withValues(alpha: 0),
+        ],
+        stops: [0, softStart * 0.42, softStart, safeWidth, 1],
+      );
+      canvas.drawRect(
+        bounds,
+        Paint()
+          ..blendMode = BlendMode.screen
+          ..shader = gradient.createShader(bounds),
+      );
+    }
+
+    void drawHotspot(Alignment center) {
+      final gradient = RadialGradient(
+        center: center,
+        radius: 0.78,
+        colors: [
+          coreColor.withValues(alpha: alpha * 0.3),
+          coreColor.withValues(alpha: alpha * 0.12),
+          coreColor.withValues(alpha: 0),
+        ],
+        stops: const [0, 0.36, 1],
+      );
+      canvas.drawRect(
+        bounds,
+        Paint()
+          ..blendMode = BlendMode.screen
+          ..shader = gradient.createShader(bounds),
+      );
+    }
+
+    void drawLeak(Alignment begin, Alignment end, Alignment center) {
+      drawLayer(begin, end, color, animatedSpread, 0.62);
+      drawLayer(begin, end, color, animatedSpread * 1.55, 0.18);
+      drawLayer(begin, end, coreColor, animatedSpread * 0.52, 0.38);
+      drawHotspot(center);
+    }
+
+    void drawLeft() => drawLeak(
+      Alignment.centerLeft,
+      Alignment.centerRight,
+      Alignment(-1, offset),
+    );
+
+    void drawRight() {
+      drawLeak(
+        Alignment.centerRight,
+        Alignment.centerLeft,
+        Alignment(1, offset),
+      );
+    }
+
+    void drawTop() {
+      drawLeak(
+        Alignment.topCenter,
+        Alignment.bottomCenter,
+        Alignment(offset, -1),
+      );
+    }
+
+    void drawBottom() {
+      drawLeak(
+        Alignment.bottomCenter,
+        Alignment.topCenter,
+        Alignment(offset, 1),
+      );
+    }
+
+    switch (position) {
+      case 1:
+        drawRight();
+      case 2:
+        drawTop();
+      case 3:
+        drawBottom();
+      case 4:
+        drawLeft();
+        drawRight();
+        drawTop();
+        drawBottom();
+      default:
+        drawLeft();
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _LightLeakPainter oldDelegate) =>
+      oldDelegate.position != position ||
+      oldDelegate.color != color ||
+      oldDelegate.intensity != intensity ||
+      oldDelegate.spread != spread ||
+      oldDelegate.movement != movement ||
+      oldDelegate.softness != softness ||
+      oldDelegate.phaseCycles != phaseCycles;
 }
 
 class _EffectImagePreview extends StatelessWidget {

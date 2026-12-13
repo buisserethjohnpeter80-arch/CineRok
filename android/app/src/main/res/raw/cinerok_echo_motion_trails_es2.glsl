@@ -6,6 +6,7 @@ precision mediump float;
 #endif
 
 uniform sampler2D uTexSampler;
+uniform sampler2D uCopyOverrideSampler;
 uniform sampler2D uEchoSampler0;
 uniform sampler2D uEchoSampler1;
 uniform sampler2D uEchoSampler2;
@@ -21,6 +22,20 @@ uniform float uStartingIntensity;
 uniform float uDecay;
 uniform float uBlendMode;
 uniform float uEchoStyle;
+uniform float uLeftEnabled;
+uniform float uRightEnabled;
+uniform float uLeftCopies;
+uniform float uRightCopies;
+uniform float uSpacingX;
+uniform float uSpacingY;
+uniform float uStartOpacity;
+uniform float uOpacityDecay;
+uniform float uScaleDecay;
+uniform float uRotationStep;
+uniform vec2 uDirection;
+uniform float uSymmetry;
+uniform float uShowOriginal;
+uniform float uFrameAspect;
 uniform float uAlgorithmVersion;
 uniform float uRgbOffset;
 uniform float uSpiralRotation;
@@ -232,9 +247,112 @@ vec3 softenEchoSample(vec3 centerSample, vec3 smearSample, float echoIndex) {
   return mix(centerSample, smearSample, blurMix);
 }
 
+vec3 spatialBlendColor(vec3 destination, vec3 source, float mode) {
+  if (mode > 0.5 && mode < 1.5) {
+    return 1.0 - (1.0 - destination) * (1.0 - source);
+  }
+  if (mode > 1.5 && mode < 2.5) return min(destination + source, vec3(1.0));
+  if (mode >= 2.5) return max(destination, source);
+  return source;
+}
+
+vec4 spatialOver(vec4 destination, vec4 source, float opacity, float mode) {
+  float sourceAlpha = clamp(source.a * opacity, 0.0, 1.0);
+  float destinationAlpha = clamp(destination.a, 0.0, 1.0);
+  float outputAlpha = sourceAlpha + destinationAlpha * (1.0 - sourceAlpha);
+  if (outputAlpha <= 0.00001) return vec4(0.0);
+  vec3 blended = spatialBlendColor(destination.rgb, source.rgb, mode);
+  vec3 outputPremultiplied =
+      destination.rgb * destinationAlpha * (1.0 - sourceAlpha) +
+      source.rgb * sourceAlpha * (1.0 - destinationAlpha) +
+      blended * sourceAlpha * destinationAlpha;
+  return vec4(outputPremultiplied / outputAlpha, outputAlpha);
+}
+
+vec4 spatialEchoCopy(vec2 p, vec4 destination, float side, float index,
+                     float copies, float blendMode) {
+  if (index <= copies) {
+      vec2 displacement = vec2(uSpacingX, uSpacingY) * (index * 0.01);
+      displacement = vec2(
+          displacement.x * uDirection.x - displacement.y * uDirection.y,
+          displacement.x * uDirection.y + displacement.y * uDirection.x
+      ) * side;
+      float overrideX = ((index - 1.0) * 2.0 + 0.5) / 20.0;
+      float overrideY = side < 0.0 ? 0.25 : 0.75;
+      vec4 overrideA = texture2D(uCopyOverrideSampler, vec2(overrideX, overrideY));
+      vec4 overrideB = texture2D(
+          uCopyOverrideSampler, vec2(overrideX + 1.0 / 20.0, overrideY)
+      );
+      bool hasOverride = overrideA.r > 0.5;
+      if (!hasOverride || overrideA.g > 0.5) {
+      if (hasOverride) {
+        displacement = vec2(overrideA.a, overrideB.r) * 2.0 - vec2(1.0);
+      }
+      float rotationDirection = mix(1.0, side, uSymmetry);
+      float rotation = hasOverride
+          ? overrideB.b * 360.0 - 180.0
+          : uRotationStep * index * rotationDirection;
+      float angle = rotation * 0.01745329252;
+      float aspect = max(uFrameAspect, 0.0001);
+      vec2 centered = p - vec2(0.5) - displacement;
+      centered.x *= aspect;
+      float cosine = cos(angle);
+      float sine = sin(angle);
+      vec2 rotated = vec2(
+          centered.x * cosine + centered.y * sine,
+          -centered.x * sine + centered.y * cosine
+      );
+      rotated.x /= aspect;
+      float scale = hasOverride
+          ? mix(0.1, 2.0, overrideB.g)
+          : max(0.1, 1.0 - index * uScaleDecay * 0.01);
+      vec2 sourceUv = rotated / scale + vec2(0.5);
+      vec4 source = vec4(0.0);
+      if (sourceUv.x >= 0.0 && sourceUv.x <= 1.0 &&
+          sourceUv.y >= 0.0 && sourceUv.y <= 1.0) {
+        source = texture2D(uTexSampler, sourceUv);
+      }
+      float opacity = hasOverride
+          ? overrideA.b
+          : uStartOpacity * pow(uOpacityDecay, index - 1.0);
+      destination = spatialOver(destination, source, opacity, blendMode);
+      }
+  }
+  return destination;
+}
+
 void main() {
   vec2 p = vTexSamplingCoord;
   vec4 sharp = texture2D(uTexSampler, p);
+  if (uAlgorithmVersion >= 11.0 && uEchoStyle > 6.5) {
+    float mixAmount = clamp(uMix, 0.0, 1.0);
+    float blendMode = clamp(uBlendMode, 0.0, 3.0);
+    vec4 composite = vec4(0.0);
+    for (int copyIndex = 10; copyIndex >= 1; copyIndex--) {
+      float index = float(copyIndex);
+      if (uLeftEnabled > 0.5) {
+        composite = spatialEchoCopy(p, composite, -1.0, index, uLeftCopies, blendMode);
+      }
+      if (uRightEnabled > 0.5) {
+        composite = spatialEchoCopy(p, composite, 1.0, index, uRightCopies, blendMode);
+      }
+    }
+    if (uShowOriginal > 0.5) {
+      composite = spatialOver(composite, sharp, 1.0, 0.0);
+    }
+    float effectAmount = mixAmount * effectMaskCoverage(p);
+    float outputAlpha = mix(sharp.a, composite.a, effectAmount);
+    vec3 outputPremultiplied = mix(
+        sharp.rgb * sharp.a,
+        composite.rgb * composite.a,
+        effectAmount
+    );
+    gl_FragColor = vec4(
+        outputPremultiplied / max(outputAlpha, 0.00001),
+        outputAlpha
+    );
+    return;
+  }
   vec3 currentSource = sharp.rgb;
   float count = clamp(uEchoCount, 0.0, 5.0);
   float intensity = clamp(uStartingIntensity, 0.0, 1.0);
@@ -286,8 +404,10 @@ void main() {
     blendWeight += weight;
     if (uBlendMode > 0.5 && uBlendMode < 1.5) {
       composite = 1.0 - (1.0 - composite) * (1.0 - echo * weight);
-    } else if (uBlendMode >= 1.5) {
+    } else if (uBlendMode < 2.5) {
       composite = min(composite + echo * weight, vec3(1.0));
+    } else {
+      composite = max(composite, echo * weight);
     }
   }
   if (count > 1.5 && uEchoValid1 > 0.5) {
@@ -324,8 +444,10 @@ void main() {
     blendWeight += weight;
     if (uBlendMode > 0.5 && uBlendMode < 1.5) {
       composite = 1.0 - (1.0 - composite) * (1.0 - echo * weight);
-    } else if (uBlendMode >= 1.5) {
+    } else if (uBlendMode < 2.5) {
       composite = min(composite + echo * weight, vec3(1.0));
+    } else {
+      composite = max(composite, echo * weight);
     }
   }
   if (count > 2.5 && uEchoValid2 > 0.5) {
@@ -362,8 +484,10 @@ void main() {
     blendWeight += weight;
     if (uBlendMode > 0.5 && uBlendMode < 1.5) {
       composite = 1.0 - (1.0 - composite) * (1.0 - echo * weight);
-    } else if (uBlendMode >= 1.5) {
+    } else if (uBlendMode < 2.5) {
       composite = min(composite + echo * weight, vec3(1.0));
+    } else {
+      composite = max(composite, echo * weight);
     }
   }
   if (count > 3.5 && uEchoValid3 > 0.5) {
@@ -400,8 +524,10 @@ void main() {
     blendWeight += weight;
     if (uBlendMode > 0.5 && uBlendMode < 1.5) {
       composite = 1.0 - (1.0 - composite) * (1.0 - echo * weight);
-    } else if (uBlendMode >= 1.5) {
+    } else if (uBlendMode < 2.5) {
       composite = min(composite + echo * weight, vec3(1.0));
+    } else {
+      composite = max(composite, echo * weight);
     }
   }
   if (count > 4.5 && uEchoValid4 > 0.5) {
@@ -438,8 +564,10 @@ void main() {
     blendWeight += weight;
     if (uBlendMode > 0.5 && uBlendMode < 1.5) {
       composite = 1.0 - (1.0 - composite) * (1.0 - echo * weight);
-    } else if (uBlendMode >= 1.5) {
+    } else if (uBlendMode < 2.5) {
       composite = min(composite + echo * weight, vec3(1.0));
+    } else {
+      composite = max(composite, echo * weight);
     }
   }
 

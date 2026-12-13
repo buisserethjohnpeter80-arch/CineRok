@@ -8,7 +8,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('CineRok effect registry', () {
-    test('preserves existing IDs and registers FX008', () {
+    test('preserves existing IDs and registers current effects', () {
       expect(CineRokEffectRegistry.all.map((effect) => effect.id), [
         'FX001',
         'FX002',
@@ -17,64 +17,111 @@ void main() {
         'FX007',
         'FX004',
         'FX008',
+        'FX013',
       ]);
     });
 
-    test(
-      'registers seven stable FX008 presets and persists their V10 controls',
-      () {
-        const expectedIds = [
-          'ghost_echo',
-          'rgb_echo',
-          'spiral_echo',
-          'extreme_echo',
-          'soft_echo',
-          'liquid_echo',
-          'pop_art_echo',
-        ];
-        final definition = CineRokEffectRegistry.echoMotionTrails;
-        expect(definition.algorithmVersion, 10);
-        expect(EchoMotionPreset.all.map((preset) => preset.id), expectedIds);
-        expect(
-          definition.parameters
-              .singleWhere((parameter) => parameter.key == 'preset')
-              .choices,
-          [
-            'Ghost Echo',
-            'RGB Echo',
-            'Spiral Echo',
-            'Extreme Echo',
-            'Soft Echo',
-            'Liquid Echo',
-            'Pop Art Echo',
-          ],
-        );
+    test('registers stable FX008 presets and persists their controls', () {
+      const expectedIds = [
+        'ghost_echo',
+        'rgb_echo',
+        'spiral_echo',
+        'extreme_echo',
+        'soft_echo',
+        'liquid_echo',
+        'pop_art_echo',
+        'symmetric_echo',
+      ];
+      final definition = CineRokEffectRegistry.echoMotionTrails;
+      expect(definition.algorithmVersion, 11);
+      expect(EchoMotionPreset.all.map((preset) => preset.id), expectedIds);
+      expect(
+        definition.parameters
+            .singleWhere((parameter) => parameter.key == 'preset')
+            .choices,
+        [
+          'Ghost Echo',
+          'RGB Echo',
+          'Spiral Echo',
+          'Extreme Echo',
+          'Soft Echo',
+          'Liquid Echo',
+          'Pop Art Echo',
+          'Symmetric Echo',
+        ],
+      );
+      final parametersByKey = {
+        for (final parameter in definition.parameters) parameter.key: parameter,
+      };
+      expect(parametersByKey['leftCopies']!.maximum, 10);
+      expect(parametersByKey['rightCopies']!.maximum, 10);
+      expect(parametersByKey['spacingX']!.maximum, 30);
+      expect(parametersByKey['spacingY']!.minimum, -30);
+      expect(parametersByKey['timeDelayMs']!.defaultValue, 0);
+      expect(parametersByKey['timeDelayMs']!.maximum, 500);
+      expect(parametersByKey['blendMode']!.choices, [
+        'Normal',
+        'Screen',
+        'Additive',
+        'Lighten',
+      ]);
 
-        final initial = CineRokEffectInstance.create(definition, 2);
-        expect(initial.algorithmVersion, 10);
-        for (var index = 0; index < EchoMotionPreset.all.length; index++) {
-          final preset = EchoMotionPreset.all[index];
-          final configured = initial.copyWith(
-            algorithmVersion: 10,
+      final initial = CineRokEffectInstance.create(definition, 2);
+      expect(initial.algorithmVersion, 11);
+      for (var index = 0; index < EchoMotionPreset.all.length; index++) {
+        final preset = EchoMotionPreset.all[index];
+        final configured = initial.copyWith(
+          algorithmVersion: 11,
+          presetId: preset.id,
+          parameters: {...definition.defaultParameters, ...preset.defaults},
+        );
+        final restored = CineRokEffectInstance.fromMap(configured.toMap());
+        expect(restored.presetId, preset.id);
+        expect(restored.parameters['preset'], index);
+        expect(
+          restored.parameters['motionPath'],
+          preset.defaults['motionPath'],
+        );
+        expect(
+          restored.parameters['animationCycle'],
+          preset.defaults['animationCycle'],
+        );
+        expect(restored.algorithmVersion, 11);
+        expect(restored.position, 2);
+      }
+    });
+
+    test('Symmetric Echo defaults and individual copy overrides persist', () {
+      final preset = EchoMotionPreset.fromId('symmetric_echo');
+      expect(preset.defaults['leftCopies'], 5);
+      expect(preset.defaults['rightCopies'], 5);
+      expect(preset.defaults['spacingX'], 8);
+      expect(preset.defaults['startOpacity'], 80);
+      expect(preset.defaults['opacityDecay'], 75);
+      expect(preset.defaults['timeDelayMs'] ?? 0, 0);
+
+      final effect =
+          CineRokEffectInstance.create(
+            CineRokEffectRegistry.echoMotionTrails,
+            0,
+          ).copyWith(
             presetId: preset.id,
-            parameters: {...definition.defaultParameters, ...preset.defaults},
+            algorithmVersion: 11,
+            parameters: {
+              ...CineRokEffectRegistry.echoMotionTrails.defaultParameters,
+              ...preset.defaults,
+              'leftCopy2Override': 1,
+              'leftCopy2Enabled': 0,
+              'leftCopy2Opacity': 42,
+              'rightCopy5PositionX': -7,
+            },
           );
-          final restored = CineRokEffectInstance.fromMap(configured.toMap());
-          expect(restored.presetId, preset.id);
-          expect(restored.parameters['preset'], index);
-          expect(
-            restored.parameters['motionPath'],
-            preset.defaults['motionPath'],
-          );
-          expect(
-            restored.parameters['animationCycle'],
-            preset.defaults['animationCycle'],
-          );
-          expect(restored.algorithmVersion, 10);
-          expect(restored.position, 2);
-        }
-      },
-    );
+      final restored = CineRokEffectInstance.fromMap(effect.toMap());
+      expect(restored.parameters['leftCopy2Override'], 1);
+      expect(restored.parameters['leftCopy2Enabled'], 0);
+      expect(restored.parameters['leftCopy2Opacity'], 42);
+      expect(restored.parameters['rightCopy5PositionX'], -7);
+    });
 
     test('keeps saved FX008 V1 to V3 renderer versions on load and save', () {
       for (final version in [1, 2, 3]) {

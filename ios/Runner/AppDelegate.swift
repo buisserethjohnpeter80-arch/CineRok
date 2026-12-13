@@ -364,6 +364,81 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
       return mix(base, result, clamp(amount, 0.0, 1.0));
     }
     """)
+  private static let lightLeakKernel = CIKernel(source: """
+    kernel vec4 cinerokLightLeak(sampler source, float intensity, float spread,
+        float movement, float softnessAmount, float phaseCycles, float position, float colorPreset,
+        float originX, float originY, float imageWidth, float imageHeight) {
+      vec2 p = destCoord();
+      vec2 uv = (p - vec2(originX, originY)) / vec2(imageWidth, imageHeight);
+      vec4 base = sample(source, samplerTransform(source, p));
+      float aspect = max(imageWidth / max(imageHeight, 1.0), 0.0001);
+      float shortSideScale = min(aspect, 1.0);
+      vec2 normalized = uv * vec2(aspect / shortSideScale, 1.0 / shortSideScale);
+      float phase = phaseCycles * 6.2831853;
+      float edgeDistance = 0.0;
+      float along = 0.0;
+      float alongLength = 1.0;
+      if (position < 0.5) {
+        edgeDistance = normalized.x;
+        along = normalized.y;
+        alongLength = 1.0 / shortSideScale;
+      } else if (position < 1.5) {
+        edgeDistance = aspect / shortSideScale - normalized.x;
+        along = normalized.y;
+        alongLength = 1.0 / shortSideScale;
+      } else if (position < 2.5) {
+        edgeDistance = normalized.y;
+        along = normalized.x;
+        alongLength = aspect / shortSideScale;
+      } else if (position < 3.5) {
+        edgeDistance = 1.0 / shortSideScale - normalized.y;
+        along = normalized.x;
+        alongLength = aspect / shortSideScale;
+      } else {
+        edgeDistance = min(
+          min(normalized.x, aspect / shortSideScale - normalized.x),
+          min(normalized.y, 1.0 / shortSideScale - normalized.y));
+        along = normalized.x;
+        alongLength = aspect / shortSideScale;
+      }
+      float center = alongLength * (0.5 + sin(phase) * 0.18 * movement);
+      float center2 = alongLength * (0.5 + sin(phase * 2.0 + 0.9) * 0.24 * movement);
+      float alongDistance = abs(along - center) / max(alongLength * 0.58, 0.0001);
+      float coreAlongDistance = abs(along - center2) / max(alongLength * 0.36, 0.0001);
+      float alongCoverage = 0.52 + 0.48 * exp(-alongDistance * alongDistance);
+      float coreAlongCoverage = 0.34 + 0.66 * exp(-coreAlongDistance * coreAlongDistance);
+      float organicEdge = sin(along * 8.0 + phase) * 0.04
+          + sin(along * 19.0 - phase * 2.0) * 0.018
+          + sin(along * 37.0 + phase * 3.0) * 0.007;
+      float dynamicSpread = max(0.06,
+          spread * (0.82 + 0.18 * sin(phase * 2.0) * movement)
+          + organicEdge * movement);
+      float edgeSoftness = dynamicSpread * mix(0.12, 0.78, clamp(softnessAmount, 0.1, 1.0));
+      float irregularBoundary = organicEdge * movement * 0.45;
+      float edgeGlow = 1.0 - smoothstep(
+          max(0.0, dynamicSpread - edgeSoftness),
+          max(0.01, dynamicSpread + irregularBoundary), edgeDistance);
+      float bloomWidth = min(1.45, dynamicSpread * 1.55);
+      float bloomSoftness = max(edgeSoftness, bloomWidth * 0.48);
+      float bloom = 1.0 - smoothstep(
+          max(0.0, bloomWidth - bloomSoftness), bloomWidth, edgeDistance);
+      float coreWidth = max(0.025, dynamicSpread * (0.10 + 0.13 * softnessAmount));
+      float coreDistance = (edgeDistance - dynamicSpread * 0.18) / coreWidth;
+      float hotCore = exp(-coreDistance * coreDistance) * coreAlongCoverage;
+      float slowPulse = 0.88 + 0.12 * (0.5 + 0.5 * sin(phase));
+      vec3 tint = vec3(1.0, 0.28, 0.07);
+      if (colorPreset > 0.5 && colorPreset < 1.5) tint = vec3(1.0, 0.58, 0.12);
+      else if (colorPreset > 1.5 && colorPreset < 2.5) tint = vec3(1.0, 0.08, 0.03);
+      else if (colorPreset > 2.5) tint = vec3(0.15, 0.15, 1.0);
+      vec3 warmCore = mix(tint, vec3(1.0, 0.76, 0.48), 0.38);
+      vec3 leakColor = tint * (edgeGlow * alongCoverage * 0.62 + bloom * 0.16);
+      leakColor += warmCore * (hotCore * 0.34);
+      leakColor *= clamp(intensity * slowPulse, 0.0, 1.0);
+      leakColor = clamp(leakColor, 0.0, 1.0);
+      vec3 screenBlend = vec3(1.0) - (vec3(1.0) - base.rgb) * (vec3(1.0) - leakColor);
+      return vec4(screenBlend, base.a);
+    }
+    """)
   private static let proceduralGlitchKernel = CIKernel(source: """
     float cinerokProcHash(vec2 p) {
       vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -1121,6 +1196,100 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
       guard mixAmount > 0 else { continue }
 
       switch effect["effectId"] as? String {
+      case "FX013":
+        let preset = Int(max(0, min(1, value("preset", 0))).rounded())
+        if preset == 1 {
+          let intensity = max(0, min(1, value("leakIntensity", 52) / 100 * mixAmount))
+          guard intensity > 0 else { continue }
+          guard let kernel = Self.lightLeakKernel else {
+            throw NSError(
+              domain: "CineRokFX013",
+              code: 2,
+              userInfo: [NSLocalizedDescriptionKey: "Light Leak could not initialize its video renderer."]
+            )
+          }
+          let speed = max(0.03, min(0.35, value("leakSpeed", 0.08)))
+          let phaseCycles = (effectTimeSeconds * speed).truncatingRemainder(dividingBy: 1)
+          guard let output = kernel.apply(
+            extent: extent,
+            roiCallback: { _, rect in rect },
+            arguments: [
+              image,
+              NSNumber(value: intensity),
+              NSNumber(value: max(0.1, min(1, value("leakSpread", 65) / 100))),
+              NSNumber(value: max(0, min(1, value("leakMovement", 42) / 100))),
+              NSNumber(value: max(0.1, min(1, value("leakSoftness", 68) / 100))),
+              NSNumber(value: phaseCycles),
+              NSNumber(value: max(0, min(4, value("leakPosition", 0)))),
+              NSNumber(value: max(0, min(3, value("leakColor", 0)))),
+              NSNumber(value: Double(extent.origin.x)),
+              NSNumber(value: Double(extent.origin.y)),
+              NSNumber(value: width),
+              NSNumber(value: height),
+            ]
+          ) else {
+            throw NSError(
+              domain: "CineRokFX013",
+              code: 3,
+              userInfo: [NSLocalizedDescriptionKey: "Light Leak could not render a video frame."]
+            )
+          }
+          image = output.cropped(to: extent)
+          continue
+        }
+        let flashAt = max(0, min(30, value("flashAtSeconds", 0)))
+        let elapsed = effectTimeSeconds - flashAt
+        let duration = max(0.04, min(1, value("durationMs", 180) / 1000))
+        let attack = max(
+          0,
+          min(duration - 0.001, value("attackMs", 0) / 1000)
+        )
+        let hold = max(
+          0,
+          min(duration - attack - 0.001, value("holdMs", 0) / 1000)
+        )
+        let release = max(0, duration - attack - hold)
+        let envelope: Double
+        if elapsed < 0 || elapsed >= duration {
+          envelope = 0
+        } else if attack > 0 && elapsed < attack {
+          let x = max(0, min(1, elapsed / attack))
+          envelope = x * x * (3 - 2 * x)
+        } else if elapsed < attack + hold {
+          envelope = 1
+        } else if release > 0 {
+          let x = max(0, min(1, (elapsed - attack - hold) / release))
+          envelope = 1 - x * x * (3 - 2 * x)
+        } else {
+          envelope = 0
+        }
+        let amount = max(
+          0,
+          min(1, envelope * value("intensity", 90) / 100 * mixAmount)
+        )
+        guard amount > 0 else { continue }
+        guard let filter = CIFilter(name: "CIColorMatrix") else {
+          throw NSError(
+            domain: "CineRokFX013",
+            code: 1,
+            userInfo: [NSLocalizedDescriptionKey: "White Flash could not initialize its video renderer."]
+          )
+        }
+        let sourceAmount = 1 - amount
+        filter.setValue(image, forKey: kCIInputImageKey)
+        filter.setValue(CIVector(x: sourceAmount, y: 0, z: 0, w: 0), forKey: "inputRVector")
+        filter.setValue(
+          CIVector(x: 0, y: sourceAmount, z: 0, w: 0), forKey: "inputGVector"
+        )
+        filter.setValue(
+          CIVector(x: 0, y: 0, z: sourceAmount, w: 0), forKey: "inputBVector"
+        )
+        filter.setValue(CIVector(x: 0, y: 0, z: 0, w: 1), forKey: "inputAVector")
+        filter.setValue(
+          CIVector(x: amount, y: amount, z: amount, w: 0), forKey: "inputBiasVector"
+        )
+        image = (filter.outputImage ?? image).cropped(to: extent)
+
       case "FX001":
         guard let kernel = Self.rgbSplitKernel else {
           throw NSError(
@@ -2090,6 +2259,7 @@ private final class CineRokEffectImagePreviewPlatformView: NSObject, FlutterPlat
     effects.contains { effect in
       guard (effect["enabled"] as? Bool) != false else { return false }
       switch effect["effectId"] as? String {
+      case "FX013": return true
       case "FX003": return true
       case "FX001":
         let parameters = effect["parameters"] as? [String: Any] ?? [:]

@@ -12,6 +12,7 @@ import androidx.media3.effect.BaseGlShaderProgram
 import androidx.media3.effect.GlEffect
 import androidx.media3.effect.GlShaderProgram
 import androidx.media3.effect.RgbMatrix
+import java.nio.ByteBuffer
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -24,6 +25,9 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import kotlin.math.tan
+
+private const val COPY_OVERRIDE_TEXTURE_WIDTH = 20
+private const val COPY_OVERRIDE_TEXTURE_HEIGHT = 2
 
 @OptIn(UnstableApi::class)
 internal class CineRokRgbSplitEffect(
@@ -164,6 +168,129 @@ internal class CineRokRgbSplitEffect(
                 )
         }
     }
+}
+
+@OptIn(UnstableApi::class)
+internal class CineRokLightEffect(
+    private val effectData: AtomicReference<Map<*, *>>,
+    private val timeAt: (Map<*, *>, Long) -> Long,
+) : GlEffect {
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = try {
+        CineRokShaderProgram(
+            context,
+            useHdr,
+            R.raw.cinerok_light_es2,
+            fallbackFragmentShaderId = R.raw.cinerok_passthrough_es2,
+            fallbackEffectName = "Light",
+        ) { program, presentationTimeUs, width, height ->
+            val data = effectData.get()
+            val parameters = data["parameters"] as? Map<*, *> ?: emptyMap<Any, Any>()
+            fun parameter(name: String, default: Float, minimum: Float, maximum: Float): Float {
+                val value = (parameters[name] as? Number)?.toFloat() ?: default
+                return (if (value.isFinite()) value else default).coerceIn(minimum, maximum)
+            }
+
+            val flashAtMs = parameter("flashAtSeconds", 0f, 0f, 30f) * 1000f
+            val durationMs = parameter("durationMs", 180f, 40f, 1000f)
+            val attackMs = parameter(
+                "attackMs", 0f, 0f, (durationMs - 1f).coerceAtLeast(0f),
+            )
+            val holdMs = parameter(
+                "holdMs", 0f, 0f,
+                (durationMs - attackMs - 1f).coerceAtLeast(0f),
+            )
+            val releaseMs = (durationMs - attackMs - holdMs).coerceAtLeast(0f)
+            val localMs = timeAt(data, presentationTimeUs).coerceAtLeast(0L) / 1000f
+            val elapsedMs = localMs - flashAtMs
+            val envelope = when {
+                elapsedMs < 0f || elapsedMs >= durationMs -> 0f
+                attackMs > 0f && elapsedMs < attackMs -> smoothFlash(elapsedMs / attackMs)
+                elapsedMs < attackMs + holdMs -> 1f
+                releaseMs > 0f -> 1f - smoothFlash(
+                    ((elapsedMs - attackMs - holdMs) / releaseMs).coerceIn(0f, 1f),
+                )
+                else -> 0f
+            }
+            val intensity = parameter("intensity", 90f, 0f, 100f) / 100f
+            val rawMix = (data["mix"] as? Number)?.toFloat() ?: 1f
+            val mix = if (rawMix.isFinite()) rawMix.coerceIn(0f, 1f) else 1f
+            val preset = parameter("preset", 0f, 0f, 1f).roundToInt()
+            program.setFloatUniform(
+                "uPreset", preset.toFloat(),
+            )
+            program.setFloatUniform(
+                "uFlashAmount",
+                if (preset == 0) (envelope * intensity * mix).coerceIn(0f, 1f) else 0f,
+            )
+            program.setFloatUniform(
+                "uLeakPosition", parameter("leakPosition", 0f, 0f, 4f).roundToInt().toFloat(),
+            )
+            program.setFloatUniform(
+                "uLeakColor", parameter("leakColor", 0f, 0f, 3f).roundToInt().toFloat(),
+            )
+            program.setFloatUniform(
+                "uLeakIntensity",
+                if (preset == 1) {
+                    parameter("leakIntensity", 52f, 0f, 100f) / 100f * mix
+                } else {
+                    0f
+                },
+            )
+            program.setFloatUniform("uLeakSpread", parameter("leakSpread", 65f, 10f, 100f) / 100f)
+            program.setFloatUniform("uLeakMovement", parameter("leakMovement", 42f, 0f, 100f) / 100f)
+            program.setFloatUniform("uLeakSoftness", parameter("leakSoftness", 68f, 10f, 100f) / 100f)
+            val leakSpeed = parameter("leakSpeed", 0.08f, 0.03f, 0.35f)
+            val localTimeUs = timeAt(data, presentationTimeUs).coerceAtLeast(0L)
+            val cycleUs = (1_000_000f / leakSpeed).toLong().coerceAtLeast(1L)
+            program.setFloatUniform(
+                "uLeakPhaseCycles",
+                (localTimeUs % cycleUs).toFloat() / cycleUs.toFloat(),
+            )
+            program.setFloatUniform(
+                "uFrameAspect", width.toFloat() / height.coerceAtLeast(1).toFloat(),
+            )
+        }
+    } catch (error: VideoFrameProcessingException) {
+        Log.e(
+            "CineRokLight",
+            "Light shader initialization failed; using original video frames",
+            error,
+        )
+        identityLight.toGlShaderProgram(context, useHdr)
+    } catch (error: RuntimeException) {
+        Log.e(
+            "CineRokLight",
+            "Light setup failed; using original video frames",
+            error,
+        )
+        identityLight.toGlShaderProgram(context, useHdr)
+    } catch (error: GlUtil.GlException) {
+        Log.e(
+            "CineRokLight",
+            "Light GL setup failed; using original video frames",
+            error,
+        )
+        identityLight.toGlShaderProgram(context, useHdr)
+    }
+
+    override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean = false
+
+    private companion object {
+        val identityLight = object : RgbMatrix {
+            override fun getMatrix(presentationTimeUs: Long, useHdr: Boolean): FloatArray =
+                floatArrayOf(
+                    1f, 0f, 0f, 0f,
+                    0f, 1f, 0f, 0f,
+                    0f, 0f, 1f, 0f,
+                    0f, 0f, 0f, 1f,
+                )
+        }
+    }
+}
+
+private fun smoothFlash(value: Float): Float {
+    val x = value.coerceIn(0f, 1f)
+    return x * x * (3f - 2f * x)
 }
 
 @OptIn(UnstableApi::class)
@@ -650,8 +777,11 @@ internal class CineRokEchoMotionTrailsEffect(
     private val echoShapeOutputs = Array(MAX_ECHOES) { FloatArray(4) }
 
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram {
-        val history = try {
-            CineRokEchoFrameHistory(context)
+        val initialParameters = effectData.get()["parameters"] as? Map<*, *>
+            ?: emptyMap<Any, Any>()
+        val initialPreset = parameter(initialParameters, "preset", 0f, 0f, 7f).roundToInt()
+        var history = try {
+            if (initialPreset == 7) null else CineRokEchoFrameHistory(context)
         } catch (error: Exception) {
             Log.e(TAG, "Echo history could not initialize; using the sharp frame", error)
             return passthroughProgram(context, useHdr)
@@ -659,6 +789,7 @@ internal class CineRokEchoMotionTrailsEffect(
             Log.e(TAG, "Echo history could not initialize; using the sharp frame", error)
             return passthroughProgram(context, useHdr)
         }
+        var copyOverrideTextureId = 0
 
         return try {
             CineRokShaderProgram(
@@ -686,10 +817,70 @@ internal class CineRokEchoMotionTrailsEffect(
                     } else {
                         parameter(parameters, "echoSpacingMs", 80f, 20f, 500f)
                     }
-                    selection = if (startingIntensity <= 0.0001f || mix <= 0.0001f) {
-                        history.bypass(inputTextureId)
+                    val activePreset = parameter(parameters, "preset", 0f, 0f, 7f)
+                        .roundToInt()
+                    if (activePreset == 7) {
+                        if (copyOverrideTextureId == 0) {
+                            val texture = IntArray(1)
+                            GLES20.glGenTextures(1, texture, 0)
+                            check(texture[0] != 0) { "Could not allocate copy override texture" }
+                            copyOverrideTextureId = texture[0]
+                            GLES20.glActiveTexture(GLES20.GL_TEXTURE0 + 6)
+                            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, copyOverrideTextureId)
+                            GLES20.glTexParameteri(
+                                GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER,
+                                GLES20.GL_NEAREST,
+                            )
+                            GLES20.glTexParameteri(
+                                GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER,
+                                GLES20.GL_NEAREST,
+                            )
+                            GLES20.glTexParameteri(
+                                GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S,
+                                GLES20.GL_CLAMP_TO_EDGE,
+                            )
+                            GLES20.glTexParameteri(
+                                GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T,
+                                GLES20.GL_CLAMP_TO_EDGE,
+                            )
+                            GLES20.glTexImage2D(
+                                GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA,
+                                COPY_OVERRIDE_TEXTURE_WIDTH, COPY_OVERRIDE_TEXTURE_HEIGHT,
+                                0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null,
+                            )
+                        }
+                        GLES20.glActiveTexture(GLES20.GL_TEXTURE0 + 6)
+                        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, copyOverrideTextureId)
+                        val overrides = ByteBuffer.allocateDirect(
+                            COPY_OVERRIDE_TEXTURE_WIDTH * COPY_OVERRIDE_TEXTURE_HEIGHT * 4,
+                        ).put(copyOverrideTextureBytes(parameters))
+                        overrides.position(0)
+                        GLES20.glTexSubImage2D(
+                            GLES20.GL_TEXTURE_2D, 0, 0, 0,
+                            COPY_OVERRIDE_TEXTURE_WIDTH, COPY_OVERRIDE_TEXTURE_HEIGHT,
+                            GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, overrides,
+                        )
+                    } else if (copyOverrideTextureId != 0) {
+                        GLES20.glDeleteTextures(1, intArrayOf(copyOverrideTextureId), 0)
+                        copyOverrideTextureId = 0
+                    }
+                    if (activePreset != 7 && history == null) {
+                        history = runCatching { CineRokEchoFrameHistory(context) }
+                            .onFailure { error ->
+                                Log.e(TAG, "Echo history could not initialize", error)
+                            }
+                            .getOrNull()
+                    }
+                    selection = if (activePreset == 7 ||
+                        startingIntensity <= 0.0001f || mix <= 0.0001f
+                    ) {
+                        history?.bypass(inputTextureId) ?: CineRokEchoFrameSelection(
+                            fallbackTextureId = inputTextureId,
+                            textureIds = IntArray(MAX_ECHOES),
+                            valid = BooleanArray(MAX_ECHOES),
+                        )
                     } else {
-                        history.capture(
+                        history?.capture(
                             inputTextureId = inputTextureId,
                             sourceTimestampUs = presentationTimeUs,
                             timelineTimestampUs = timeAt(data, presentationTimeUs),
@@ -697,10 +888,20 @@ internal class CineRokEchoMotionTrailsEffect(
                             height = height,
                             echoSpacingUs = (spacingMs * 1_000f).toLong(),
                             echoCount = echoCount,
+                        ) ?: CineRokEchoFrameSelection(
+                            fallbackTextureId = inputTextureId,
+                            textureIds = IntArray(MAX_ECHOES),
+                            valid = BooleanArray(MAX_ECHOES),
                         )
                     }
                 },
-                releaseEffectResources = { history.release() },
+                releaseEffectResources = {
+                    history?.release()
+                    if (copyOverrideTextureId != 0) {
+                        GLES20.glDeleteTextures(1, intArrayOf(copyOverrideTextureId), 0)
+                        copyOverrideTextureId = 0
+                    }
+                },
             ) { program, presentationTimeUs, width, height ->
                 val data = effectData.get()
                 val parameters = data["parameters"] as? Map<*, *> ?: emptyMap<Any, Any>()
@@ -791,7 +992,7 @@ internal class CineRokEchoMotionTrailsEffect(
                 val offsetX = parameter(parameters, "offsetX", 0f, -100f, 100f) / 100f
                 val offsetY = parameter(parameters, "offsetY", 0f, -100f, 100f) / 100f
                 val spiralRotation = parameter(parameters, "spiralRotation", 0f, -45f, 45f)
-                val echoStyle = parameter(parameters, "preset", 0f, 0f, 6f).roundToInt()
+                val echoStyle = parameter(parameters, "preset", 0f, 0f, 7f).roundToInt()
                 val cyclePhase = ((timelineUs % cycleUs + cycleOffsetUs) % cycleUs)
                     .toDouble() / cycleUs
                 val validTexture = selection.fallbackTextureId
@@ -877,13 +1078,64 @@ internal class CineRokEchoMotionTrailsEffect(
                 )
                 program.setFloatUniform(
                     "uBlendMode",
-                    parameter(parameters, "blendMode", 0f, 0f, 2f).roundToInt().toFloat(),
+                    parameter(parameters, "blendMode", 0f, 0f, 3f).roundToInt().toFloat(),
                 )
                 program.setFloatUniform(
                     "uEchoStyle",
                     echoStyle.toFloat(),
                 )
                 program.setFloatUniform("uAlgorithmVersion", algorithmVersion)
+                if (echoStyle == 7 && copyOverrideTextureId != 0) {
+                    program.setSamplerTexIdUniform(
+                        "uCopyOverrideSampler", copyOverrideTextureId, 6,
+                    )
+                }
+                program.setFloatUniform(
+                    "uLeftEnabled", parameter(parameters, "leftEnabled", 1f, 0f, 1f),
+                )
+                program.setFloatUniform(
+                    "uRightEnabled", parameter(parameters, "rightEnabled", 1f, 0f, 1f),
+                )
+                program.setFloatUniform(
+                    "uLeftCopies", parameter(parameters, "leftCopies", 5f, 0f, 10f),
+                )
+                program.setFloatUniform(
+                    "uRightCopies", parameter(parameters, "rightCopies", 5f, 0f, 10f),
+                )
+                program.setFloatUniform(
+                    "uSpacingX", parameter(parameters, "spacingX", 8f, 0f, 30f),
+                )
+                program.setFloatUniform(
+                    "uSpacingY", parameter(parameters, "spacingY", 0f, -30f, 30f),
+                )
+                program.setFloatUniform(
+                    "uStartOpacity", parameter(parameters, "startOpacity", 80f, 0f, 100f) / 100f,
+                )
+                program.setFloatUniform(
+                    "uOpacityDecay", parameter(parameters, "opacityDecay", 75f, 0f, 100f) / 100f,
+                )
+                program.setFloatUniform(
+                    "uScaleDecay", parameter(parameters, "scaleDecay", 0f, 0f, 20f),
+                )
+                program.setFloatUniform(
+                    "uRotationStep", parameter(parameters, "rotationStep", 0f, -45f, 45f),
+                )
+                val directionRadians = parameter(
+                    parameters, "directionAngle", 0f, 0f, 360f,
+                ) * (PI.toFloat() / 180f)
+                program.setFloatsUniform(
+                    "uDirection",
+                    floatArrayOf(kotlin.math.cos(directionRadians), kotlin.math.sin(directionRadians)),
+                )
+                program.setFloatUniform(
+                    "uSymmetry", parameter(parameters, "symmetry", 1f, 0f, 1f),
+                )
+                program.setFloatUniform(
+                    "uShowOriginal", parameter(parameters, "showOriginal", 1f, 0f, 1f),
+                )
+                program.setFloatUniform(
+                    "uFrameAspect", width.toFloat() / height.coerceAtLeast(1).toFloat(),
+                )
                 program.setFloatUniform(
                     "uFadeCurve",
                     if (algorithmVersion >= 7f) {
@@ -915,11 +1167,11 @@ internal class CineRokEchoMotionTrailsEffect(
                 program.setFloatUniform("uMix", parameter(data, "mix", 1f, 0f, 1f))
             }
         } catch (error: Exception) {
-            runCatching { history.release() }
+            runCatching { history?.release() }
             Log.e(TAG, "Echo shader could not initialize; using the sharp frame", error)
             passthroughProgram(context, useHdr)
         } catch (error: LinkageError) {
-            runCatching { history.release() }
+            runCatching { history?.release() }
             Log.e(TAG, "Echo shader could not initialize; using the sharp frame", error)
             passthroughProgram(context, useHdr)
         }
@@ -935,6 +1187,49 @@ internal class CineRokEchoMotionTrailsEffect(
         maximum: Float,
     ): Float = ((values[key] as? Number)?.toFloat() ?: default)
         .takeIf(Float::isFinite)?.coerceIn(minimum, maximum) ?: default
+
+    private fun copyOverrideTextureBytes(parameters: Map<*, *>): ByteArray {
+        val bytes = ByteArray(COPY_OVERRIDE_TEXTURE_WIDTH * COPY_OVERRIDE_TEXTURE_HEIGHT * 4)
+        fun channel(value: Float, minimum: Float, maximum: Float): Byte =
+            (((value.coerceIn(minimum, maximum) - minimum) / (maximum - minimum)) * 255f)
+                .roundToInt().coerceIn(0, 255).toByte()
+
+        for ((row, side) in listOf(0 to "left", 1 to "right")) {
+            for (index in 1..10) {
+                val prefix = "${side}Copy$index"
+                val firstPixel = row * COPY_OVERRIDE_TEXTURE_WIDTH + (index - 1) * 2
+                val first = firstPixel * 4
+                val second = (firstPixel + 1) * 4
+                bytes[first] = if (parameter(parameters, "${prefix}Override", 0f, 0f, 1f) >= 0.5f) {
+                    0xff.toByte()
+                } else {
+                    0
+                }
+                bytes[first + 1] = if (parameter(parameters, "${prefix}Enabled", 1f, 0f, 1f) >= 0.5f) {
+                    0xff.toByte()
+                } else {
+                    0
+                }
+                bytes[first + 2] = channel(
+                    parameter(parameters, "${prefix}Opacity", 80f, 0f, 100f), 0f, 100f,
+                )
+                bytes[first + 3] = channel(
+                    parameter(parameters, "${prefix}PositionX", 0f, -100f, 100f), -100f, 100f,
+                )
+                bytes[second] = channel(
+                    parameter(parameters, "${prefix}PositionY", 0f, -100f, 100f), -100f, 100f,
+                )
+                bytes[second + 1] = channel(
+                    parameter(parameters, "${prefix}Scale", 100f, 10f, 200f), 10f, 200f,
+                )
+                bytes[second + 2] = channel(
+                    parameter(parameters, "${prefix}Rotation", 0f, -180f, 180f), -180f, 180f,
+                )
+                bytes[second + 3] = 0
+            }
+        }
+        return bytes
+    }
 
     private fun fillAnimatedEchoTransform(
         index: Int,

@@ -237,6 +237,14 @@ internal object CineRokEffectFactory {
                         ),
                     )
                 }
+                "FX013" -> {
+                    output.add(
+                        CineRokLightEffect(
+                            effectData = effectState,
+                            timeAt = ::effectLocalTimeUs,
+                        ),
+                    )
+                }
             }
             effectIndex += 1
         }
