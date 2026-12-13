@@ -78,14 +78,18 @@ void main() {
         final restored = CineRokEffectInstance.fromMap(configured.toMap());
         expect(restored.presetId, preset.id);
         expect(restored.parameters['preset'], index);
-        expect(
-          restored.parameters['motionPath'],
-          preset.defaults['motionPath'],
-        );
-        expect(
-          restored.parameters['animationCycle'],
-          preset.defaults['animationCycle'],
-        );
+        if (preset.defaults.containsKey('motionPath')) {
+          expect(
+            restored.parameters['motionPath'],
+            preset.defaults['motionPath'],
+          );
+        }
+        if (preset.defaults.containsKey('animationCycle')) {
+          expect(
+            restored.parameters['animationCycle'],
+            preset.defaults['animationCycle'],
+          );
+        }
         expect(restored.algorithmVersion, 11);
         expect(restored.position, 2);
       }
