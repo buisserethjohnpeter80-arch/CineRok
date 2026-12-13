@@ -1725,7 +1725,7 @@ class CineRokEffectRegistry {
         key: 'renderMode',
         label: 'Rendering Mode',
         minimum: 0,
-        maximum: 2,
+        maximum: 3,
         defaultValue: 0,
         kind: EffectParameterKind.choice,
         choices: ['Distortion Only', 'Graphic Overlay', 'Composite'],
@@ -3127,16 +3127,16 @@ class CineRokEffectRegistry {
     id: 'FX013',
     name: 'Light',
     category: 'Light',
-    algorithmVersion: 1,
+    algorithmVersion: 4,
     parameters: [
       EffectParameterDefinition(
         key: 'preset',
         label: 'Preset',
         minimum: 0,
-        maximum: 1,
+        maximum: 3,
         defaultValue: 0,
         kind: EffectParameterKind.choice,
-        choices: ['White Flash', 'Light Leak'],
+        choices: ['White Flash', 'Light Leak', 'Light Rays', 'Light Sweep'],
       ),
       EffectParameterDefinition(
         key: 'flashAtSeconds',
@@ -3184,12 +3184,28 @@ class CineRokEffectRegistry {
       ),
       EffectParameterDefinition(
         key: 'leakPosition',
-        label: 'Position',
+        label: 'Source Edge',
         minimum: 0,
         maximum: 4,
         defaultValue: 0,
         kind: EffectParameterKind.choice,
         choices: ['Left', 'Right', 'Top', 'Bottom', 'All Edges'],
+        description: 'Choose the frame edge where the colored glow begins.',
+      ),
+      EffectParameterDefinition(
+        key: 'leakDirection',
+        label: 'Travel Direction',
+        minimum: 0,
+        maximum: 3,
+        defaultValue: 0,
+        kind: EffectParameterKind.choice,
+        choices: [
+          'Left to Right',
+          'Right to Left',
+          'Top to Bottom',
+          'Bottom to Top',
+        ],
+        description: 'Choose the direction the bright light sweep travels.',
       ),
       EffectParameterDefinition(
         key: 'leakColor',
@@ -3215,22 +3231,26 @@ class CineRokEffectRegistry {
         maximum: 100,
         defaultValue: 65,
         unit: '%',
+        description:
+            'Set how far the soft colored glow spreads across the frame.',
       ),
       EffectParameterDefinition(
         key: 'leakMovement',
-        label: 'Drift',
+        label: 'Organic Drift',
         minimum: 0,
         maximum: 100,
         defaultValue: 42,
         unit: '%',
+        description: 'Add subtle irregular motion to the glow edge.',
       ),
       EffectParameterDefinition(
         key: 'leakSpeed',
         label: 'Movement Speed',
-        minimum: 0.03,
-        maximum: 0.35,
-        defaultValue: 0.08,
+        minimum: 0.05,
+        maximum: 0.5,
+        defaultValue: 0.18,
         unit: ' cycles/s',
+        description: 'Control how quickly the light completes each sweep.',
       ),
       EffectParameterDefinition(
         key: 'leakSoftness',
@@ -3239,6 +3259,235 @@ class CineRokEffectRegistry {
         maximum: 100,
         defaultValue: 68,
         unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'raySourceX',
+        label: 'Source X',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 28,
+        unit: '%',
+        description: 'Place the light source horizontally in the frame.',
+      ),
+      EffectParameterDefinition(
+        key: 'raySourceY',
+        label: 'Source Y',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 18,
+        unit: '%',
+        description: 'Place the light source vertically in the frame.',
+      ),
+      EffectParameterDefinition(
+        key: 'rayAngle',
+        label: 'Ray Angle',
+        minimum: -180,
+        maximum: 180,
+        defaultValue: 45,
+        unit: '°',
+        description: 'Set the central direction of the light beams.',
+      ),
+      EffectParameterDefinition(
+        key: 'raySpread',
+        label: 'Spread',
+        minimum: 20,
+        maximum: 160,
+        defaultValue: 100,
+        unit: '°',
+        description: 'Set the angular width of the ray fan.',
+      ),
+      EffectParameterDefinition(
+        key: 'rayCount',
+        label: 'Ray Count',
+        minimum: 3,
+        maximum: 20,
+        defaultValue: 10,
+        kind: EffectParameterKind.integer,
+        description: 'Choose how many distinct beams appear in the fan.',
+      ),
+      EffectParameterDefinition(
+        key: 'rayLength',
+        label: 'Ray Length',
+        minimum: 20,
+        maximum: 100,
+        defaultValue: 95,
+        unit: '%',
+        description: 'Set how far the rays reach across the frame.',
+      ),
+      EffectParameterDefinition(
+        key: 'raySoftness',
+        label: 'Ray Softness',
+        minimum: 10,
+        maximum: 100,
+        defaultValue: 75,
+        unit: '%',
+        description: 'Soften the edges between individual beams.',
+      ),
+      EffectParameterDefinition(
+        key: 'rayBlur',
+        label: 'Ray Blur',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 30,
+        unit: '%',
+        description: 'Blur the light beams without blurring the source image.',
+      ),
+      EffectParameterDefinition(
+        key: 'rayIntensity',
+        label: 'Ray Intensity',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 68,
+        unit: '%',
+        description: 'Control the brightness of the rays and source glow.',
+      ),
+      EffectParameterDefinition(
+        key: 'rayColor',
+        label: 'Ray Color',
+        minimum: 0,
+        maximum: 3,
+        defaultValue: 1,
+        kind: EffectParameterKind.choice,
+        choices: ['Warm', 'Golden', 'White', 'Blue'],
+        description: 'Choose the tint of the light rays.',
+      ),
+      EffectParameterDefinition(
+        key: 'rayThreshold',
+        label: 'Source Threshold',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 58,
+        unit: '%',
+        description: 'Only brighter image areas emit strong light rays.',
+      ),
+      EffectParameterDefinition(
+        key: 'rayAtmosphere',
+        label: 'Atmosphere',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 18,
+        unit: '%',
+        description: 'Add a subtle moving haze to the beams.',
+      ),
+      EffectParameterDefinition(
+        key: 'raySpeed',
+        label: 'Animation Speed',
+        minimum: 0.02,
+        maximum: 0.25,
+        defaultValue: 0.1,
+        unit: ' cycles/s',
+        description: 'Set the speed of the subtle animation.',
+      ),
+      EffectParameterDefinition(
+        key: 'rayMotion',
+        label: 'Motion Amount',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 30,
+        unit: '%',
+        description: 'Control the gentle source drift and angle shimmer.',
+      ),
+      EffectParameterDefinition(
+        key: 'sweepDirection',
+        label: 'Travel Direction',
+        minimum: 0,
+        maximum: 7,
+        defaultValue: 0,
+        kind: EffectParameterKind.choice,
+        choices: [
+          'Left to Right',
+          'Right to Left',
+          'Top to Bottom',
+          'Bottom to Top',
+          'Top Left to Bottom Right',
+          'Bottom Right to Top Left',
+          'Top Right to Bottom Left',
+          'Bottom Left to Top Right',
+        ],
+        description: 'Choose the direction of the moving light band.',
+      ),
+      EffectParameterDefinition(
+        key: 'sweepStartSeconds',
+        label: 'Start Time',
+        minimum: 0,
+        maximum: 30,
+        defaultValue: 0,
+        unit: ' s',
+        description: 'Set when the light sweep begins in the clip.',
+      ),
+      EffectParameterDefinition(
+        key: 'sweepDurationMs',
+        label: 'Sweep Duration',
+        minimum: 200,
+        maximum: 5000,
+        defaultValue: 1200,
+        unit: ' ms',
+        kind: EffectParameterKind.integer,
+        description: 'Set how long the light takes to cross the frame.',
+      ),
+      EffectParameterDefinition(
+        key: 'sweepWidth',
+        label: 'Width',
+        minimum: 2,
+        maximum: 100,
+        defaultValue: 20,
+        unit: '%',
+        description: 'Set the width of the moving light band.',
+      ),
+      EffectParameterDefinition(
+        key: 'sweepShape',
+        label: 'Shape',
+        minimum: 0,
+        maximum: 2,
+        defaultValue: 1,
+        kind: EffectParameterKind.choice,
+        choices: ['Linear', 'Smooth', 'Sharp'],
+        description: 'Choose how softly the light fades at its edges.',
+      ),
+      EffectParameterDefinition(
+        key: 'sweepIntensity',
+        label: 'Sweep Intensity',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 28,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'sweepEdgeIntensity',
+        label: 'Edge Intensity',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 20,
+        unit: '%',
+        description: 'Add directional highlights to image edges.',
+      ),
+      EffectParameterDefinition(
+        key: 'sweepEdgeThickness',
+        label: 'Edge Width',
+        minimum: 0.1,
+        maximum: 1.2,
+        defaultValue: 0.4,
+        unit: '%',
+        description: 'Set the edge sampling width relative to the frame size.',
+      ),
+      EffectParameterDefinition(
+        key: 'sweepColor',
+        label: 'Light Color',
+        minimum: 0,
+        maximum: 3,
+        defaultValue: 0,
+        kind: EffectParameterKind.choice,
+        choices: ['White', 'Warm', 'Cool', 'Gold'],
+      ),
+      EffectParameterDefinition(
+        key: 'sweepReception',
+        label: 'Light Reception',
+        minimum: 0,
+        maximum: 1,
+        defaultValue: 0,
+        kind: EffectParameterKind.choice,
+        choices: ['Screen', 'Add'],
+        description: 'Choose how the light blends with the original image.',
       ),
     ],
   );
@@ -3439,6 +3688,9 @@ class CineRokEffectInstance {
 
   factory CineRokEffectInstance.fromMap(Map<String, dynamic> map) {
     final id = map['effectId'] is String ? map['effectId']! as String : '';
+    final storedAlgorithmVersion = map['algorithmVersion'] is num
+        ? math.max(1, (map['algorithmVersion']! as num).toInt()).toInt()
+        : 1;
     final definition = CineRokEffectRegistry.byId(id);
     final rawParameters = map['parameters'];
     final savedParameters = <String, double>{};
@@ -3488,9 +3740,15 @@ class CineRokEffectInstance {
         (parameters['mode'] ?? 0).round() == 6) {
       parameters['falloff'] = 2.5;
     }
-    final storedAlgorithmVersion = map['algorithmVersion'] is num
-        ? math.max(1, (map['algorithmVersion']! as num).toInt()).toInt()
-        : 1;
+    if (id == 'FX013' &&
+        storedAlgorithmVersion < 2 &&
+        (parameters['preset'] ?? 0).round() == 1 &&
+        !savedParameters.containsKey('leakDirection') &&
+        ((parameters['leakSpeed'] ?? 0.18) - 0.08).abs() < 0.001) {
+      // Old Light Leak projects used a barely perceptible edge drift at 0.08.
+      // Upgrade that untouched default to a visible full-frame sweep.
+      parameters['leakSpeed'] = 0.18;
+    }
     final mode = (parameters['mode'] ?? 0).round();
     final inferredPreset = id == 'FX001'
         ? RGBModePreset.all[mode.clamp(0, RGBModePreset.all.length - 1)]

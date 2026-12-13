@@ -367,6 +367,7 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
   private static let lightLeakKernel = CIKernel(source: """
     kernel vec4 cinerokLightLeak(sampler source, float intensity, float spread,
         float movement, float softnessAmount, float phaseCycles, float position, float colorPreset,
+        float direction,
         float originX, float originY, float imageWidth, float imageHeight) {
       vec2 p = destCoord();
       vec2 uv = (p - vec2(originX, originY)) / vec2(imageWidth, imageHeight);
@@ -387,11 +388,11 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
         along = normalized.y;
         alongLength = 1.0 / shortSideScale;
       } else if (position < 2.5) {
-        edgeDistance = normalized.y;
+        edgeDistance = 1.0 / shortSideScale - normalized.y;
         along = normalized.x;
         alongLength = aspect / shortSideScale;
       } else if (position < 3.5) {
-        edgeDistance = 1.0 / shortSideScale - normalized.y;
+        edgeDistance = normalized.y;
         along = normalized.x;
         alongLength = aspect / shortSideScale;
       } else {
@@ -433,10 +434,186 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
       vec3 warmCore = mix(tint, vec3(1.0, 0.76, 0.48), 0.38);
       vec3 leakColor = tint * (edgeGlow * alongCoverage * 0.62 + bloom * 0.16);
       leakColor += warmCore * (hotCore * 0.34);
+      float travelRange = 1.0;
+      float travelCoord = 0.0;
+      float travelPerpCoord = 0.0;
+      if (direction < 0.5) {
+        travelRange = aspect / shortSideScale;
+        travelCoord = normalized.x / travelRange;
+        travelPerpCoord = normalized.y;
+      } else if (direction < 1.5) {
+        travelRange = aspect / shortSideScale;
+        travelCoord = 1.0 - normalized.x / travelRange;
+        travelPerpCoord = normalized.y;
+      } else if (direction < 2.5) {
+        travelRange = 1.0 / shortSideScale;
+        travelCoord = 1.0 - normalized.y / travelRange;
+        travelPerpCoord = normalized.x;
+      } else {
+        travelRange = 1.0 / shortSideScale;
+        travelCoord = normalized.y / travelRange;
+        travelPerpCoord = normalized.x;
+      }
+      float travelPhase = clamp(phaseCycles, 0.0, 1.0);
+      float travelWave = (sin(travelPerpCoord * 12.0 + phase) * 0.018
+          + sin(travelPerpCoord * 23.0 - phase * 1.7) * 0.008) * movement;
+      float travelDistance = (travelCoord - travelPhase - travelWave) * travelRange;
+      float travelingBloom = exp(-travelDistance * travelDistance / 0.065);
+      float travelingCore = exp(-travelDistance * travelDistance / 0.0065);
+      float travelFade = smoothstep(0.0, 0.055, travelPhase)
+          * (1.0 - smoothstep(0.945, 1.0, travelPhase));
+      leakColor += tint * (travelingBloom * 0.46 * travelFade);
+      leakColor += warmCore * (travelingCore * 0.82 * travelFade);
       leakColor *= clamp(intensity * slowPulse, 0.0, 1.0);
       leakColor = clamp(leakColor, 0.0, 1.0);
       vec3 screenBlend = vec3(1.0) - (vec3(1.0) - base.rgb) * (vec3(1.0) - leakColor);
       return vec4(screenBlend, base.a);
+    }
+    """)
+  private static let lightRaysKernel = CIKernel(source: """
+    kernel vec4 cinerokLightRays(sampler source, float intensity, float sourceX,
+        float sourceY, float angleDegrees, float spreadDegrees, float rayCount,
+        float rayLength, float softnessAmount, float colorPreset, float phaseCycles,
+        float motionAmount, float threshold, float blur, float atmosphereAmount,
+        float originX, float originY, float imageWidth, float imageHeight) {
+      vec2 p = destCoord();
+      vec2 uv = (p - vec2(originX, originY)) / vec2(imageWidth, imageHeight);
+      vec4 base = sample(source, samplerTransform(source, p));
+      float aspect = max(imageWidth / max(imageHeight, 1.0), 0.0001);
+      float shortSideScale = min(aspect, 1.0);
+      float frameWidth = aspect / shortSideScale;
+      float frameHeight = 1.0 / shortSideScale;
+      vec2 topLeftPosition = vec2(uv.x, 1.0 - uv.y);
+      float animationPhase = phaseCycles * 6.2831853;
+      float motion = clamp(motionAmount / 100.0, 0.0, 1.0);
+      vec2 raySourceUv = vec2(sourceX, sourceY) / 100.0;
+      raySourceUv = clamp(raySourceUv + vec2(sin(animationPhase) * 0.012,
+          cos(animationPhase * 0.73) * 0.01) * motion, vec2(0.0), vec2(1.0));
+      vec2 normalized = topLeftPosition * vec2(frameWidth, frameHeight);
+      vec2 sourcePoint = raySourceUv * vec2(frameWidth, frameHeight);
+      vec2 rayVector = normalized - sourcePoint;
+      float rayDistance = length(rayVector);
+      float sourceThreshold = clamp(threshold / 100.0, 0.0, 0.98);
+      float sourceEmission = 0.0;
+      float centerAngle = angleDegrees * 0.0174532925
+          + sin(animationPhase) * 0.13962634 * motion;
+      float rayAngle = atan(rayVector.y, rayVector.x);
+      float angleDelta = atan(sin(rayAngle - centerAngle), cos(rayAngle - centerAngle));
+      float halfSpread = max(0.08726646, spreadDegrees * 0.008726646);
+      float softness = clamp(softnessAmount / 100.0, 0.1, 1.0);
+      float blurAmount = clamp(blur / 100.0, 0.0, 1.0);
+      float angularSoftness = min(halfSpread * 0.7,
+          mix(0.006, 0.065, softness) + blurAmount * 0.055);
+      float fan = 1.0 - smoothstep(max(0.0, halfSpread - angularSoftness),
+          halfSpread, abs(angleDelta));
+      if (fan > 0.001) {
+        for (int sampleIndex = 0; sampleIndex < 6; sampleIndex++) {
+          float sampleT = (float(sampleIndex) + 1.0) / 6.0;
+          vec2 samplePosition = mix(topLeftPosition, raySourceUv, sampleT);
+          vec2 sampleUv = vec2(samplePosition.x, 1.0 - samplePosition.y);
+          vec2 samplePoint = vec2(originX, originY)
+              + sampleUv * vec2(imageWidth, imageHeight);
+          vec3 sampleColor = sample(source, samplerTransform(source, samplePoint)).rgb;
+          float sampleLuma = dot(sampleColor, vec3(0.2126, 0.7152, 0.0722));
+          float emission = smoothstep(sourceThreshold,
+              min(sourceThreshold + 0.18, 1.0), sampleLuma);
+          sourceEmission = max(sourceEmission, emission);
+        }
+      }
+      float rayCoordinate = angleDelta / halfSpread;
+      float spoke = 0.5 + 0.5 * cos(rayCoordinate * max(rayCount, 1.0) * 3.14159265);
+      float sharpness = mix(18.0, 1.8, max(softness, blurAmount));
+      float rayPattern = pow(max(spoke, 0.0), sharpness);
+      float maximumDistance = max(0.15,
+          length(vec2(frameWidth, frameHeight)) * rayLength / 100.0);
+      float lengthFade = 1.0 - smoothstep(maximumDistance * 0.72,
+          maximumDistance, rayDistance);
+      float startFade = smoothstep(0.015, 0.12, rayDistance);
+      float haze = exp(-rayDistance * rayDistance
+          / max(maximumDistance * maximumDistance * 0.34, 0.01));
+      float sourceBloom = exp(-rayDistance * rayDistance / 0.025) * sourceEmission;
+      vec3 tint = vec3(1.0, 0.34, 0.08);
+      if (colorPreset >= 0.5 && colorPreset < 1.5) tint = vec3(1.0, 0.62, 0.19);
+      else if (colorPreset >= 1.5 && colorPreset < 2.5) tint = vec3(1.0, 0.94, 0.78);
+      else if (colorPreset >= 2.5) tint = vec3(0.2, 0.42, 1.0);
+      vec3 hotTint = mix(tint, vec3(1.0), 0.62);
+      float pulse = 0.94 + 0.06 * (0.5 + 0.5 * sin(animationPhase));
+      float strength = clamp(intensity / 100.0 * pulse, 0.0, 1.0);
+      float atmosphere = clamp(atmosphereAmount / 100.0, 0.0, 1.0);
+      float dust = 0.5 + 0.25 * sin(normalized.x * 27.0 + animationPhase * 1.2)
+          + 0.25 * sin(normalized.y * 19.0 - animationPhase * 0.8);
+      float atmosphereModulation = mix(1.0, 0.38 + dust * 0.8, atmosphere);
+      vec3 rays = tint * (fan * rayPattern * lengthFade * startFade * 0.92
+          + fan * haze * 0.2) * sourceEmission * atmosphereModulation;
+      rays += hotTint * sourceBloom * 0.78;
+      rays *= strength;
+      rays = clamp(rays, 0.0, 1.0);
+      vec3 rayScreen = vec3(1.0) - (vec3(1.0) - base.rgb) * (vec3(1.0) - rays);
+      return vec4(rayScreen, base.a);
+    }
+    """)
+  private static let lightSweepKernel = CIKernel(source: """
+    kernel vec4 cinerokLightSweep(sampler source, float directionX, float directionY,
+        float progress, float widthPercent, float shape, float intensity,
+        float edgeIntensity, float edgeThickness, float colorPreset, float reception,
+        float originX, float originY, float imageWidth, float imageHeight) {
+      vec2 p = destCoord();
+      vec2 uv = (p - vec2(originX, originY)) / vec2(imageWidth, imageHeight);
+      vec4 base = sample(source, samplerTransform(source, p));
+      if (progress < 0.0 || progress > 1.0) return base;
+      float aspect = max(imageWidth / max(imageHeight, 1.0), 0.0001);
+      float shortSideScale = min(aspect, 1.0);
+      float frameWidth = aspect / shortSideScale;
+      float frameHeight = 1.0 / shortSideScale;
+      vec2 direction = normalize(vec2(directionX, directionY));
+      vec2 topLeftUv = vec2(uv.x, 1.0 - uv.y);
+      vec2 sweepPosition = topLeftUv * vec2(frameWidth, frameHeight);
+      float projection = dot(sweepPosition, direction);
+      float projectedX = direction.x * frameWidth;
+      float projectedY = direction.y * frameHeight;
+      float projectionMin = min(0.0, projectedX) + min(0.0, projectedY);
+      float projectionMax = max(0.0, projectedX) + max(0.0, projectedY);
+      float easedProgress = progress * progress * (3.0 - 2.0 * progress);
+      float halfWidth = max(0.004,
+          min(frameWidth, frameHeight) * widthPercent * 0.005);
+      float travelPadding = halfWidth * 4.5;
+      float sweepCenter = mix(
+          projectionMin - travelPadding,
+          projectionMax + travelPadding,
+          easedProgress);
+      float bandPosition = abs(projection - sweepCenter) / halfWidth;
+      float beamProfile = shape < 0.5
+          ? max(0.0, 1.0 - bandPosition)
+          : shape < 1.5
+          ? exp(-bandPosition * bandPosition * 2.4)
+          : pow(max(0.0, 1.0 - bandPosition), 7.0);
+      float halo = exp(-bandPosition * bandPosition * 0.22) * 0.16;
+      float core = exp(-bandPosition * bandPosition * 10.0) * 0.28;
+      vec3 tint = vec3(1.0);
+      if (colorPreset >= 0.5 && colorPreset < 1.5) tint = vec3(1.0, 0.78, 0.55);
+      else if (colorPreset >= 1.5 && colorPreset < 2.5) tint = vec3(0.65, 0.82, 1.0);
+      else if (colorPreset >= 2.5) tint = vec3(1.0, 0.72, 0.28);
+      vec2 uvStep = direction * vec2(shortSideScale / aspect, shortSideScale)
+          * (edgeThickness * 0.001);
+      vec2 aheadUv = clamp(topLeftUv + uvStep, vec2(0.0), vec2(1.0));
+      vec2 behindUv = clamp(topLeftUv - uvStep, vec2(0.0), vec2(1.0));
+      vec2 aheadPoint = vec2(originX, originY)
+          + vec2(aheadUv.x, 1.0 - aheadUv.y) * vec2(imageWidth, imageHeight);
+      vec2 behindPoint = vec2(originX, originY)
+          + vec2(behindUv.x, 1.0 - behindUv.y) * vec2(imageWidth, imageHeight);
+      vec3 aheadColor = sample(source, samplerTransform(source, aheadPoint)).rgb;
+      vec3 behindColor = sample(source, samplerTransform(source, behindPoint)).rgb;
+      float aheadLuma = dot(aheadColor, vec3(0.2126, 0.7152, 0.0722));
+      float behindLuma = dot(behindColor, vec3(0.2126, 0.7152, 0.0722));
+      float edge = max(0.0, aheadLuma - behindLuma) * edgeIntensity / 100.0;
+      float strength = clamp(intensity / 100.0, 0.0, 1.0);
+      vec3 sweepLight = tint * ((beamProfile + halo) * strength);
+      sweepLight += vec3(1.0) * (core + edge * beamProfile) * strength;
+      sweepLight = clamp(sweepLight, 0.0, 1.0);
+      vec3 result = reception >= 0.5
+          ? min(base.rgb + sweepLight, vec3(1.0))
+          : vec3(1.0) - (vec3(1.0) - base.rgb) * (vec3(1.0) - sweepLight);
+      return vec4(result, base.a);
     }
     """)
   private static let proceduralGlitchKernel = CIKernel(source: """
@@ -1197,7 +1374,98 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
 
       switch effect["effectId"] as? String {
       case "FX013":
-        let preset = Int(max(0, min(1, value("preset", 0))).rounded())
+        let preset = Int(max(0, min(3, value("preset", 0))).rounded())
+        if preset == 3 {
+          guard let kernel = Self.lightSweepKernel else {
+            throw NSError(
+              domain: "CineRokFX013",
+              code: 6,
+              userInfo: [NSLocalizedDescriptionKey: "Light Sweep could not initialize its video renderer."]
+            )
+          }
+          let directions: [(Double, Double)] = [
+            (1, 0), (-1, 0), (0, 1), (0, -1),
+            (1, 1), (-1, -1), (-1, 1), (1, -1),
+          ]
+          let directionIndex = Int(max(0, min(7, value("sweepDirection", 0))).rounded())
+          let direction = directions[directionIndex]
+          let start = max(0, min(30, value("sweepStartSeconds", 0)))
+          let duration = max(0.2, min(5, value("sweepDurationMs", 1200) / 1000))
+          let progress = (effectTimeSeconds - start) / duration
+          guard let output = kernel.apply(
+            extent: extent,
+            roiCallback: { _, rect in rect },
+            arguments: [
+              image,
+              NSNumber(value: direction.0),
+              NSNumber(value: direction.1),
+              NSNumber(value: progress),
+              NSNumber(value: max(2, min(100, value("sweepWidth", 20)))),
+              NSNumber(value: max(0, min(2, value("sweepShape", 1)))),
+              NSNumber(value: max(0, min(100, value("sweepIntensity", 28))) * mixAmount),
+              NSNumber(value: max(0, min(100, value("sweepEdgeIntensity", 20))) * mixAmount),
+              NSNumber(value: max(0.1, min(1.2, value("sweepEdgeThickness", 0.4))) * 10),
+              NSNumber(value: max(0, min(3, value("sweepColor", 0)))),
+              NSNumber(value: max(0, min(1, value("sweepReception", 0)))),
+              NSNumber(value: Double(extent.origin.x)),
+              NSNumber(value: Double(extent.origin.y)),
+              NSNumber(value: width),
+              NSNumber(value: height),
+            ]
+          ) else {
+            throw NSError(
+              domain: "CineRokFX013",
+              code: 7,
+              userInfo: [NSLocalizedDescriptionKey: "Light Sweep could not render a video frame."]
+            )
+          }
+          image = output.cropped(to: extent)
+          continue
+        }
+        if preset == 2 {
+          guard let kernel = Self.lightRaysKernel else {
+            throw NSError(
+              domain: "CineRokFX013",
+              code: 4,
+              userInfo: [NSLocalizedDescriptionKey: "Light Rays could not initialize its video renderer."]
+            )
+          }
+          let raySpeed = max(0.02, min(0.25, value("raySpeed", 0.1)))
+          let phaseCycles = (effectTimeSeconds * raySpeed).truncatingRemainder(dividingBy: 1)
+          guard let output = kernel.apply(
+            extent: extent,
+            roiCallback: { _, rect in rect },
+            arguments: [
+              image,
+              NSNumber(value: max(0, min(100, value("rayIntensity", 68))) * mixAmount),
+              NSNumber(value: max(0, min(100, value("raySourceX", 28)))),
+              NSNumber(value: max(0, min(100, value("raySourceY", 18)))),
+              NSNumber(value: max(-180, min(180, value("rayAngle", 45)))),
+              NSNumber(value: max(20, min(160, value("raySpread", 100)))),
+              NSNumber(value: max(3, min(20, value("rayCount", 10)))),
+              NSNumber(value: max(20, min(100, value("rayLength", 95)))),
+              NSNumber(value: max(10, min(100, value("raySoftness", 75)))),
+              NSNumber(value: max(0, min(3, value("rayColor", 1)))),
+              NSNumber(value: phaseCycles),
+              NSNumber(value: max(0, min(100, value("rayMotion", 30)))),
+              NSNumber(value: max(0, min(100, value("rayThreshold", 58)))),
+              NSNumber(value: max(0, min(100, value("rayBlur", 30)))),
+              NSNumber(value: max(0, min(100, value("rayAtmosphere", 18)))),
+              NSNumber(value: Double(extent.origin.x)),
+              NSNumber(value: Double(extent.origin.y)),
+              NSNumber(value: width),
+              NSNumber(value: height),
+            ]
+          ) else {
+            throw NSError(
+              domain: "CineRokFX013",
+              code: 5,
+              userInfo: [NSLocalizedDescriptionKey: "Light Rays could not render a video frame."]
+            )
+          }
+          image = output.cropped(to: extent)
+          continue
+        }
         if preset == 1 {
           let intensity = max(0, min(1, value("leakIntensity", 52) / 100 * mixAmount))
           guard intensity > 0 else { continue }
@@ -1208,7 +1476,7 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
               userInfo: [NSLocalizedDescriptionKey: "Light Leak could not initialize its video renderer."]
             )
           }
-          let speed = max(0.03, min(0.35, value("leakSpeed", 0.08)))
+          let speed = max(0.05, min(0.5, value("leakSpeed", 0.18)))
           let phaseCycles = (effectTimeSeconds * speed).truncatingRemainder(dividingBy: 1)
           guard let output = kernel.apply(
             extent: extent,
@@ -1222,6 +1490,7 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
               NSNumber(value: phaseCycles),
               NSNumber(value: max(0, min(4, value("leakPosition", 0)))),
               NSNumber(value: max(0, min(3, value("leakColor", 0)))),
+              NSNumber(value: max(0, min(3, value("leakDirection", 0)))),
               NSNumber(value: Double(extent.origin.x)),
               NSNumber(value: Double(extent.origin.y)),
               NSNumber(value: width),

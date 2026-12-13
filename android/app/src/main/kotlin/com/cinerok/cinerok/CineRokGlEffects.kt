@@ -214,7 +214,7 @@ internal class CineRokLightEffect(
             val intensity = parameter("intensity", 90f, 0f, 100f) / 100f
             val rawMix = (data["mix"] as? Number)?.toFloat() ?: 1f
             val mix = if (rawMix.isFinite()) rawMix.coerceIn(0f, 1f) else 1f
-            val preset = parameter("preset", 0f, 0f, 1f).roundToInt()
+            val preset = parameter("preset", 0f, 0f, 3f).roundToInt()
             program.setFloatUniform(
                 "uPreset", preset.toFloat(),
             )
@@ -239,12 +239,90 @@ internal class CineRokLightEffect(
             program.setFloatUniform("uLeakSpread", parameter("leakSpread", 65f, 10f, 100f) / 100f)
             program.setFloatUniform("uLeakMovement", parameter("leakMovement", 42f, 0f, 100f) / 100f)
             program.setFloatUniform("uLeakSoftness", parameter("leakSoftness", 68f, 10f, 100f) / 100f)
-            val leakSpeed = parameter("leakSpeed", 0.08f, 0.03f, 0.35f)
+            program.setFloatUniform(
+                "uLeakDirection", parameter("leakDirection", 0f, 0f, 3f).roundToInt().toFloat(),
+            )
+            val leakSpeed = parameter("leakSpeed", 0.18f, 0.05f, 0.5f)
             val localTimeUs = timeAt(data, presentationTimeUs).coerceAtLeast(0L)
             val cycleUs = (1_000_000f / leakSpeed).toLong().coerceAtLeast(1L)
             program.setFloatUniform(
                 "uLeakPhaseCycles",
                 (localTimeUs % cycleUs).toFloat() / cycleUs.toFloat(),
+            )
+            val sweepDirection = parameter("sweepDirection", 0f, 0f, 7f).roundToInt()
+            val sweepVector = when (sweepDirection) {
+                1 -> floatArrayOf(-1f, 0f)
+                2 -> floatArrayOf(0f, 1f)
+                3 -> floatArrayOf(0f, -1f)
+                4 -> floatArrayOf(1f, 1f)
+                5 -> floatArrayOf(-1f, -1f)
+                6 -> floatArrayOf(-1f, 1f)
+                7 -> floatArrayOf(1f, -1f)
+                else -> floatArrayOf(1f, 0f)
+            }
+            val sweepDurationUs =
+                (parameter("sweepDurationMs", 1200f, 200f, 5000f) * 1000f).toLong()
+                    .coerceAtLeast(1L)
+            val sweepStartUs = (parameter("sweepStartSeconds", 0f, 0f, 30f) * 1_000_000f).toLong()
+            val sweepProgress = (localTimeUs - sweepStartUs).toFloat() / sweepDurationUs.toFloat()
+            program.setFloatsUniform(
+                "uRaySource",
+                if (preset == 3) {
+                    floatArrayOf(
+                        sweepVector[0],
+                        sweepVector[1],
+                        parameter("sweepWidth", 20f, 2f, 100f),
+                        parameter("sweepEdgeThickness", 0.4f, 0.1f, 1.2f) * 10f,
+                    )
+                } else {
+                    floatArrayOf(
+                        parameter("raySourceX", 28f, 0f, 100f),
+                        parameter("raySourceY", 18f, 0f, 100f),
+                        parameter("rayAngle", 45f, -180f, 180f),
+                        parameter("raySpread", 100f, 20f, 160f),
+                    )
+                },
+            )
+            val raySpeed = parameter("raySpeed", 0.1f, 0.02f, 0.25f)
+            val rayCycleUs = (1_000_000f / raySpeed).toLong().coerceAtLeast(1L)
+            program.setFloatsUniform(
+                "uRayShape",
+                if (preset == 3) {
+                    floatArrayOf(
+                        sweepProgress,
+                        parameter("sweepShape", 1f, 0f, 2f),
+                        parameter("sweepIntensity", 28f, 0f, 100f) * mix,
+                        parameter("sweepEdgeIntensity", 20f, 0f, 100f) * mix,
+                    )
+                } else floatArrayOf(
+                    parameter("rayCount", 10f, 3f, 20f),
+                    parameter("rayLength", 95f, 20f, 100f),
+                    parameter("raySoftness", 75f, 10f, 100f),
+                    if (preset == 2) parameter("rayIntensity", 68f, 0f, 100f) * mix else 0f,
+                ),
+            )
+            program.setFloatsUniform(
+                "uRayAnimation",
+                if (preset == 3) floatArrayOf(
+                    parameter("sweepColor", 0f, 0f, 3f).roundToInt().toFloat(),
+                    parameter("sweepReception", 0f, 0f, 1f),
+                    0f,
+                    0f,
+                ) else floatArrayOf(
+                    parameter("rayColor", 1f, 0f, 3f).roundToInt().toFloat(),
+                    (localTimeUs % rayCycleUs).toFloat() / rayCycleUs.toFloat(),
+                    parameter("rayMotion", 30f, 0f, 100f),
+                    0f,
+                ),
+            )
+            program.setFloatsUniform(
+                "uRayQuality",
+                floatArrayOf(
+                    parameter("rayThreshold", 58f, 0f, 100f),
+                    parameter("rayBlur", 30f, 0f, 100f),
+                    parameter("rayAtmosphere", 18f, 0f, 100f),
+                    0f,
+                ),
             )
             program.setFloatUniform(
                 "uFrameAspect", width.toFloat() / height.coerceAtLeast(1).toFloat(),

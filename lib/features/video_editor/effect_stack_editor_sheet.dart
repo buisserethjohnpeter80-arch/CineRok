@@ -441,7 +441,10 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
     CineRokEffectInstance effect,
     EffectDefinition definition,
   ) {
-    final isLeak = (effect.parameters['preset'] ?? 0).round() == 1;
+    final preset = (effect.parameters['preset'] ?? 0).round();
+    final isLeak = preset == 1;
+    final isRays = preset == 2;
+    final isSweep = preset == 3;
     return ListView(
       padding: const EdgeInsets.only(bottom: 12),
       children: [
@@ -455,7 +458,13 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
           child: Row(
             children: [
               Icon(
-                isLeak ? Icons.wb_sunny_outlined : Icons.flash_on,
+                isRays
+                    ? Icons.flare
+                    : isSweep
+                    ? Icons.auto_awesome
+                    : isLeak
+                    ? Icons.wb_sunny_outlined
+                    : Icons.flash_on,
                 color: AppColors.primary,
                 size: 22,
               ),
@@ -465,13 +474,23 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      isLeak ? 'Light Leak' : 'White Flash',
+                      isRays
+                          ? 'Light Rays'
+                          : isSweep
+                          ? 'Light Sweep'
+                          : isLeak
+                          ? 'Light Leak'
+                          : 'White Flash',
                       style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
                     const SizedBox(height: 2),
                     Text(
                       isLeak
-                          ? 'A soft colored glow drifts in from the frame edge.'
+                          ? 'A warm, glowing light sweeps across the frame.'
+                          : isRays
+                          ? 'Soft animated beams fan out from a light source.'
+                          : isSweep
+                          ? 'A moving band of light glides across the image.'
                           : 'A timed white pulse with a smooth fade.',
                       style: const TextStyle(
                         color: AppColors.secondaryText,
@@ -488,7 +507,14 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
         for (final parameter in definition.parameters)
           if (parameter.key == 'preset' ||
               (isLeak && parameter.key.startsWith('leak')) ||
-              (!isLeak && !parameter.key.startsWith('leak')))
+              (isRays && parameter.key.startsWith('ray')) ||
+              (isSweep && parameter.key.startsWith('sweep')) ||
+              (!isLeak &&
+                  !isRays &&
+                  !isSweep &&
+                  !parameter.key.startsWith('leak') &&
+                  !parameter.key.startsWith('ray') &&
+                  !parameter.key.startsWith('sweep')))
             _parameterControl(effect, parameter),
         _slider(
           title: 'Mix',
@@ -1662,11 +1688,14 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
       minimum: parameter.minimum,
       maximum: controlMaximum,
       suffix: parameter.unit,
-      divisions: effect.effectId == 'FX013' &&
-              parameter.key == 'flashAtSeconds'
+      divisions: effect.effectId == 'FX013' && parameter.key == 'flashAtSeconds'
+          ? 300
+          : effect.effectId == 'FX013' && parameter.key == 'sweepStartSeconds'
           ? 300
           : effect.effectId == 'FX013' && parameter.key == 'leakSpeed'
-          ? 32
+          ? 45
+          : effect.effectId == 'FX013' && parameter.key == 'raySpeed'
+          ? 80
           : parameter.kind == EffectParameterKind.integer
           ? (controlMaximum - parameter.minimum).round()
           : 100,
@@ -1677,13 +1706,17 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
             ? next.roundToDouble()
             : next,
       ),
-      displayValue: effect.effectId == 'FX013' &&
-              parameter.key == 'flashAtSeconds'
+      displayValue:
+          effect.effectId == 'FX013' && parameter.key == 'flashAtSeconds'
+          ? '${value.toStringAsFixed(1)} s'
+          : effect.effectId == 'FX013' && parameter.key == 'sweepStartSeconds'
           ? '${value.toStringAsFixed(1)} s'
           : effect.effectId == 'FX013' && parameter.key == 'leakSpeed'
           ? '${value.toStringAsFixed(2)} cycles/s'
+          : effect.effectId == 'FX013' && parameter.key == 'raySpeed'
+          ? '${value.toStringAsFixed(3)} cycles/s'
           : (effect.effectId == 'FX001' || effect.effectId == 'FX003') &&
-              parameter.key == 'speed'
+                parameter.key == 'speed'
           ? '${(value * 100).round()}%'
           : null,
     );
@@ -1720,17 +1753,11 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
             .toDouble();
         parameters['attackMs'] = attack;
         parameters['holdMs'] = math
-            .min(
-              parameters['holdMs'] ?? 0,
-              math.max(0, duration - attack - 1),
-            )
+            .min(parameters['holdMs'] ?? 0, math.max(0, duration - attack - 1))
             .toDouble();
       } else if (key == 'attackMs') {
         parameters['attackMs'] = math
-            .min(
-              value,
-              math.max(0, duration - (parameters['holdMs'] ?? 0) - 1),
-            )
+            .min(value, math.max(0, duration - (parameters['holdMs'] ?? 0) - 1))
             .toDouble();
       } else if (key == 'holdMs') {
         parameters['holdMs'] = math

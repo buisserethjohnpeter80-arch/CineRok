@@ -629,13 +629,80 @@ class _TextClipOverlay extends StatelessWidget {
           final effectTimeSeconds = math
               .max(
                 0.0,
-                clipTimeSeconds -
-                    (effect.runtimeTimeOffsetUs ?? 0) / 1000000,
+                clipTimeSeconds - (effect.runtimeTimeOffsetUs ?? 0) / 1000000,
               )
               .toDouble();
-          if (value('preset', 0).round() == 1) {
+          final lightPreset = value('preset', 0).round();
+          if (lightPreset == 3) {
+            final direction = value(
+              'sweepDirection',
+              0,
+            ).round().clamp(0, 7).toInt();
+            final directions = const <(double, double)>[
+              (1, 0),
+              (-1, 0),
+              (0, 1),
+              (0, -1),
+              (1, 1),
+              (-1, -1),
+              (-1, 1),
+              (1, -1),
+            ];
+            final duration = (value('sweepDurationMs', 1200) / 1000)
+                .clamp(0.2, 5.0)
+                .toDouble();
+            final progress =
+                (effectTimeSeconds - value('sweepStartSeconds', 0)) / duration;
+            final color = switch (value('sweepColor', 0).round()) {
+              1 => const Color(0xFFFFC48C),
+              2 => const Color(0xFFA6D1FF),
+              3 => const Color(0xFFFFB94A),
+              _ => const Color(0xFFFFFFFF),
+            };
+            result = CustomPaint(
+              foregroundPainter: _LightSweepPainter(
+                direction: directions[direction],
+                progress: progress,
+                width: value('sweepWidth', 20) / 100,
+                intensity: value('sweepIntensity', 28) / 100 * effect.mix,
+                edgeIntensity:
+                    value('sweepEdgeIntensity', 20) / 100 * effect.mix,
+                color: color,
+                shape: value('sweepShape', 1).round(),
+                additive: value('sweepReception', 0) >= 0.5,
+              ),
+              child: result,
+            );
+          } else if (lightPreset == 2) {
             final phaseCycles =
-                (effectTimeSeconds * value('leakSpeed', 0.08)) % 1;
+                (effectTimeSeconds * value('raySpeed', 0.1)) % 1;
+            final color = switch (value('rayColor', 1).round()) {
+              0 => const Color(0xFFFF8A20),
+              2 => const Color(0xFFFFF0C7),
+              3 => const Color(0xFF336BFF),
+              _ => const Color(0xFFFFB83F),
+            };
+            result = CustomPaint(
+              foregroundPainter: _LightRaysPainter(
+                sourceX: value('raySourceX', 28) / 100,
+                sourceY: value('raySourceY', 18) / 100,
+                angleDegrees: value('rayAngle', 45),
+                spreadDegrees: value('raySpread', 100),
+                rayCount: value('rayCount', 10).round(),
+                rayLength: value('rayLength', 95) / 100,
+                softness: value('raySoftness', 75) / 100,
+                blur: value('rayBlur', 30) / 100,
+                intensity: value('rayIntensity', 68) / 100 * effect.mix,
+                motion: value('rayMotion', 30) / 100,
+                atmosphere: value('rayAtmosphere', 18) / 100,
+                color: color,
+                phaseCycles: phaseCycles.toDouble(),
+              ),
+              child: result,
+            );
+          } else if (lightPreset == 1) {
+            final phaseCycles =
+                (effectTimeSeconds * value('leakSpeed', 0.18)) % 1;
             final color = switch (value('leakColor', 0).round()) {
               1 => const Color(0xFFFF941F),
               2 => const Color(0xFFFF1408),
@@ -645,6 +712,10 @@ class _TextClipOverlay extends StatelessWidget {
             result = CustomPaint(
               foregroundPainter: _LightLeakPainter(
                 position: value('leakPosition', 0).round().clamp(0, 4).toInt(),
+                direction: value(
+                  'leakDirection',
+                  0,
+                ).round().clamp(0, 3).toInt(),
                 color: color,
                 intensity: value('leakIntensity', 52) / 100 * effect.mix,
                 spread: value('leakSpread', 65) / 100,
@@ -666,9 +737,7 @@ class _TextClipOverlay extends StatelessWidget {
             final hold = (value('holdMs', 0) / 1000)
                 .clamp(0.0, math.max(0.0, duration - attack - 0.001))
                 .toDouble();
-            final release = math
-                .max(0.0, duration - attack - hold)
-                .toDouble();
+            final release = math.max(0.0, duration - attack - hold).toDouble();
             double smooth(double t) {
               final x = t.clamp(0.0, 1.0).toDouble();
               return x * x * (3 - 2 * x);
@@ -683,9 +752,10 @@ class _TextClipOverlay extends StatelessWidget {
                 : release > 0
                 ? 1 - smooth((elapsedSeconds - attack - hold) / release)
                 : 0.0;
-            final amount = (envelope * value('intensity', 90) / 100 * effect.mix)
-                .clamp(0.0, 1.0)
-                .toDouble();
+            final amount =
+                (envelope * value('intensity', 90) / 100 * effect.mix)
+                    .clamp(0.0, 1.0)
+                    .toDouble();
             if (amount > 0) {
               result = Stack(
                 fit: StackFit.expand,
@@ -1263,9 +1333,254 @@ double _textHash(int value) {
   return (amplitude * math.cos(angle), amplitude * math.sin(angle), 1 + radial);
 }
 
+class _LightSweepPainter extends CustomPainter {
+  const _LightSweepPainter({
+    required this.direction,
+    required this.progress,
+    required this.width,
+    required this.intensity,
+    required this.edgeIntensity,
+    required this.color,
+    required this.shape,
+    required this.additive,
+  });
+
+  final (double, double) direction;
+  final double progress;
+  final double width;
+  final double intensity;
+  final double edgeIntensity;
+  final Color color;
+  final int shape;
+  final bool additive;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty || progress < 0 || progress > 1 || intensity <= 0) return;
+    final dx = direction.$1;
+    final dy = direction.$2;
+    final begin = Alignment(
+      dx == 0 ? 0 : (dx > 0 ? -1 : 1),
+      dy == 0 ? 0 : (dy > 0 ? -1 : 1),
+    );
+    final end = Alignment(-begin.x, -begin.y);
+    final linearProgress = progress.clamp(0.0, 1.0).toDouble();
+    final easedProgress =
+        linearProgress * linearProgress * (3 - 2 * linearProgress);
+    final directionLength = math.sqrt(dx * dx + dy * dy);
+    final projectedFrameLength =
+        (dx.abs() / directionLength) * size.width +
+        (dy.abs() / directionLength) * size.height;
+    final halfWidth =
+        (width * 0.5 * math.min(size.width, size.height) / projectedFrameLength)
+            .clamp(0.001, 0.5)
+            .toDouble();
+    final haloWidth = (halfWidth * 2.8).clamp(0.008, 0.48).toDouble();
+    final travelPadding = halfWidth * 4.5;
+    final center = -travelPadding + easedProgress * (1 + travelPadding * 2);
+    final outerStart = (center - haloWidth).clamp(0.0, 1.0).toDouble();
+    final innerStart = (center - halfWidth).clamp(0.0, 1.0).toDouble();
+    final innerEnd = (center + halfWidth).clamp(0.0, 1.0).toDouble();
+    final outerEnd = (center + haloWidth).clamp(0.0, 1.0).toDouble();
+    final coreWidth = shape == 2 ? halfWidth * 0.18 : halfWidth * 0.34;
+    final coreStart = (center - coreWidth).clamp(0.0, 1.0).toDouble();
+    final coreEnd = (center + coreWidth).clamp(0.0, 1.0).toDouble();
+    final stops = <double>[
+      0,
+      outerStart,
+      innerStart,
+      coreStart,
+      center,
+      coreEnd,
+      innerEnd,
+      outerEnd,
+      1,
+    ];
+    // Keep stops ordered when the sweep is close to either frame edge.
+    for (var i = 1; i < stops.length; i++) {
+      stops[i] = math.max(stops[i], stops[i - 1]).toDouble();
+    }
+    final strength = intensity.clamp(0.0, 1.0).toDouble();
+    final glowAlpha = strength * (shape == 0 ? 0.22 : 0.15);
+    final coreAlpha = (strength * (0.25 + edgeIntensity * 0.35))
+        .clamp(0.0, 0.82)
+        .toDouble();
+    final transparent = color.withValues(alpha: 0);
+    final gradient = LinearGradient(
+      begin: begin,
+      end: end,
+      colors: [
+        transparent,
+        transparent,
+        color.withValues(alpha: glowAlpha),
+        color.withValues(alpha: coreAlpha * 0.72),
+        Color.lerp(color, Colors.white, 0.62)!.withValues(alpha: coreAlpha),
+        color.withValues(alpha: coreAlpha * 0.72),
+        color.withValues(alpha: glowAlpha),
+        transparent,
+        transparent,
+      ],
+      stops: stops,
+    );
+    canvas.drawRect(
+      Offset.zero & size,
+      Paint()
+        ..blendMode = additive ? BlendMode.plus : BlendMode.screen
+        ..shader = gradient.createShader(Offset.zero & size),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _LightSweepPainter oldDelegate) =>
+      oldDelegate.direction != direction ||
+      oldDelegate.progress != progress ||
+      oldDelegate.width != width ||
+      oldDelegate.intensity != intensity ||
+      oldDelegate.edgeIntensity != edgeIntensity ||
+      oldDelegate.color != color ||
+      oldDelegate.shape != shape ||
+      oldDelegate.additive != additive;
+}
+
+class _LightRaysPainter extends CustomPainter {
+  const _LightRaysPainter({
+    required this.sourceX,
+    required this.sourceY,
+    required this.angleDegrees,
+    required this.spreadDegrees,
+    required this.rayCount,
+    required this.rayLength,
+    required this.softness,
+    required this.blur,
+    required this.intensity,
+    required this.motion,
+    required this.atmosphere,
+    required this.color,
+    required this.phaseCycles,
+  });
+
+  final double sourceX;
+  final double sourceY;
+  final double angleDegrees;
+  final double spreadDegrees;
+  final int rayCount;
+  final double rayLength;
+  final double softness;
+  final double blur;
+  final double intensity;
+  final double motion;
+  final double atmosphere;
+  final Color color;
+  final double phaseCycles;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty || intensity <= 0) return;
+    final phase = phaseCycles * math.pi * 2;
+    final motionAmount = motion.clamp(0.0, 1.0).toDouble();
+    final pulse = 0.94 + 0.06 * (0.5 + 0.5 * math.sin(phase));
+    final alpha = (intensity * pulse).clamp(0.0, 1.0).toDouble();
+    final origin = Offset(
+      (sourceX + math.sin(phase) * 0.012 * motionAmount)
+              .clamp(0.0, 1.0)
+              .toDouble() *
+          size.width,
+      (sourceY + math.cos(phase * 0.73) * 0.01 * motionAmount)
+              .clamp(0.0, 1.0)
+              .toDouble() *
+          size.height,
+    );
+    final baseAngle =
+        angleDegrees * math.pi / 180 +
+        math.sin(phase) * 0.13962634 * motionAmount;
+    final halfSpread = spreadDegrees.clamp(20.0, 160.0) * math.pi / 360;
+    final count = rayCount.clamp(3, 20);
+    final rayDistance =
+        math.sqrt(size.width * size.width + size.height * size.height) *
+        rayLength.clamp(0.2, 1.0).toDouble();
+    final coreColor = Color.lerp(color, const Color(0xFFFFF2D2), 0.62)!;
+    final raySoftness = softness.clamp(0.1, 1.0).toDouble();
+    final rayBlur = blur.clamp(0.0, 1.0).toDouble();
+    final dustAmount = atmosphere.clamp(0.0, 1.0).toDouble();
+    final sigma =
+        size.shortestSide * (0.008 + raySoftness * 0.035 + rayBlur * 0.08);
+    final stroke = size.shortestSide * (0.012 + (1 - raySoftness) * 0.02);
+
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
+    for (var index = 0; index < count; index++) {
+      final t = count == 1 ? 0.5 : index / (count - 1);
+      final angle = baseAngle + (t * 2 - 1) * halfSpread;
+      final dustPulse =
+          1 -
+          dustAmount * 0.12 +
+          dustAmount * 0.12 * (0.5 + 0.5 * math.sin(phase + index * 1.7));
+      final rayAlpha = alpha * dustPulse;
+      final endpoint =
+          origin +
+          Offset(math.cos(angle) * rayDistance, math.sin(angle) * rayDistance);
+      final rayPaint = Paint()
+        ..blendMode = BlendMode.screen
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..strokeWidth = stroke * (index.isEven ? 1 : 0.72)
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, sigma)
+        ..shader = ui.Gradient.linear(
+          origin,
+          endpoint,
+          [
+            coreColor.withValues(alpha: rayAlpha * 0.72),
+            color.withValues(alpha: rayAlpha * 0.34),
+            color.withValues(alpha: rayAlpha * 0.16),
+            color.withValues(alpha: 0),
+          ],
+          const [0.0, 0.12, 0.48, 1.0],
+        );
+      canvas.drawLine(origin, endpoint, rayPaint);
+    }
+
+    final glowRect = Rect.fromCircle(
+      center: origin,
+      radius: size.shortestSide * 0.16,
+    );
+    canvas.drawCircle(
+      origin,
+      size.shortestSide * 0.16,
+      Paint()
+        ..blendMode = BlendMode.screen
+        ..shader = RadialGradient(
+          colors: [
+            coreColor.withValues(alpha: alpha * 0.72),
+            color.withValues(alpha: alpha * 0.18),
+            color.withValues(alpha: 0),
+          ],
+          stops: const [0, 0.32, 1],
+        ).createShader(glowRect),
+    );
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _LightRaysPainter oldDelegate) =>
+      oldDelegate.sourceX != sourceX ||
+      oldDelegate.sourceY != sourceY ||
+      oldDelegate.angleDegrees != angleDegrees ||
+      oldDelegate.spreadDegrees != spreadDegrees ||
+      oldDelegate.rayCount != rayCount ||
+      oldDelegate.rayLength != rayLength ||
+      oldDelegate.softness != softness ||
+      oldDelegate.blur != blur ||
+      oldDelegate.intensity != intensity ||
+      oldDelegate.motion != motion ||
+      oldDelegate.atmosphere != atmosphere ||
+      oldDelegate.color != color ||
+      oldDelegate.phaseCycles != phaseCycles;
+}
+
 class _LightLeakPainter extends CustomPainter {
   const _LightLeakPainter({
     required this.position,
+    required this.direction,
     required this.color,
     required this.intensity,
     required this.spread,
@@ -1275,6 +1590,7 @@ class _LightLeakPainter extends CustomPainter {
   });
 
   final int position;
+  final int direction;
   final Color color;
   final double intensity;
   final double spread;
@@ -1291,8 +1607,8 @@ class _LightLeakPainter extends CustomPainter {
     final alpha = (intensity * pulse).clamp(0.0, 1.0).toDouble();
     final animatedSpread =
         (spread * (0.82 + 0.18 * math.sin(phase * 2) * movement))
-        .clamp(0.1, 0.98)
-        .toDouble();
+            .clamp(0.1, 0.98)
+            .toDouble();
     final offset = math.sin(phase) * movement * 0.36;
 
     final coreColor = Color.lerp(color, const Color(0xFFFFC98A), 0.38)!;
@@ -1383,6 +1699,41 @@ class _LightLeakPainter extends CustomPainter {
       );
     }
 
+    void drawTravelingGlow() {
+      final reverse = direction == 1 || direction == 3;
+      final center = reverse ? 1 - phaseCycles : phaseCycles;
+      final start = (center - 0.24).clamp(0.0, 1.0).toDouble();
+      final innerStart = (center - 0.075).clamp(0.0, 1.0).toDouble();
+      final innerEnd = (center + 0.075).clamp(0.0, 1.0).toDouble();
+      final end = (center + 0.24).clamp(0.0, 1.0).toDouble();
+      final fade =
+          (phaseCycles / 0.055).clamp(0.0, 1.0) *
+          ((1 - phaseCycles) / 0.055).clamp(0.0, 1.0);
+      final stops = [0.0, start, innerStart, center, innerEnd, end, 1.0];
+      final colors = [
+        color.withValues(alpha: 0),
+        color.withValues(alpha: 0),
+        color.withValues(alpha: alpha * 0.22 * fade),
+        coreColor.withValues(alpha: alpha * 0.9 * fade),
+        color.withValues(alpha: alpha * 0.32 * fade),
+        color.withValues(alpha: 0),
+        color.withValues(alpha: 0),
+      ];
+      final horizontal = direction < 2;
+      final gradient = LinearGradient(
+        begin: horizontal ? Alignment.centerLeft : Alignment.topCenter,
+        end: horizontal ? Alignment.centerRight : Alignment.bottomCenter,
+        colors: colors,
+        stops: stops,
+      );
+      canvas.drawRect(
+        bounds,
+        Paint()
+          ..blendMode = BlendMode.screen
+          ..shader = gradient.createShader(bounds),
+      );
+    }
+
     switch (position) {
       case 1:
         drawRight();
@@ -1398,11 +1749,13 @@ class _LightLeakPainter extends CustomPainter {
       default:
         drawLeft();
     }
+    drawTravelingGlow();
   }
 
   @override
   bool shouldRepaint(covariant _LightLeakPainter oldDelegate) =>
       oldDelegate.position != position ||
+      oldDelegate.direction != direction ||
       oldDelegate.color != color ||
       oldDelegate.intensity != intensity ||
       oldDelegate.spread != spread ||
