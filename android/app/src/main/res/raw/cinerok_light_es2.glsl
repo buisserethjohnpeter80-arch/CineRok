@@ -7,6 +7,7 @@ uniform float uLeakPosition;
 uniform float uLeakColor;
 uniform float uLeakIntensity;
 uniform float uLeakSpread;
+uniform float uLeakWidth;
 uniform float uLeakMovement;
 uniform float uLeakSoftness;
 uniform float uLeakPhaseCycles;
@@ -25,6 +26,22 @@ vec3 leakTint(float preset) {
   return vec3(0.15, 0.15, 1.0);
 }
 
+vec3 orbitCoreTint(float colorIndex) {
+  if (colorIndex < 0.5) return vec3(1.0, 0.91, 0.70);
+  if (colorIndex < 1.5) return vec3(1.0);
+  if (colorIndex < 2.5) return vec3(1.0, 0.68, 0.20);
+  if (colorIndex < 3.5) return vec3(0.30, 0.92, 1.0);
+  return vec3(0.30, 0.48, 1.0);
+}
+
+vec3 orbitGlowTint(float colorIndex) {
+  if (colorIndex < 0.5) return vec3(1.0, 0.57, 0.12);
+  if (colorIndex < 1.5) return vec3(1.0, 0.34, 0.08);
+  if (colorIndex < 2.5) return vec3(0.12, 0.75, 1.0);
+  if (colorIndex < 3.5) return vec3(0.12, 0.34, 1.0);
+  return vec3(1.0, 0.12, 0.62);
+}
+
 void main() {
   vec4 source = texture2D(uTexSampler, vTexSamplingCoord);
   if (uPreset < 0.5) {
@@ -38,7 +55,85 @@ void main() {
   float aspect = max(uFrameAspect, 0.0001);
   vec2 p = vTexSamplingCoord;
   vec2 normalized = p * vec2(aspect / min(aspect, 1.0), 1.0 / min(aspect, 1.0));
-  if (uPreset > 2.5) {
+  if (uPreset > 3.5) {
+    float shortSide = min(aspect, 1.0);
+    float frameWidth = aspect / shortSide;
+    float frameHeight = 1.0 / shortSide;
+    vec2 frameSize = vec2(frameWidth, frameHeight);
+    vec2 uv = vec2(p.x, 1.0 - p.y);
+    vec2 pixel = uv * frameSize;
+    vec2 center = vec2(uRaySource.xy) / 100.0 * frameSize;
+    float rx = max(0.025, uRaySource.z / 100.0 / shortSide);
+    float ry = max(0.02, uRaySource.w / 100.0 / shortSide);
+    float ax = uRayShape.z * 0.0174532925;
+    float ay = uRayShape.w * 0.0174532925;
+    float az = uRayAnimation.x * 0.0174532925;
+    float cx = cos(ax), sx = sin(ax), cy = cos(ay), sy = sin(ay);
+    float cz = cos(az), sz = sin(az);
+    vec3 basisX = vec3(rx * cy * cz, rx * cy * sz, -rx * sy);
+    vec3 basisY = vec3(ry * (sx * sy * cz - cx * sz),
+      ry * (sx * sy * sz + cx * cz), ry * sx * cy);
+    float determinant = basisX.x * basisY.y - basisX.y * basisY.x;
+    determinant = (determinant < 0.0 ? -1.0 : 1.0) * max(abs(determinant), 0.025);
+    vec2 delta = pixel - center;
+    float qx = (delta.x * basisY.y - delta.y * basisY.x) / determinant;
+    float qy = (basisX.x * delta.y - basisX.y * delta.x) / determinant;
+    float angle = atan(qy, qx);
+    float radial = length(delta);
+    float orbitCount = clamp(floor(uRayShape.x + 0.5), 1.0, 5.0);
+    float spacing = uRayShape.y / 100.0 / shortSide;
+    float phase = uRayAnimation.y;
+    float direction = uRayAnimation.z;
+    float trailLength = clamp(uRayQuality.x / 100.0, 0.08, 0.95) * 6.2831853;
+    float thickness = max(0.001, uRayQuality.y / 100.0 / shortSide);
+    float decay = mix(0.65, 3.6, clamp(uRayQuality.z / 100.0, 0.0, 1.0));
+    float pulse = 1.0 + clamp(uLeakWidth, 0.0, 1.0) * sin(uLeakPhaseCycles * 6.2831853);
+    float turbulence = clamp(uLeakMovement, 0.0, 1.0);
+    float perspective = clamp(uLeakSoftness, 0.0, 1.0);
+    vec3 coreTint = orbitCoreTint(uLeakColor);
+    vec3 glowTint = orbitGlowTint(uRayAnimation.w);
+    vec3 light = vec3(0.0);
+    float alpha = 0.0;
+    for (int i = 0; i < 5; i++) {
+      if (float(i) < orbitCount) {
+        float orbitOffset = (float(i) - (orbitCount - 1.0) * 0.5) * spacing;
+        float orbitRx = max(0.02, rx + orbitOffset);
+        float orbitRy = max(0.02, ry + orbitOffset * ry / max(rx, 0.02));
+        float head = direction * (phase + float(i) * 6.2831853 / orbitCount);
+        float tail = mod(direction * (head - angle) + 6.2831853, 6.2831853);
+        float along = tail / max(trailLength, 0.001);
+        float wobble = sin(angle * 5.0 + phase * 0.35 + float(i)) * turbulence * thickness * 0.8;
+        float depth = basisX.z * cos(angle) + basisY.z * sin(angle);
+        float depthScale = clamp(1.0 + depth * perspective * 0.28, 0.68, 1.32);
+        float orbitRadius = length(vec2(basisX.x * cos(angle) + basisY.x * sin(angle),
+          basisX.y * cos(angle) + basisY.y * sin(angle))) * depthScale;
+        float localRadius = length(vec2(orbitRx * cos(angle), orbitRy * sin(angle)));
+        float distanceFromPath = abs(radial - max(0.02, orbitRadius + (localRadius - orbitRadius) * (1.0 - perspective * 0.25)));
+        float width = thickness * depthScale;
+        float ribbon = 1.0 - smoothstep(width * 0.45, width * 1.65, max(0.0, distanceFromPath + wobble));
+        float tailFade = (1.0 - smoothstep(0.90, 1.0, along)) * exp(-along * decay);
+        float halo = exp(-distanceFromPath * distanceFromPath /
+          max(uLeakPosition * uLeakPosition * 0.0001, width * width * 18.0));
+        float headDistance = length(delta - vec2(basisX.x * cos(head) + basisY.x * sin(head),
+          basisX.y * cos(head) + basisY.y * sin(head)) * depthScale);
+        float core = exp(-headDistance * headDistance / max(width * width * 3.0, 0.00001));
+        float coreAmount = max(0.0, uLeakIntensity) * pulse;
+        float glowAmount = max(0.0, uRayQuality.w / 100.0) * pulse;
+        light += glowTint * (ribbon * tailFade * glowAmount * 0.78
+          + halo * tailFade * uLeakSpread * 0.22);
+        light += coreTint * (core * coreAmount * 1.8 + ribbon * tailFade * coreAmount * 0.30);
+        alpha = max(alpha, clamp(ribbon * tailFade * max(coreAmount, glowAmount)
+          + core * coreAmount, 0.0, 1.0));
+      }
+    }
+    light = clamp(light, 0.0, 1.0);
+    vec3 result = uLeakDirection < 0.5 ? min(source.rgb + light, vec3(1.0))
+      : uLeakDirection < 1.5 ? vec3(1.0) - (vec3(1.0) - source.rgb) * (vec3(1.0) - light)
+      : mix(source.rgb, light, clamp(alpha, 0.0, 1.0));
+    gl_FragColor = vec4(mix(source.rgb, result, clamp(uFlashAmount, 0.0, 1.0)), source.a);
+    return;
+  }
+  if (uPreset > 2.5 && uPreset < 3.5) {
     float shortSideScale = min(aspect, 1.0);
     float frameWidth = aspect / shortSideScale;
     float frameHeight = 1.0 / shortSideScale;
@@ -253,8 +348,11 @@ void main() {
   float travelWave = (sin(travelPerpCoord * 12.0 + phase) * 0.018 +
     sin(travelPerpCoord * 23.0 - phase * 1.7) * 0.008) * movement;
   float travelDistance = (travelCoord - travelPhase - travelWave) * travelRange;
-  float travelingBloom = exp(-travelDistance * travelDistance / 0.065);
-  float travelingCore = exp(-travelDistance * travelDistance / 0.0065);
+  float travelWidthScale = mix(0.45, 2.4, clamp(uLeakWidth, 0.10, 1.0));
+  float travelingBloom = exp(-travelDistance * travelDistance /
+    (0.065 * travelWidthScale * travelWidthScale));
+  float travelingCore = exp(-travelDistance * travelDistance /
+    (0.0065 * travelWidthScale * travelWidthScale));
   float travelFade = smoothstep(0.0, 0.055, travelPhase) *
     (1.0 - smoothstep(0.945, 1.0, travelPhase));
   leakColor += tint * (travelingBloom * 0.46 * travelFade);

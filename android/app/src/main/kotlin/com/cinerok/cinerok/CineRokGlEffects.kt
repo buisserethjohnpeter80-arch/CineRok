@@ -214,7 +214,7 @@ internal class CineRokLightEffect(
             val intensity = parameter("intensity", 90f, 0f, 100f) / 100f
             val rawMix = (data["mix"] as? Number)?.toFloat() ?: 1f
             val mix = if (rawMix.isFinite()) rawMix.coerceIn(0f, 1f) else 1f
-            val preset = parameter("preset", 0f, 0f, 3f).roundToInt()
+            val preset = parameter("preset", 0f, 0f, 4f).roundToInt()
             program.setFloatUniform(
                 "uPreset", preset.toFloat(),
             )
@@ -237,6 +237,7 @@ internal class CineRokLightEffect(
                 },
             )
             program.setFloatUniform("uLeakSpread", parameter("leakSpread", 65f, 10f, 100f) / 100f)
+            program.setFloatUniform("uLeakWidth", parameter("leakWidth", 65f, 10f, 100f) / 100f)
             program.setFloatUniform("uLeakMovement", parameter("leakMovement", 42f, 0f, 100f) / 100f)
             program.setFloatUniform("uLeakSoftness", parameter("leakSoftness", 68f, 10f, 100f) / 100f)
             program.setFloatUniform(
@@ -327,6 +328,49 @@ internal class CineRokLightEffect(
             program.setFloatUniform(
                 "uFrameAspect", width.toFloat() / height.coerceAtLeast(1).toFloat(),
             )
+            if (preset == 4) {
+                val orbitSpeed = parameter("orbitRotationSpeed", 0.16f, 0.05f, 1.5f)
+                val orbitTimeSeconds = localTimeUs / 1_000_000f
+                val orbitPhase = ((orbitTimeSeconds * orbitSpeed +
+                    parameter("orbitPhaseOffset", 0f, 0f, 360f) / 360f) % 1f) *
+                    (2f * Math.PI.toFloat())
+                val pulseCycles = parameter("orbitPulseSpeed", 2f, 0f, 8f).roundToInt()
+                val pulsePhase = (orbitPhase * pulseCycles) % (2f * Math.PI.toFloat())
+                program.setFloatUniform("uFlashAmount", mix)
+                program.setFloatUniform("uLeakPosition", parameter("orbitGlowRadius", 2.4f, 0.1f, 8f))
+                program.setFloatUniform("uLeakColor", parameter("orbitCoreColor", 0f, 0f, 4f).roundToInt().toFloat())
+                program.setFloatUniform("uLeakIntensity", parameter("orbitCoreIntensity", 88f, 0f, 100f) / 100f)
+                program.setFloatUniform("uLeakSpread", parameter("orbitGlowIntensity", 62f, 0f, 100f) / 100f)
+                program.setFloatUniform("uLeakWidth", parameter("orbitPulseAmount", 18f, 0f, 100f) / 100f)
+                program.setFloatUniform("uLeakMovement", parameter("orbitTurbulence", 8f, 0f, 100f) / 100f)
+                program.setFloatUniform("uLeakSoftness", parameter("orbitDepthPerspective", 32f, 0f, 100f) / 100f)
+                program.setFloatUniform("uLeakPhaseCycles", pulsePhase / (2f * Math.PI.toFloat()))
+                program.setFloatUniform("uLeakDirection", parameter("orbitBlendMode", 1f, 0f, 2f).roundToInt().toFloat())
+                program.setFloatsUniform("uRaySource", floatArrayOf(
+                    parameter("orbitCenterX", 50f, 0f, 100f),
+                    parameter("orbitCenterY", 50f, 0f, 100f),
+                    parameter("orbitRadiusX", 34f, 4f, 70f),
+                    parameter("orbitRadiusY", 17f, 3f, 45f),
+                ))
+                program.setFloatsUniform("uRayShape", floatArrayOf(
+                    parameter("orbitCount", 3f, 1f, 5f).roundToInt().toFloat(),
+                    parameter("orbitSpacing", 4f, 0f, 10f),
+                    parameter("orbitRotationX", 32f, -75f, 75f),
+                    parameter("orbitRotationY", 8f, -75f, 75f),
+                ))
+                program.setFloatsUniform("uRayAnimation", floatArrayOf(
+                    parameter("orbitRotationZ", -12f, -180f, 180f),
+                    orbitPhase,
+                    if (parameter("orbitDirection", 0f, 0f, 1f) < 0.5f) 1f else -1f,
+                    parameter("orbitGlowColor", 0f, 0f, 4f),
+                ))
+                program.setFloatsUniform("uRayQuality", floatArrayOf(
+                    parameter("orbitTrailLength", 32f, 8f, 95f),
+                    parameter("orbitTrailThickness", 0.6f, 0.1f, 3f),
+                    parameter("orbitTrailDecay", 65f, 0f, 100f),
+                    parameter("orbitGlowIntensity", 62f, 0f, 100f),
+                ))
+            }
         }
     } catch (error: VideoFrameProcessingException) {
         Log.e(

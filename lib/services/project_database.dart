@@ -10,7 +10,7 @@ class ProjectDatabase {
     final databasePath = path.join(await getDatabasesPath(), 'cinerok.db');
     final database = await openDatabase(
       databasePath,
-      version: 5,
+      version: 6,
       onConfigure: (db) async => db.execute('PRAGMA foreign_keys = ON'),
       onCreate: (db, version) async {
         await _createV1(db);
@@ -18,6 +18,7 @@ class ProjectDatabase {
         await _createV3(db);
         await _createV4(db);
         await _createV5(db);
+        await _createV6(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
@@ -34,6 +35,7 @@ class ProjectDatabase {
         if (oldVersion < 3) await _createV3(db);
         if (oldVersion < 4) await _createV4(db);
         if (oldVersion < 5) await _createV5(db);
+        if (oldVersion < 6) await _createV6(db);
       },
     );
     return ProjectDatabase._(database);
@@ -204,5 +206,19 @@ class ProjectDatabase {
       SELECT clip_id, track_id, preset, intensity FROM clip_effects_backup
     ''');
     await db.execute('DROP TABLE clip_effects_backup');
+  }
+
+  static Future<void> _createV6(Database db) async {
+    await db.execute('''
+      CREATE TABLE user_effect_presets (
+        id TEXT PRIMARY KEY,
+        effect_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        parameters_json TEXT NOT NULL,
+        mix REAL NOT NULL DEFAULT 1,
+        created_at INTEGER NOT NULL,
+        UNIQUE(effect_id, name)
+      )
+    ''');
   }
 }

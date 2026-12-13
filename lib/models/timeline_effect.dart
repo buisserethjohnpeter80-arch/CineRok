@@ -3133,10 +3133,16 @@ class CineRokEffectRegistry {
         key: 'preset',
         label: 'Preset',
         minimum: 0,
-        maximum: 3,
+        maximum: 4,
         defaultValue: 0,
         kind: EffectParameterKind.choice,
-        choices: ['White Flash', 'Light Leak', 'Light Rays', 'Light Sweep'],
+        choices: [
+          'White Flash',
+          'Light Leak',
+          'Light Rays',
+          'Light Sweep',
+          'Orbit Loop',
+        ],
       ),
       EffectParameterDefinition(
         key: 'flashAtSeconds',
@@ -3235,6 +3241,15 @@ class CineRokEffectRegistry {
             'Set how far the soft colored glow spreads across the frame.',
       ),
       EffectParameterDefinition(
+        key: 'leakWidth',
+        label: 'Travel Width',
+        minimum: 10,
+        maximum: 100,
+        defaultValue: 65,
+        unit: '%',
+        description: 'Widen the animated light band as it crosses the image.',
+      ),
+      EffectParameterDefinition(
         key: 'leakMovement',
         label: 'Organic Drift',
         minimum: 0,
@@ -3261,6 +3276,25 @@ class CineRokEffectRegistry {
         unit: '%',
       ),
       EffectParameterDefinition(
+        key: 'rayDirectionPreset',
+        label: 'Light Direction',
+        minimum: 0,
+        maximum: 6,
+        defaultValue: 0,
+        kind: EffectParameterKind.choice,
+        choices: [
+          'Current (Backlight)',
+          'From Camera',
+          'From Above',
+          'From Below',
+          'From Left',
+          'From Right',
+          'Custom',
+        ],
+        description:
+            'Choose a light direction or use Custom to adjust it manually.',
+      ),
+      EffectParameterDefinition(
         key: 'raySourceX',
         label: 'Source X',
         minimum: 0,
@@ -3280,12 +3314,12 @@ class CineRokEffectRegistry {
       ),
       EffectParameterDefinition(
         key: 'rayAngle',
-        label: 'Ray Angle',
+        label: 'Rotation',
         minimum: -180,
         maximum: 180,
         defaultValue: 45,
         unit: '°',
-        description: 'Set the central direction of the light beams.',
+        description: 'Rotate the ray fan around its light source.',
       ),
       EffectParameterDefinition(
         key: 'raySpread',
@@ -3334,12 +3368,12 @@ class CineRokEffectRegistry {
       ),
       EffectParameterDefinition(
         key: 'rayIntensity',
-        label: 'Ray Intensity',
+        label: 'Brightness',
         minimum: 0,
         maximum: 100,
         defaultValue: 68,
         unit: '%',
-        description: 'Control the brightness of the rays and source glow.',
+        description: 'Set the brightness of the rays and source glow.',
       ),
       EffectParameterDefinition(
         key: 'rayColor',
@@ -3405,6 +3439,212 @@ class CineRokEffectRegistry {
           'Bottom Left to Top Right',
         ],
         description: 'Choose the direction of the moving light band.',
+      ),
+      EffectParameterDefinition(
+        key: 'orbitCenterX',
+        label: 'Position X',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 50,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'orbitCenterY',
+        label: 'Position Y',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 50,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'orbitRadiusX',
+        label: 'Radius X',
+        minimum: 4,
+        maximum: 70,
+        defaultValue: 34,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'orbitRadiusY',
+        label: 'Radius Y',
+        minimum: 3,
+        maximum: 45,
+        defaultValue: 17,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'orbitCount',
+        label: 'Orbit Count',
+        minimum: 1,
+        maximum: 5,
+        defaultValue: 3,
+        kind: EffectParameterKind.integer,
+      ),
+      EffectParameterDefinition(
+        key: 'orbitSpacing',
+        label: 'Orbit Spacing',
+        minimum: 0,
+        maximum: 10,
+        defaultValue: 4,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'orbitRotationX',
+        label: 'Rotation X',
+        minimum: -75,
+        maximum: 75,
+        defaultValue: 32,
+        unit: '°',
+      ),
+      EffectParameterDefinition(
+        key: 'orbitRotationY',
+        label: 'Rotation Y',
+        minimum: -75,
+        maximum: 75,
+        defaultValue: 8,
+        unit: '°',
+      ),
+      EffectParameterDefinition(
+        key: 'orbitRotationZ',
+        label: 'Rotation Z',
+        minimum: -180,
+        maximum: 180,
+        defaultValue: -12,
+        unit: '°',
+      ),
+      EffectParameterDefinition(
+        key: 'orbitRotationSpeed',
+        label: 'Rotation Speed',
+        minimum: 0.05,
+        maximum: 1.5,
+        defaultValue: 0.16,
+        unit: ' rev/s',
+      ),
+      EffectParameterDefinition(
+        key: 'orbitDirection',
+        label: 'Direction',
+        minimum: 0,
+        maximum: 1,
+        defaultValue: 0,
+        kind: EffectParameterKind.choice,
+        choices: ['Clockwise', 'Counterclockwise'],
+      ),
+      EffectParameterDefinition(
+        key: 'orbitPhaseOffset',
+        label: 'Phase Offset',
+        minimum: 0,
+        maximum: 360,
+        defaultValue: 0,
+        unit: '°',
+      ),
+      EffectParameterDefinition(
+        key: 'orbitTrailLength',
+        label: 'Trail Length',
+        minimum: 8,
+        maximum: 95,
+        defaultValue: 32,
+        unit: '% orbit',
+      ),
+      EffectParameterDefinition(
+        key: 'orbitTrailThickness',
+        label: 'Trail Thickness',
+        minimum: 0.1,
+        maximum: 3,
+        defaultValue: 0.6,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'orbitTrailDecay',
+        label: 'Trail Decay',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 65,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'orbitCoreIntensity',
+        label: 'Core Intensity',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 88,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'orbitGlowIntensity',
+        label: 'Glow Intensity',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 62,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'orbitGlowRadius',
+        label: 'Glow Radius',
+        minimum: 0.1,
+        maximum: 8,
+        defaultValue: 2.4,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'orbitCoreColor',
+        label: 'Core Color',
+        minimum: 0,
+        maximum: 4,
+        defaultValue: 0,
+        kind: EffectParameterKind.choice,
+        choices: ['Warm White', 'White', 'Gold', 'Cyan', 'Blue'],
+      ),
+      EffectParameterDefinition(
+        key: 'orbitGlowColor',
+        label: 'Glow Color',
+        minimum: 0,
+        maximum: 4,
+        defaultValue: 0,
+        kind: EffectParameterKind.choice,
+        choices: ['Gold', 'Amber', 'Cyan', 'Blue', 'Magenta'],
+      ),
+      EffectParameterDefinition(
+        key: 'orbitPulseAmount',
+        label: 'Pulse Amount',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 18,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'orbitPulseSpeed',
+        label: 'Pulse Speed',
+        minimum: 0,
+        maximum: 8,
+        defaultValue: 2,
+        unit: ' cycles/orbit',
+        kind: EffectParameterKind.integer,
+        description: 'Whole-cycle pulses keep each orbit loop seamless.',
+      ),
+      EffectParameterDefinition(
+        key: 'orbitTurbulence',
+        label: 'Turbulence',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 8,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'orbitDepthPerspective',
+        label: 'Depth Perspective',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 32,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'orbitBlendMode',
+        label: 'Blend Mode',
+        minimum: 0,
+        maximum: 2,
+        defaultValue: 1,
+        kind: EffectParameterKind.choice,
+        choices: ['Add', 'Screen', 'Normal'],
       ),
       EffectParameterDefinition(
         key: 'sweepStartSeconds',
@@ -3733,6 +3973,22 @@ class CineRokEffectInstance {
             (parameters[parameter.key] ?? parameter.defaultValue)
                 .clamp(parameter.minimum, parameter.maximum)
                 .toDouble();
+      }
+    }
+    if (id == 'FX013' &&
+        (parameters['preset'] ?? 0).round() == 2 &&
+        !savedParameters.containsKey('rayDirectionPreset')) {
+      final hasSavedRayPosition =
+          savedParameters.containsKey('raySourceX') ||
+          savedParameters.containsKey('raySourceY') ||
+          savedParameters.containsKey('rayAngle');
+      final hasCustomRayPosition =
+          (parameters['raySourceX'] ?? 28) != 28 ||
+          (parameters['raySourceY'] ?? 18) != 18 ||
+          (parameters['rayAngle'] ?? 45) != 45;
+      if (hasSavedRayPosition && hasCustomRayPosition) {
+        // Keep older manually positioned rays visible in the Custom controls.
+        parameters['rayDirectionPreset'] = 6;
       }
     }
     if (id == 'FX001' &&

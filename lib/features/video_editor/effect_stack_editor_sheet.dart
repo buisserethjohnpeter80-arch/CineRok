@@ -3,8 +3,10 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/material.dart';
+import 'package:sqflite/sqflite.dart';
 
 import '../../models/timeline_effect.dart';
+import '../../services/user_effect_preset_repository.dart';
 import '../../theme/app_theme.dart';
 import '../playback/playback_controller.dart';
 import 'effect_mask_editor_controller.dart';
@@ -33,6 +35,97 @@ class EffectStackEditorSheet extends StatefulWidget {
 }
 
 class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
+  final _userEffectPresets = UserEffectPresetRepository();
+  static const _randomRayLookNames = [
+    'Golden Hour',
+    'Studio Beam',
+    'Blue Edge',
+    'Soft Window',
+    'Wide Sunrise',
+  ];
+  static const List<Map<String, double>> _randomRayLooks = [
+    {
+      'raySourceX': 18,
+      'raySourceY': 4,
+      'rayAngle': 48,
+      'raySpread': 112,
+      'rayCount': 13,
+      'rayLength': 100,
+      'raySoftness': 82,
+      'rayBlur': 48,
+      'rayIntensity': 88,
+      'rayColor': 1,
+      'rayThreshold': 42,
+      'rayAtmosphere': 38,
+      'raySpeed': 0.08,
+      'rayMotion': 18,
+    },
+    {
+      'raySourceX': 50,
+      'raySourceY': 0,
+      'rayAngle': 90,
+      'raySpread': 68,
+      'rayCount': 7,
+      'rayLength': 82,
+      'raySoftness': 46,
+      'rayBlur': 22,
+      'rayIntensity': 94,
+      'rayColor': 2,
+      'rayThreshold': 32,
+      'rayAtmosphere': 16,
+      'raySpeed': 0.06,
+      'rayMotion': 10,
+    },
+    {
+      'raySourceX': 96,
+      'raySourceY': 16,
+      'rayAngle': 135,
+      'raySpread': 116,
+      'rayCount': 15,
+      'rayLength': 100,
+      'raySoftness': 64,
+      'rayBlur': 38,
+      'rayIntensity': 82,
+      'rayColor': 3,
+      'rayThreshold': 54,
+      'rayAtmosphere': 32,
+      'raySpeed': 0.12,
+      'rayMotion': 32,
+    },
+    {
+      'raySourceX': 0,
+      'raySourceY': 50,
+      'rayAngle': 0,
+      'raySpread': 82,
+      'rayCount': 9,
+      'rayLength': 72,
+      'raySoftness': 92,
+      'rayBlur': 62,
+      'rayIntensity': 74,
+      'rayColor': 0,
+      'rayThreshold': 68,
+      'rayAtmosphere': 55,
+      'raySpeed': 0.05,
+      'rayMotion': 12,
+    },
+    {
+      'raySourceX': 24,
+      'raySourceY': 12,
+      'rayAngle': 42,
+      'raySpread': 152,
+      'rayCount': 18,
+      'rayLength': 96,
+      'raySoftness': 78,
+      'rayBlur': 52,
+      'rayIntensity': 90,
+      'rayColor': 1,
+      'rayThreshold': 40,
+      'rayAtmosphere': 46,
+      'raySpeed': 0.1,
+      'rayMotion': 28,
+    },
+  ];
+
   late List<CineRokEffectInstance> _effects;
   int? _selectedIndex;
   bool _isAdjusting = false;
@@ -41,6 +134,7 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
   bool _advancedLens = false;
   bool _advancedCameraShake = false;
   bool _advancedMotionBlur = false;
+  String? _lastRandomRayLookName;
 
   @override
   void initState() {
@@ -64,6 +158,51 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
       _selectedIndex != null && _selectedIndex! < _effects.length
       ? _effects[_selectedIndex!]
       : null;
+
+  void _applyRandomLightRay(CineRokEffectInstance effect) {
+    final currentLook = _randomRayLooks.indexWhere(
+      (look) => look.entries.every(
+        (entry) => (effect.parameters[entry.key] ?? double.nan) == entry.value,
+      ),
+    );
+    final availableLooks = [
+      for (var index = 0; index < _randomRayLooks.length; index++)
+        if (index != currentLook) index,
+    ];
+    final selectedIndex =
+        availableLooks[math.Random().nextInt(availableLooks.length)];
+    _update(
+      effect.copyWith(
+        parameters: {
+          ...effect.parameters,
+          ..._randomRayLooks[selectedIndex],
+          'rayDirectionPreset': 6,
+        },
+      ),
+    );
+    setState(() => _lastRandomRayLookName = _randomRayLookNames[selectedIndex]);
+  }
+
+  void _applyRayDirection(CineRokEffectInstance effect, int direction) {
+    final directionSettings = switch (direction) {
+      0 => const {'raySourceX': 28.0, 'raySourceY': 18.0, 'rayAngle': 45.0},
+      1 => const {'raySourceX': 50.0, 'raySourceY': 50.0, 'rayAngle': 0.0},
+      2 => const {'raySourceX': 50.0, 'raySourceY': 0.0, 'rayAngle': 90.0},
+      3 => const {'raySourceX': 50.0, 'raySourceY': 100.0, 'rayAngle': -90.0},
+      4 => const {'raySourceX': 0.0, 'raySourceY': 50.0, 'rayAngle': 0.0},
+      5 => const {'raySourceX': 100.0, 'raySourceY': 50.0, 'rayAngle': 180.0},
+      _ => const <String, double>{},
+    };
+    _update(
+      effect.copyWith(
+        parameters: {
+          ...effect.parameters,
+          ...directionSettings,
+          'rayDirectionPreset': direction.toDouble(),
+        },
+      ),
+    );
+  }
 
   void _maskEditorChanged() {
     final index = _selectedIndex;
@@ -387,7 +526,7 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
       children: [
         if (effect.effectId == 'FX008' &&
             defaultTargetPlatform != TargetPlatform.android)
-          const Padding(
+          Padding(
             padding: EdgeInsets.only(bottom: 8),
             child: Text(
               'Echo & Motion Trails currently renders on Android only.',
@@ -445,6 +584,9 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
     final isLeak = preset == 1;
     final isRays = preset == 2;
     final isSweep = preset == 3;
+    final isOrbit = preset == 4;
+    final isCustomRayDirection =
+        (effect.parameters['rayDirectionPreset'] ?? 0).round() == 6;
     return ListView(
       padding: const EdgeInsets.only(bottom: 12),
       children: [
@@ -462,6 +604,8 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
                     ? Icons.flare
                     : isSweep
                     ? Icons.auto_awesome
+                    : isOrbit
+                    ? Icons.motion_photos_on_outlined
                     : isLeak
                     ? Icons.wb_sunny_outlined
                     : Icons.flash_on,
@@ -478,6 +622,8 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
                           ? 'Light Rays'
                           : isSweep
                           ? 'Light Sweep'
+                          : isOrbit
+                          ? 'Orbit Loop'
                           : isLeak
                           ? 'Light Leak'
                           : 'White Flash',
@@ -491,6 +637,8 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
                           ? 'Soft animated beams fan out from a light source.'
                           : isSweep
                           ? 'A moving band of light glides across the image.'
+                          : isOrbit
+                          ? 'A rotating elliptical light trail with a luminous core and fading tail.'
                           : 'A timed white pulse with a smooth fade.',
                       style: const TextStyle(
                         color: AppColors.secondaryText,
@@ -503,18 +651,66 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
             ],
           ),
         ),
+        if (isRays) ...[
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.tonalIcon(
+              onPressed: () => _applyRandomLightRay(effect),
+              icon: const Icon(Icons.casino_outlined),
+              label: const Text('Random Light Ray'),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(left: 12, top: 2, bottom: 4),
+            child: Text(
+              _lastRandomRayLookName == null
+                  ? 'Randomly applies one of 5 balanced ray looks.'
+                  : 'Applied look: $_lastRandomRayLookName',
+              style: TextStyle(color: AppColors.secondaryText, fontSize: 11),
+            ),
+          ),
+        ],
+        if (isOrbit) ...[
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () => _saveOrbitPreset(effect),
+                  icon: const Icon(Icons.bookmark_add_outlined),
+                  label: const Text('Save Preset'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () => _showOrbitPresets(effect),
+                  icon: const Icon(Icons.collections_bookmark_outlined),
+                  label: const Text('My Presets'),
+                ),
+              ),
+            ],
+          ),
+        ],
         const SizedBox(height: 8),
         for (final parameter in definition.parameters)
           if (parameter.key == 'preset' ||
               (isLeak && parameter.key.startsWith('leak')) ||
-              (isRays && parameter.key.startsWith('ray')) ||
+              (isRays &&
+                  parameter.key.startsWith('ray') &&
+                  (isCustomRayDirection ||
+                      (parameter.key != 'raySourceX' &&
+                          parameter.key != 'raySourceY'))) ||
               (isSweep && parameter.key.startsWith('sweep')) ||
+              (isOrbit && parameter.key.startsWith('orbit')) ||
               (!isLeak &&
                   !isRays &&
                   !isSweep &&
+                  !isOrbit &&
                   !parameter.key.startsWith('leak') &&
                   !parameter.key.startsWith('ray') &&
-                  !parameter.key.startsWith('sweep')))
+                  !parameter.key.startsWith('sweep') &&
+                  !parameter.key.startsWith('orbit')))
             _parameterControl(effect, parameter),
         _slider(
           title: 'Mix',
@@ -527,6 +723,117 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
           onChanged: (value) => _update(effect.copyWith(mix: value)),
         ),
       ],
+    );
+  }
+
+  Future<void> _saveOrbitPreset(CineRokEffectInstance effect) async {
+    final controller = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Save Orbit Loop preset'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          textCapitalization: TextCapitalization.words,
+          decoration: const InputDecoration(labelText: 'Preset name'),
+          onSubmitted: (value) => Navigator.pop(dialogContext, value.trim()),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () =>
+                Navigator.pop(dialogContext, controller.text.trim()),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (name == null || name.isEmpty || !mounted) return;
+    try {
+      await _userEffectPresets.save(
+        effectId: 'FX013',
+        name: name,
+        parameters: effect.parameters,
+        mix: effect.mix,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Preset saved to My Presets.')),
+        );
+      }
+    } on DatabaseException catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('A preset with that name already exists.'),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _showOrbitPresets(CineRokEffectInstance effect) async {
+    final selected = await showDialog<Map<String, Object?>>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('My Orbit Loop presets'),
+        content: SizedBox(
+          width: 360,
+          child: FutureBuilder<List<Map<String, Object?>>>(
+            future: _userEffectPresets.list('FX013'),
+            builder: (context, snapshot) {
+              if (snapshot.connectionState != ConnectionState.done) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              final presets = snapshot.data ?? const [];
+              if (presets.isEmpty) return const Text('No saved presets yet.');
+              return ListView.builder(
+                shrinkWrap: true,
+                itemCount: presets.length,
+                itemBuilder: (context, index) {
+                  final preset = presets[index];
+                  return ListTile(
+                    title: Text(preset['name'] as String? ?? 'Orbit Loop'),
+                    onTap: () => Navigator.pop(dialogContext, preset),
+                    trailing: IconButton(
+                      tooltip: 'Delete preset',
+                      icon: const Icon(Icons.delete_outline),
+                      onPressed: () async {
+                        await _userEffectPresets.delete(preset['id'] as String);
+                        if (dialogContext.mounted) {
+                          Navigator.pop(dialogContext);
+                          await _showOrbitPresets(effect);
+                        }
+                      },
+                    ),
+                  );
+                },
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+    if (selected == null || !mounted) return;
+    final parameters = _userEffectPresets.decodeParameters(
+      selected['parameters_json'],
+    );
+    _update(
+      effect.copyWith(
+        parameters: parameters,
+        mix: (selected['mix'] as num?)?.toDouble() ?? effect.mix,
+      ),
     );
   }
 
@@ -1638,6 +1945,11 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
           ],
           onChanged: (next) {
             if (next == null) return;
+            if (effect.effectId == 'FX013' &&
+                parameter.key == 'rayDirectionPreset') {
+              _applyRayDirection(effect, next.round());
+              return;
+            }
             if (effect.effectId == 'FX001' && parameter.key == 'mode') {
               _updateRgbMode(effect, next);
               return;
@@ -1746,6 +2058,9 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
   ) {
     final parameters = <String, double>{...effect.parameters, key: value};
     if (effect.effectId == 'FX013') {
+      if (key == 'raySourceX' || key == 'raySourceY' || key == 'rayAngle') {
+        parameters['rayDirectionPreset'] = 6;
+      }
       final duration = parameters['durationMs'] ?? 180;
       if (key == 'durationMs') {
         final attack = math

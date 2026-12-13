@@ -2252,10 +2252,35 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       _showActionMessage('Place the playhead over a video or photo first.');
       return;
     }
-    final effectStartUs = previewClip.timelineStartUs;
-    final effectDurationUs = previewClip.timelineDurationUs;
-    if (effectDurationUs < 100000) {
+    const minimumEffectDurationUs = 100000;
+    const defaultEffectDurationUs = 1500000;
+    final effectStartUs = timelineUs
+        .clamp(
+          previewClip.timelineStartUs,
+          previewClip.timelineEndUs - minimumEffectDurationUs,
+        )
+        .toInt();
+    final remainingVideoUs = previewClip.timelineEndUs - effectStartUs;
+    if (remainingVideoUs < minimumEffectDurationUs) {
       _showActionMessage('This video clip is too short for an effect.');
+      return;
+    }
+    final nextEffectStartUs = trackClips
+        .where((clip) => clip.timelineStartUs >= effectStartUs)
+        .fold<int>(
+          _sequence!.durationUs,
+          (start, clip) =>
+              clip.timelineStartUs < start ? clip.timelineStartUs : start,
+        );
+    final availableTrackUs = nextEffectStartUs - effectStartUs;
+    final effectDurationUs = math
+        .min(
+          defaultEffectDurationUs,
+          math.min(remainingVideoUs, availableTrackUs),
+        )
+        .toInt();
+    if (effectDurationUs < minimumEffectDurationUs) {
+      _showActionMessage('Choose an open space on the effects track.');
       return;
     }
     final before = _captureTimelineSnapshot();
@@ -4143,8 +4168,27 @@ class _TimelineAreaState extends State<_TimelineArea> {
       final asset = widget.mediaAssets
           .where((item) => item.id == original.mediaAssetId)
           .firstOrNull;
+      final visualContentEndUs = widget.clips
+          .where(
+            (item) =>
+                item.type == timeline.ClipType.video ||
+                item.type == timeline.ClipType.image,
+          )
+          .fold<int>(
+            0,
+            (end, item) => item.timelineEndUs > end ? item.timelineEndUs : end,
+          );
       final maximumSourceOutUs = asset?.durationMs != null
           ? math.max(original.sourceOutUs, asset!.durationMs! * 1000)
+          : original.type == timeline.ClipType.effect
+          ? math.max(
+              original.sourceOutUs,
+              original.sourceInUs +
+                  ((math.max(original.timelineEndUs, visualContentEndUs) -
+                              original.timelineStartUs) *
+                          original.speed)
+                      .round(),
+            )
           : original.type == timeline.ClipType.image ||
                 original.type == timeline.ClipType.text
           ? math.max(

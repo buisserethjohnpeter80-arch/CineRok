@@ -21,6 +21,59 @@ void main() {
       ]);
     });
 
+    test('registers Orbit Loop as an editable FX013 preset', () {
+      final definition = CineRokEffectRegistry.light;
+      final preset = definition.parameters.singleWhere(
+        (parameter) => parameter.key == 'preset',
+      );
+      expect(preset.choices.last, 'Orbit Loop');
+      expect(preset.maximum, 4);
+
+      final orbitKeys = definition.parameters
+          .where((parameter) => parameter.key.startsWith('orbit'))
+          .map((parameter) => parameter.key)
+          .toSet();
+      expect(
+        orbitKeys,
+        containsAll([
+          'orbitCenterX',
+          'orbitCenterY',
+          'orbitRadiusX',
+          'orbitRadiusY',
+          'orbitCount',
+          'orbitSpacing',
+          'orbitRotationX',
+          'orbitRotationY',
+          'orbitRotationZ',
+          'orbitRotationSpeed',
+          'orbitDirection',
+          'orbitPhaseOffset',
+          'orbitTrailLength',
+          'orbitTrailThickness',
+          'orbitTrailDecay',
+          'orbitCoreIntensity',
+          'orbitGlowIntensity',
+          'orbitGlowRadius',
+          'orbitCoreColor',
+          'orbitGlowColor',
+          'orbitPulseAmount',
+          'orbitPulseSpeed',
+          'orbitTurbulence',
+          'orbitDepthPerspective',
+          'orbitBlendMode',
+        ]),
+      );
+
+      final effect = CineRokEffectInstance.create(
+        definition,
+        0,
+      ).copyWith(parameters: {...definition.defaultParameters, 'preset': 4});
+      final restored = CineRokEffectInstance.fromMap(effect.toMap());
+      expect(restored.parameters['preset'], 4);
+      expect(restored.parameters['orbitRotationSpeed'], 0.16);
+      expect(restored.parameters['orbitBlendMode'], 1);
+    });
+
     test('registers stable FX008 presets and persists their controls', () {
       const expectedIds = [
         'ghost_echo',

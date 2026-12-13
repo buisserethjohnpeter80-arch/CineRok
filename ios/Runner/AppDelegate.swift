@@ -365,7 +365,7 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
     }
     """)
   private static let lightLeakKernel = CIKernel(source: """
-    kernel vec4 cinerokLightLeak(sampler source, float intensity, float spread,
+    kernel vec4 cinerokLightLeak(sampler source, float intensity, float spread, float travelWidth,
         float movement, float softnessAmount, float phaseCycles, float position, float colorPreset,
         float direction,
         float originX, float originY, float imageWidth, float imageHeight) {
@@ -458,8 +458,11 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
       float travelWave = (sin(travelPerpCoord * 12.0 + phase) * 0.018
           + sin(travelPerpCoord * 23.0 - phase * 1.7) * 0.008) * movement;
       float travelDistance = (travelCoord - travelPhase - travelWave) * travelRange;
-      float travelingBloom = exp(-travelDistance * travelDistance / 0.065);
-      float travelingCore = exp(-travelDistance * travelDistance / 0.0065);
+      float travelWidthScale = mix(0.45, 2.4, clamp(travelWidth, 0.10, 1.0));
+      float travelingBloom = exp(-travelDistance * travelDistance
+          / (0.065 * travelWidthScale * travelWidthScale));
+      float travelingCore = exp(-travelDistance * travelDistance
+          / (0.0065 * travelWidthScale * travelWidthScale));
       float travelFade = smoothstep(0.0, 0.055, travelPhase)
           * (1.0 - smoothstep(0.945, 1.0, travelPhase));
       leakColor += tint * (travelingBloom * 0.46 * travelFade);
@@ -614,6 +617,100 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
           ? min(base.rgb + sweepLight, vec3(1.0))
           : vec3(1.0) - (vec3(1.0) - base.rgb) * (vec3(1.0) - sweepLight);
       return vec4(result, base.a);
+    }
+    """)
+  private static let orbitLoopKernel = CIKernel(source: """
+    kernel vec4 cinerokOrbitLoop(sampler source, vec4 orbitSource, vec4 orbitShape,
+        vec4 orbitAnimation, vec4 orbitQuality, vec4 orbitLight, vec4 orbitColor,
+        float mixAmount, float timeSeconds, float pulseSpeed, float originX, float originY,
+        float imageWidth, float imageHeight) {
+      vec2 p = destCoord();
+      vec2 uv = (p - vec2(originX, originY)) / vec2(imageWidth, imageHeight);
+      vec4 base = sample(source, samplerTransform(source, p));
+      float aspect = max(imageWidth / max(imageHeight, 1.0), 0.0001);
+      float shortSide = min(aspect, 1.0);
+      vec2 frameSize = vec2(aspect / shortSide, 1.0 / shortSide);
+      vec2 pixel = vec2(uv.x, 1.0 - uv.y) * frameSize;
+      vec2 center = orbitSource.xy / 100.0 * frameSize;
+      float rx = max(0.025, orbitSource.z / 100.0 / shortSide);
+      float ry = max(0.02, orbitSource.w / 100.0 / shortSide);
+      float ax = orbitShape.z * 0.0174532925;
+      float ay = orbitShape.w * 0.0174532925;
+      float az = orbitAnimation.x * 0.0174532925;
+      float cx = cos(ax), sx = sin(ax), cy = cos(ay), sy = sin(ay);
+      float cz = cos(az), sz = sin(az);
+      vec3 basisX = vec3(rx * cy * cz, rx * cy * sz, -rx * sy);
+      vec3 basisY = vec3(ry * (sx * sy * cz - cx * sz),
+          ry * (sx * sy * sz + cx * cz), ry * sx * cy);
+      float determinant = basisX.x * basisY.y - basisX.y * basisY.x;
+      determinant = (determinant < 0.0 ? -1.0 : 1.0) * max(abs(determinant), 0.025);
+      vec2 delta = pixel - center;
+      float qx = (delta.x * basisY.y - delta.y * basisY.x) / determinant;
+      float qy = (basisX.x * delta.y - basisX.y * delta.x) / determinant;
+      float angle = atan(qy, qx);
+      float radial = length(delta);
+      float count = clamp(floor(orbitShape.x + 0.5), 1.0, 5.0);
+      float phase = mod(timeSeconds * orbitLight.w, 1.0) * 6.2831853
+          + orbitAnimation.y * 0.0174532925;
+      float pulsePhase = phase * max(pulseSpeed, 0.0);
+      float pulse = 1.0 + orbitLight.z * 0.01 * sin(pulsePhase);
+      float spacing = orbitShape.y / 100.0 / shortSide;
+      float trailLength = clamp(orbitQuality.x / 100.0, 0.08, 0.95) * 6.2831853;
+      float thickness = max(0.001, orbitQuality.y / 100.0 / shortSide);
+      float decay = mix(0.65, 3.6, clamp(orbitQuality.z / 100.0, 0.0, 1.0));
+      float turbulence = clamp(orbitColor.z / 100.0, 0.0, 1.0);
+      float perspective = clamp(orbitColor.y / 100.0, 0.0, 1.0);
+      vec3 coreTint = vec3(1.0, 0.91, 0.70);
+      if (orbitColor.x >= 0.5 && orbitColor.x < 1.5) coreTint = vec3(1.0);
+      else if (orbitColor.x >= 1.5 && orbitColor.x < 2.5) coreTint = vec3(1.0, 0.68, 0.20);
+      else if (orbitColor.x >= 2.5 && orbitColor.x < 3.5) coreTint = vec3(0.30, 0.92, 1.0);
+      else if (orbitColor.x >= 3.5) coreTint = vec3(0.30, 0.48, 1.0);
+      vec3 glowTint = vec3(1.0, 0.57, 0.12);
+      if (orbitAnimation.w >= 0.5 && orbitAnimation.w < 1.5) glowTint = vec3(1.0, 0.34, 0.08);
+      else if (orbitAnimation.w >= 1.5 && orbitAnimation.w < 2.5) glowTint = vec3(0.12, 0.75, 1.0);
+      else if (orbitAnimation.w >= 2.5 && orbitAnimation.w < 3.5) glowTint = vec3(0.12, 0.34, 1.0);
+      else if (orbitAnimation.w >= 3.5) glowTint = vec3(1.0, 0.12, 0.62);
+      vec3 light = vec3(0.0);
+      float alpha = 0.0;
+      for (int i = 0; i < 5; i++) {
+        if (float(i) < count) {
+          float offset = (float(i) - (count - 1.0) * 0.5) * spacing;
+          float orbitRx = max(0.02, rx + offset);
+          float orbitRy = max(0.02, ry + offset * ry / max(rx, 0.02));
+          float head = (orbitAnimation.z < 0.0 ? -1.0 : 1.0)
+              * (phase + float(i) * 6.2831853 / count);
+          float tail = mod((orbitAnimation.z < 0.0 ? -1.0 : 1.0)
+              * (head - angle) + 6.2831853, 6.2831853);
+          float along = tail / max(trailLength, 0.001);
+          float wobble = sin(angle * 5.0 + phase * 0.35 + float(i)) * turbulence * thickness * 0.8;
+          float depth = basisX.z * cos(angle) + basisY.z * sin(angle);
+          float depthScale = clamp(1.0 + depth * perspective * 0.28, 0.68, 1.32);
+          float orbitRadius = length(vec2(basisX.x * cos(angle) + basisY.x * sin(angle),
+              basisX.y * cos(angle) + basisY.y * sin(angle))) * depthScale;
+          float localRadius = length(vec2(orbitRx * cos(angle), orbitRy * sin(angle)));
+          float distancePath = abs(radial - max(0.02,
+              orbitRadius + (localRadius - orbitRadius) * (1.0 - perspective * 0.25)));
+          float width = thickness * depthScale;
+          float ribbon = 1.0 - smoothstep(width * 0.45, width * 1.65, max(0.0, distancePath + wobble));
+          float tailFade = (1.0 - smoothstep(0.90, 1.0, along)) * exp(-along * decay);
+          float halo = exp(-distancePath * distancePath
+              / max(orbitLight.y * orbitLight.y * 0.0001, width * width * 18.0));
+          vec2 headPoint = vec2(basisX.x * cos(head) + basisY.x * sin(head),
+              basisX.y * cos(head) + basisY.y * sin(head)) * depthScale;
+          float core = exp(-dot(delta - headPoint, delta - headPoint)
+              / max(width * width * 3.0, 0.00001));
+          float amount = max(0.0, orbitLight.x / 100.0) * pulse;
+          light += glowTint * (ribbon * tailFade * amount * 0.78 + halo * tailFade * amount * 0.22);
+          light += coreTint * (core * amount * 1.8 + ribbon * tailFade * amount * 0.30);
+          alpha = max(alpha, clamp(ribbon * tailFade * amount + core * amount, 0.0, 1.0));
+        }
+      }
+      light = clamp(light, 0.0, 1.0);
+      vec3 result = orbitColor.w < 0.5 ? min(base.rgb + light, vec3(1.0))
+          : orbitColor.w < 1.5
+          ? vec3(1.0) - (vec3(1.0) - base.rgb) * (vec3(1.0) - light)
+          : mix(base.rgb, light, clamp(alpha, 0.0, 1.0));
+      return vec4(mix(base.rgb, result, clamp(mixAmount, 0.0, 1.0)), base.a);
     }
     """)
   private static let proceduralGlitchKernel = CIKernel(source: """
@@ -1374,7 +1471,43 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
 
       switch effect["effectId"] as? String {
       case "FX013":
-        let preset = Int(max(0, min(3, value("preset", 0))).rounded())
+        let preset = Int(max(0, min(4, value("preset", 0))).rounded())
+        if preset == 4 {
+          guard let kernel = Self.orbitLoopKernel else {
+            throw NSError(domain: "CineRokFX013", code: 8,
+              userInfo: [NSLocalizedDescriptionKey: "Orbit Loop could not initialize its video renderer."])
+          }
+          let speed = max(0.05, min(1.5, value("orbitRotationSpeed", 0.16)))
+          let direction = value("orbitDirection", 0) < 0.5 ? 1.0 : -1.0
+          guard let output = kernel.apply(
+            extent: extent,
+            roiCallback: { _, rect in rect },
+            arguments: [
+              image,
+              CIVector(x: value("orbitCenterX", 50), y: value("orbitCenterY", 50),
+                z: value("orbitRadiusX", 34), w: value("orbitRadiusY", 17)),
+              CIVector(x: value("orbitCount", 3), y: value("orbitSpacing", 4),
+                z: value("orbitRotationX", 32), w: value("orbitRotationY", 8)),
+              CIVector(x: value("orbitRotationZ", -12), y: value("orbitPhaseOffset", 0),
+                z: direction, w: value("orbitGlowColor", 0)),
+              CIVector(x: value("orbitTrailLength", 32), y: value("orbitTrailThickness", 0.6),
+                z: value("orbitTrailDecay", 65), w: value("orbitGlowIntensity", 62)),
+              CIVector(x: value("orbitCoreIntensity", 88), y: value("orbitGlowRadius", 2.4),
+                z: value("orbitPulseAmount", 18), w: speed),
+              CIVector(x: value("orbitCoreColor", 0), y: value("orbitDepthPerspective", 32),
+                z: value("orbitTurbulence", 8), w: value("orbitBlendMode", 1)),
+              NSNumber(value: mixAmount), NSNumber(value: effectTimeSeconds),
+              NSNumber(value: max(0, min(8, value("orbitPulseSpeed", 2)))),
+              NSNumber(value: Double(extent.origin.x)), NSNumber(value: Double(extent.origin.y)),
+              NSNumber(value: width), NSNumber(value: height),
+            ]
+          ) else {
+            throw NSError(domain: "CineRokFX013", code: 9,
+              userInfo: [NSLocalizedDescriptionKey: "Orbit Loop could not render a video frame."])
+          }
+          image = output.cropped(to: extent)
+          continue
+        }
         if preset == 3 {
           guard let kernel = Self.lightSweepKernel else {
             throw NSError(
@@ -1485,6 +1618,7 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
               image,
               NSNumber(value: intensity),
               NSNumber(value: max(0.1, min(1, value("leakSpread", 65) / 100))),
+              NSNumber(value: max(0.1, min(1, value("leakWidth", 65) / 100))),
               NSNumber(value: max(0, min(1, value("leakMovement", 42) / 100))),
               NSNumber(value: max(0.1, min(1, value("leakSoftness", 68) / 100))),
               NSNumber(value: phaseCycles),

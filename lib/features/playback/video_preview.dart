@@ -633,7 +633,16 @@ class _TextClipOverlay extends StatelessWidget {
               )
               .toDouble();
           final lightPreset = value('preset', 0).round();
-          if (lightPreset == 3) {
+          if (lightPreset == 4) {
+            result = CustomPaint(
+              foregroundPainter: _OrbitLoopPainter(
+                parameters: parameters,
+                timeSeconds: effectTimeSeconds,
+                mix: effect.mix,
+              ),
+              child: result,
+            );
+          } else if (lightPreset == 3) {
             final direction = value(
               'sweepDirection',
               0,
@@ -719,6 +728,7 @@ class _TextClipOverlay extends StatelessWidget {
                 color: color,
                 intensity: value('leakIntensity', 52) / 100 * effect.mix,
                 spread: value('leakSpread', 65) / 100,
+                travelWidth: value('leakWidth', 65) / 100,
                 movement: value('leakMovement', 42) / 100,
                 softness: value('leakSoftness', 68) / 100,
                 phaseCycles: phaseCycles.toDouble(),
@@ -1333,6 +1343,201 @@ double _textHash(int value) {
   return (amplitude * math.cos(angle), amplitude * math.sin(angle), 1 + radial);
 }
 
+class _OrbitLoopPainter extends CustomPainter {
+  const _OrbitLoopPainter({
+    required this.parameters,
+    required this.timeSeconds,
+    required this.mix,
+  });
+
+  final Map<String, double> parameters;
+  final double timeSeconds;
+  final double mix;
+
+  double _v(String key, double fallback, double min, double max) =>
+      (parameters[key] ?? fallback).clamp(min, max).toDouble();
+
+  Color _color(double index, {required bool core}) {
+    const coreColors = [
+      Color(0xFFFFE8B3),
+      Color(0xFFFFFFFF),
+      Color(0xFFFFAD33),
+      Color(0xFF4AEAFF),
+      Color(0xFF4D7CFF),
+    ];
+    const glowColors = [
+      Color(0xFFFF921F),
+      Color(0xFFFF5714),
+      Color(0xFF20CFFF),
+      Color(0xFF315FFF),
+      Color(0xFFFF35A5),
+    ];
+    final colors = core ? coreColors : glowColors;
+    return colors[index.round().clamp(0, colors.length - 1)];
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty || mix <= 0) return;
+    final shortSide = size.shortestSide;
+    final center = Offset(
+      size.width * _v('orbitCenterX', 50, 0, 100) / 100,
+      size.height * _v('orbitCenterY', 50, 0, 100) / 100,
+    );
+    final rx = shortSide * _v('orbitRadiusX', 34, 4, 70) / 100;
+    final ry = shortSide * _v('orbitRadiusY', 17, 3, 45) / 100;
+    final ax = _v('orbitRotationX', 32, -75, 75) * math.pi / 180;
+    final ay = _v('orbitRotationY', 8, -75, 75) * math.pi / 180;
+    final az = _v('orbitRotationZ', -12, -180, 180) * math.pi / 180;
+    final cx = math.cos(ax), sx = math.sin(ax);
+    final cy = math.cos(ay), sy = math.sin(ay);
+    final cz = math.cos(az), sz = math.sin(az);
+    final bx = <double>[rx * cy * cz, rx * cy * sz, -rx * sy];
+    final by = <double>[
+      ry * (sx * sy * cz - cx * sz),
+      ry * (sx * sy * sz + cx * cz),
+      ry * sx * cy,
+    ];
+    final count = _v('orbitCount', 3, 1, 5).round();
+    final spacing = shortSide * _v('orbitSpacing', 4, 0, 10) / 100;
+    final speed = _v('orbitRotationSpeed', 0.16, 0.05, 1.5);
+    final phase =
+        ((timeSeconds * speed + _v('orbitPhaseOffset', 0, 0, 360) / 360) % 1) *
+        math.pi *
+        2;
+    final direction = _v('orbitDirection', 0, 0, 1) < 0.5 ? 1.0 : -1.0;
+    final trailLength = _v('orbitTrailLength', 32, 8, 95) / 100 * math.pi * 2;
+    final thickness = shortSide * _v('orbitTrailThickness', 0.6, 0.1, 3) / 100;
+    final decay = 0.65 + 2.95 * _v('orbitTrailDecay', 65, 0, 100) / 100;
+    final coreColor = _color(_v('orbitCoreColor', 0, 0, 4), core: true);
+    final glowColor = _color(_v('orbitGlowColor', 0, 0, 4), core: false);
+    final coreStrength = _v('orbitCoreIntensity', 88, 0, 100) / 100 * mix;
+    final glowStrength = _v('orbitGlowIntensity', 62, 0, 100) / 100 * mix;
+    final pulseAmount = _v('orbitPulseAmount', 18, 0, 100) / 100;
+    final pulseSpeed = _v('orbitPulseSpeed', 2, 0, 8);
+    final pulse = 1 + pulseAmount * math.sin(phase * pulseSpeed);
+    final perspective = _v('orbitDepthPerspective', 32, 0, 100) / 100;
+    final turbulence = _v('orbitTurbulence', 8, 0, 100) / 100;
+    final blend = switch (_v('orbitBlendMode', 1, 0, 2).round()) {
+      0 => BlendMode.plus,
+      2 => BlendMode.srcOver,
+      _ => BlendMode.screen,
+    };
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
+    for (var orbit = 0; orbit < count; orbit++) {
+      final offset = (orbit - (count - 1) / 2) * spacing;
+      final orbitRx = math.max(shortSide * 0.02, rx + offset).toDouble();
+      final orbitRy = math
+          .max(shortSide * 0.02, ry + offset * ry / rx)
+          .toDouble();
+      final head = direction * (phase + orbit * math.pi * 2 / count);
+      final segments = 42;
+      for (var segment = 0; segment < segments; segment++) {
+        final startTail = trailLength * segment / segments;
+        final endTail = trailLength * (segment + 1) / segments;
+        final a0 = head - direction * startTail;
+        final a1 = head - direction * endTail;
+        final scaleX = orbitRx / rx;
+        final scaleY = orbitRy / ry;
+        Offset project(double a) {
+          final depth =
+              bx[2] * scaleX * math.cos(a) + by[2] * scaleY * math.sin(a);
+          final scale = (1 + depth / shortSide * perspective * 0.28)
+              .clamp(0.68, 1.32)
+              .toDouble();
+          final wobble =
+              math.sin(a * 5 + phase * 0.35 + orbit) *
+              turbulence *
+              thickness *
+              0.8;
+          return Offset(
+            center.dx +
+                (bx[0] * scaleX * math.cos(a) +
+                        by[0] * scaleY * math.sin(a) +
+                        wobble) *
+                    scale,
+            center.dy +
+                (bx[1] * scaleX * math.cos(a) +
+                        by[1] * scaleY * math.sin(a) +
+                        wobble) *
+                    scale,
+          );
+        }
+
+        final path = Path()
+          ..moveTo(project(a0).dx, project(a0).dy)
+          ..lineTo(project(a1).dx, project(a1).dy);
+        final progress = (startTail + endTail) * 0.5 / trailLength;
+        final fade =
+            math.exp(-progress * decay) * (1 - progress).clamp(0.0, 1.0);
+        final alpha = (fade * glowStrength * pulse).clamp(0.0, 1.0).toDouble();
+        final width = thickness * (1.25 - progress * 0.35);
+        canvas.drawPath(
+          path,
+          Paint()
+            ..blendMode = blend
+            ..style = PaintingStyle.stroke
+            ..strokeCap = StrokeCap.round
+            ..strokeWidth = width * 3.2
+            ..color = glowColor.withValues(alpha: alpha * 0.36)
+            ..maskFilter = MaskFilter.blur(BlurStyle.normal, width * 2.2),
+        );
+        canvas.drawPath(
+          path,
+          Paint()
+            ..blendMode = blend
+            ..style = PaintingStyle.stroke
+            ..strokeCap = StrokeCap.round
+            ..strokeWidth = width
+            ..color = Color.lerp(
+              glowColor,
+              coreColor,
+              1 - progress,
+            )!.withValues(alpha: alpha),
+        );
+      }
+      final headCenter = Offset(
+        center.dx +
+            bx[0] * (orbitRx / rx) * math.cos(head) +
+            by[0] * (orbitRy / ry) * math.sin(head),
+        center.dy +
+            bx[1] * (orbitRx / rx) * math.cos(head) +
+            by[1] * (orbitRy / ry) * math.sin(head),
+      );
+      final coreRadius = math.max(1.0, thickness * 1.5);
+      canvas.drawCircle(
+        headCenter,
+        coreRadius * 3.6,
+        Paint()
+          ..blendMode = blend
+          ..color = glowColor.withValues(
+            alpha: (coreStrength * 0.42).clamp(0.0, 1.0).toDouble(),
+          )
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, coreRadius * 3),
+      );
+      canvas.drawCircle(
+        headCenter,
+        coreRadius,
+        Paint()
+          ..blendMode = blend
+          ..color = Color.lerp(
+            coreColor,
+            Colors.white,
+            0.45,
+          )!.withValues(alpha: coreStrength.clamp(0.0, 1.0).toDouble()),
+      );
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _OrbitLoopPainter oldDelegate) =>
+      oldDelegate.parameters != parameters ||
+      oldDelegate.timeSeconds != timeSeconds ||
+      oldDelegate.mix != mix;
+}
+
 class _LightSweepPainter extends CustomPainter {
   const _LightSweepPainter({
     required this.direction,
@@ -1584,6 +1789,7 @@ class _LightLeakPainter extends CustomPainter {
     required this.color,
     required this.intensity,
     required this.spread,
+    required this.travelWidth,
     required this.movement,
     required this.softness,
     required this.phaseCycles,
@@ -1594,6 +1800,7 @@ class _LightLeakPainter extends CustomPainter {
   final Color color;
   final double intensity;
   final double spread;
+  final double travelWidth;
   final double movement;
   final double softness;
   final double phaseCycles;
@@ -1702,10 +1909,13 @@ class _LightLeakPainter extends CustomPainter {
     void drawTravelingGlow() {
       final reverse = direction == 1 || direction == 3;
       final center = reverse ? 1 - phaseCycles : phaseCycles;
-      final start = (center - 0.24).clamp(0.0, 1.0).toDouble();
-      final innerStart = (center - 0.075).clamp(0.0, 1.0).toDouble();
-      final innerEnd = (center + 0.075).clamp(0.0, 1.0).toDouble();
-      final end = (center + 0.24).clamp(0.0, 1.0).toDouble();
+      final widthScale = 0.45 + travelWidth.clamp(0.1, 1.0) * 1.95;
+      final halfWidth = (0.24 * widthScale).clamp(0.08, 0.58).toDouble();
+      final coreWidth = (0.075 * widthScale).clamp(0.025, 0.3).toDouble();
+      final start = (center - halfWidth).clamp(0.0, 1.0).toDouble();
+      final innerStart = (center - coreWidth).clamp(0.0, 1.0).toDouble();
+      final innerEnd = (center + coreWidth).clamp(0.0, 1.0).toDouble();
+      final end = (center + halfWidth).clamp(0.0, 1.0).toDouble();
       final fade =
           (phaseCycles / 0.055).clamp(0.0, 1.0) *
           ((1 - phaseCycles) / 0.055).clamp(0.0, 1.0);
@@ -1759,6 +1969,7 @@ class _LightLeakPainter extends CustomPainter {
       oldDelegate.color != color ||
       oldDelegate.intensity != intensity ||
       oldDelegate.spread != spread ||
+      oldDelegate.travelWidth != travelWidth ||
       oldDelegate.movement != movement ||
       oldDelegate.softness != softness ||
       oldDelegate.phaseCycles != phaseCycles;
