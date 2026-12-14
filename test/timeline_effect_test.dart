@@ -26,8 +26,10 @@ void main() {
       final preset = definition.parameters.singleWhere(
         (parameter) => parameter.key == 'preset',
       );
-      expect(preset.choices.last, 'Wave Loop');
-      expect(preset.maximum, 5);
+      expect(preset.choices[5], 'Wave Loop');
+      expect(preset.choices[6], 'Light Glitch Burst');
+      expect(preset.choices.last, 'Cinematic Flare');
+      expect(preset.maximum, 7);
 
       final waveKeys = definition.parameters
           .where((parameter) => parameter.key.startsWith('wave'))
@@ -71,8 +73,119 @@ void main() {
       final restored = CineRokEffectInstance.fromMap(effect.toMap());
       expect(restored.parameters['preset'], 5);
       expect(restored.parameters['waveSpeed'], 0.35);
+      expect(restored.parameters['waveCount'], 1);
       expect(restored.parameters['waveLoopMode'], 0);
     });
+
+    test('registers all Light Glitch Burst animation and color modes', () {
+      final definition = CineRokEffectRegistry.light;
+      final animation = definition.parameters.singleWhere(
+        (parameter) => parameter.key == 'glitchBurstAnimation',
+      );
+      final color = definition.parameters.singleWhere(
+        (parameter) => parameter.key == 'glitchBurstColor',
+      );
+      expect(animation.choices, [
+        'Horizontal',
+        'Vertical',
+        'Diagonal',
+        'Curved',
+        'Edge Burst',
+        'Cross Burst',
+        'Random Burst',
+        'Chaos',
+      ]);
+      expect(color.choices, [
+        'Original',
+        'Warm',
+        'Cold',
+        'Neon',
+        'White',
+        'Rainbow',
+      ]);
+      final parameters = {
+        ...definition.defaultParameters,
+        'preset': 6.0,
+        'glitchBurstAnimation': 7.0,
+        'glitchBurstIntensity': 83.0,
+        'glitchBurstSpeed': 1.4,
+        'glitchBurstFrequency': 1.2,
+        'glitchBurstColor': 5.0,
+      };
+      final effect = CineRokEffectInstance.create(
+        definition,
+        0,
+      ).copyWith(parameters: parameters);
+      final restored = CineRokEffectInstance.fromMap(effect.toMap());
+      expect(restored.parameters, parameters);
+    });
+
+    test('interpolates and persists Light Glitch Burst numeric keyframes', () {
+      final definition = CineRokEffectRegistry.light;
+      final effect = CineRokEffectInstance.create(definition, 0).copyWith(
+        parameters: {
+          ...definition.defaultParameters,
+          'preset': 6,
+          'glitchBurstIntensity': 40,
+          'glitchBurstSpeed': 0.6,
+          'glitchBurstFrequency': 0.5,
+        },
+        parameterKeyframes: [
+          {'parameter': 'glitchBurstIntensity', 'timeUs': 0, 'value': 20.0},
+          {
+            'parameter': 'glitchBurstIntensity',
+            'timeUs': 1000000,
+            'value': 80.0,
+          },
+        ],
+      );
+      expect(effect.parameterValueAt('glitchBurstIntensity', 0), 20);
+      expect(effect.parameterValueAt('glitchBurstIntensity', 500000), 50);
+      expect(effect.parameterValueAt('glitchBurstIntensity', 1000000), 80);
+
+      final restored = CineRokEffectInstance.fromMap(effect.toMap());
+      expect(restored.parameterKeyframes, effect.parameterKeyframes);
+      expect(restored.parameterValueAt('glitchBurstIntensity', 500000), 50);
+    });
+
+    test(
+      'registers Cinematic Flare with the requested six animations/colors',
+      () {
+        final definition = CineRokEffectRegistry.light;
+        final animation = definition.parameters.singleWhere(
+          (parameter) => parameter.key == 'flareAnimation',
+        );
+        final color = definition.parameters.singleWhere(
+          (parameter) => parameter.key == 'flareColor',
+        );
+        expect(animation.choices, [
+          'Horizontal Sweep',
+          'Vertical Sweep',
+          'Diagonal Sweep',
+          'Edge Flare',
+          'Flare Pulse',
+          'Dynamic Flare',
+        ]);
+        expect(color.choices, ['Golden', 'Blue', 'White', 'Multicolor']);
+
+        final parameters = {
+          ...definition.defaultParameters,
+          'preset': 7.0,
+          'flareAnimation': 5.0,
+          'flareIntensity': 76.0,
+          'flareSpeed': 1.2,
+          'flareFrequency': 0.7,
+          'flareColor': 3.0,
+          'cinematicFlareStyle': 1.0,
+        };
+        final effect = CineRokEffectInstance.create(
+          definition,
+          0,
+        ).copyWith(parameters: parameters);
+        final restored = CineRokEffectInstance.fromMap(effect.toMap());
+        expect(restored.parameters, parameters);
+      },
+    );
 
     test('registers stable FX008 presets and persists their controls', () {
       const expectedIds = [

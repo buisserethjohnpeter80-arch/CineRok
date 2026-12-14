@@ -125,6 +125,236 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
       'rayMotion': 28,
     },
   ];
+  static const _randomFlareLookNames = [
+    'Golden Hour Sweep',
+    'Blue Anamorphic',
+    'Vertical Ice Flare',
+    'Prism Pulse',
+    'Dynamic Ember',
+    'Dual Spectrum Halo',
+  ];
+  static const List<Map<String, double>> _randomFlareLooks = [
+    {
+      'flareAnimation': 0,
+      'flareIntensity': 60,
+      'flareSpeed': 0.75,
+      'flareFrequency': 0.38,
+      'flareColor': 0,
+      'cinematicFlareStyle': 0,
+    },
+    {
+      'flareAnimation': 2,
+      'flareIntensity': 54,
+      'flareSpeed': 1.0,
+      'flareFrequency': 0.42,
+      'flareColor': 1,
+      'cinematicFlareStyle': 0,
+    },
+    {
+      'flareAnimation': 1,
+      'flareIntensity': 48,
+      'flareSpeed': 0.65,
+      'flareFrequency': 0.3,
+      'flareColor': 2,
+      'cinematicFlareStyle': 0,
+    },
+    {
+      'flareAnimation': 4,
+      'flareIntensity': 68,
+      'flareSpeed': 1.15,
+      'flareFrequency': 0.58,
+      'flareColor': 3,
+      'cinematicFlareStyle': 0,
+    },
+    {
+      'flareAnimation': 5,
+      'flareIntensity': 63,
+      'flareSpeed': 0.85,
+      'flareFrequency': 0.46,
+      'flareColor': 0,
+      'cinematicFlareStyle': 0,
+    },
+    {
+      'flareAnimation': 4,
+      'flareIntensity': 72,
+      'flareSpeed': 0.7,
+      'flareFrequency': 0.34,
+      'flareColor': 1,
+      'cinematicFlareStyle': 1,
+    },
+  ];
+  static const _randomWaveLookNames = [
+    'Cyan Flow',
+    'Blue Sweep',
+    'Golden Silk',
+    'Aurora Ribbon',
+    'Soft White Pulse',
+    'Magenta Energy',
+  ];
+  static const List<Map<String, double>> _randomWaveLooks = [
+    {
+      'waveAmplitude': 15,
+      'waveFrequency': 2,
+      'waveLength': 94,
+      'wavePositionX': 50,
+      'wavePositionY': 50,
+      'waveRotation': 0,
+      'waveThickness': 0.58,
+      'waveCount': 1,
+      'waveSpacing': 4,
+      'wavePhaseOffset': 0,
+      'waveSpeed': 0.30,
+      'waveDirection': 0,
+      'waveTrailLength': 42,
+      'waveTrailDecay': 38,
+      'waveTurbulence': 3,
+      'wavePulse': 10,
+      'waveLoopMode': 0,
+      'waveCoreColor': 1,
+      'waveGlowColor': 0,
+      'waveIntensity': 72,
+      'waveGlowRadius': 2.4,
+      'waveSoftness': 82,
+      'waveColorGradient': 0,
+      'waveOpacity': 78,
+      'waveBlendMode': 2,
+    },
+    {
+      'waveAmplitude': 20,
+      'waveFrequency': 2,
+      'waveLength': 100,
+      'wavePositionX': 50,
+      'wavePositionY': 50,
+      'waveRotation': -8,
+      'waveThickness': 0.68,
+      'waveCount': 1,
+      'waveSpacing': 5,
+      'wavePhaseOffset': 90,
+      'waveSpeed': 0.42,
+      'waveDirection': 1,
+      'waveTrailLength': 36,
+      'waveTrailDecay': 48,
+      'waveTurbulence': 4,
+      'wavePulse': 14,
+      'waveLoopMode': 0,
+      'waveCoreColor': 1,
+      'waveGlowColor': 1,
+      'waveIntensity': 70,
+      'waveGlowRadius': 2.8,
+      'waveSoftness': 76,
+      'waveColorGradient': 1,
+      'waveOpacity': 76,
+      'waveBlendMode': 2,
+    },
+    {
+      'waveAmplitude': 12,
+      'waveFrequency': 1,
+      'waveLength': 88,
+      'wavePositionX': 50,
+      'wavePositionY': 52,
+      'waveRotation': 0,
+      'waveThickness': 0.62,
+      'waveCount': 1,
+      'waveSpacing': 3,
+      'wavePhaseOffset': 30,
+      'waveSpeed': 0.24,
+      'waveDirection': 0,
+      'waveTrailLength': 56,
+      'waveTrailDecay': 32,
+      'waveTurbulence': 2,
+      'wavePulse': 8,
+      'waveLoopMode': 0,
+      'waveCoreColor': 2,
+      'waveGlowColor': 2,
+      'waveIntensity': 64,
+      'waveGlowRadius': 2.2,
+      'waveSoftness': 88,
+      'waveColorGradient': 0,
+      'waveOpacity': 72,
+      'waveBlendMode': 2,
+    },
+    {
+      'waveAmplitude': 18,
+      'waveFrequency': 2,
+      'waveLength': 96,
+      'wavePositionX': 50,
+      'wavePositionY': 49,
+      'waveRotation': 4,
+      'waveThickness': 0.72,
+      'waveCount': 1,
+      'waveSpacing': 5,
+      'wavePhaseOffset': 0,
+      'waveSpeed': 0.28,
+      'waveDirection': 0,
+      'waveTrailLength': 44,
+      'waveTrailDecay': 42,
+      'waveTurbulence': 6,
+      'wavePulse': 12,
+      'waveLoopMode': 0,
+      'waveCoreColor': 0,
+      'waveGlowColor': 3,
+      'waveIntensity': 62,
+      'waveGlowRadius': 3.0,
+      'waveSoftness': 84,
+      'waveColorGradient': 2,
+      'waveOpacity': 72,
+      'waveBlendMode': 2,
+    },
+    {
+      'waveAmplitude': 9,
+      'waveFrequency': 1,
+      'waveLength': 92,
+      'wavePositionX': 50,
+      'wavePositionY': 50,
+      'waveRotation': 0,
+      'waveThickness': 0.48,
+      'waveCount': 1,
+      'waveSpacing': 3,
+      'wavePhaseOffset': 180,
+      'waveSpeed': 0.22,
+      'waveDirection': 0,
+      'waveTrailLength': 48,
+      'waveTrailDecay': 34,
+      'waveTurbulence': 1,
+      'wavePulse': 18,
+      'waveLoopMode': 0,
+      'waveCoreColor': 1,
+      'waveGlowColor': 1,
+      'waveIntensity': 60,
+      'waveGlowRadius': 2.0,
+      'waveSoftness': 90,
+      'waveColorGradient': 0,
+      'waveOpacity': 70,
+      'waveBlendMode': 2,
+    },
+    {
+      'waveAmplitude': 13,
+      'waveFrequency': 3,
+      'waveLength': 90,
+      'wavePositionX': 50,
+      'wavePositionY': 50,
+      'waveRotation': 10,
+      'waveThickness': 0.60,
+      'waveCount': 1,
+      'waveSpacing': 4,
+      'wavePhaseOffset': 45,
+      'waveSpeed': 0.46,
+      'waveDirection': 1,
+      'waveTrailLength': 34,
+      'waveTrailDecay': 50,
+      'waveTurbulence': 5,
+      'wavePulse': 16,
+      'waveLoopMode': 0,
+      'waveCoreColor': 4,
+      'waveGlowColor': 4,
+      'waveIntensity': 66,
+      'waveGlowRadius': 2.6,
+      'waveSoftness': 78,
+      'waveColorGradient': 1,
+      'waveOpacity': 76,
+      'waveBlendMode': 2,
+    },
+  ];
 
   late List<CineRokEffectInstance> _effects;
   int? _selectedIndex;
@@ -135,6 +365,7 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
   bool _advancedCameraShake = false;
   bool _advancedMotionBlur = false;
   String? _lastRandomRayLookName;
+  String? _lastRandomFlareLookName;
 
   @override
   void initState() {
@@ -181,6 +412,47 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
       ),
     );
     setState(() => _lastRandomRayLookName = _randomRayLookNames[selectedIndex]);
+  }
+
+  void _applyRandomCinematicFlare(CineRokEffectInstance effect) {
+    final currentLook = _randomFlareLooks.indexWhere(
+      (look) => look.entries.every(
+        (entry) => effect.parameters[entry.key] == entry.value,
+      ),
+    );
+    final availableLooks = [
+      for (var index = 0; index < _randomFlareLooks.length; index++)
+        if (index != currentLook) index,
+    ];
+    final selectedIndex =
+        availableLooks[math.Random().nextInt(availableLooks.length)];
+    _update(
+      effect.copyWith(
+        parameters: {...effect.parameters, ..._randomFlareLooks[selectedIndex]},
+      ),
+    );
+    setState(
+      () => _lastRandomFlareLookName = _randomFlareLookNames[selectedIndex],
+    );
+  }
+
+  void _applyRandomWaveLoop(CineRokEffectInstance effect) {
+    final currentLook = _randomWaveLooks.indexWhere(
+      (look) => look.entries.every(
+        (entry) => effect.parameters[entry.key] == entry.value,
+      ),
+    );
+    final availableLooks = [
+      for (var index = 0; index < _randomWaveLooks.length; index++)
+        if (index != currentLook) index,
+    ];
+    final selectedIndex =
+        availableLooks[math.Random().nextInt(availableLooks.length)];
+    _update(
+      effect.copyWith(
+        parameters: {...effect.parameters, ..._randomWaveLooks[selectedIndex]},
+      ),
+    );
   }
 
   void _applyRayDirection(CineRokEffectInstance effect, int direction) {
@@ -586,6 +858,15 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
     final isSweep = preset == 3;
     final isOrbit = preset == 4;
     final isWave = preset == 5;
+    final isGlitchBurst = preset == 6;
+    final isCinematicFlare = preset == 7;
+    final activeRandomWaveIndex = isWave
+        ? _randomWaveLooks.indexWhere(
+            (look) => look.entries.every(
+              (entry) => effect.parameters[entry.key] == entry.value,
+            ),
+          )
+        : -1;
     final isCustomRayDirection =
         (effect.parameters['rayDirectionPreset'] ?? 0).round() == 6;
     return ListView(
@@ -609,6 +890,10 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
                     ? Icons.motion_photos_on_outlined
                     : isWave
                     ? Icons.waves_outlined
+                    : isGlitchBurst
+                    ? Icons.bolt
+                    : isCinematicFlare
+                    ? Icons.flare
                     : isLeak
                     ? Icons.wb_sunny_outlined
                     : Icons.flash_on,
@@ -629,6 +914,10 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
                           ? 'Orbit Loop'
                           : isWave
                           ? 'Wave Loop'
+                          : isGlitchBurst
+                          ? 'Light Glitch Burst'
+                          : isCinematicFlare
+                          ? 'Cinematic Flare'
                           : isLeak
                           ? 'Light Leak'
                           : 'White Flash',
@@ -645,7 +934,11 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
                           : isOrbit
                           ? 'A rotating elliptical light trail with a luminous core and fading tail.'
                           : isWave
-                          ? 'A flowing sinusoidal light trail with a glowing head and fading tail.'
+                          ? 'A continuous light wave with a soft core and a gently moving highlight.'
+                          : isGlitchBurst
+                          ? 'Procedural light bursts with evolving streaks, color and motion.'
+                          : isCinematicFlare
+                          ? 'A moving optical source with anamorphic streaks, lens ghosts and bloom.'
                           : 'A timed white pulse with a smooth fade.',
                       style: const TextStyle(
                         color: AppColors.secondaryText,
@@ -658,6 +951,26 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
             ],
           ),
         ),
+        if (isWave) ...[
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.tonalIcon(
+              onPressed: () => _applyRandomWaveLoop(effect),
+              icon: const Icon(Icons.casino_outlined),
+              label: const Text('Random Wave'),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(left: 12, top: 2, bottom: 4),
+            child: Text(
+              activeRandomWaveIndex < 0
+                  ? 'Apply one of 6 balanced wave looks.'
+                  : 'Applied look: ${_randomWaveLookNames[activeRandomWaveIndex]}',
+              style: TextStyle(color: AppColors.secondaryText, fontSize: 11),
+            ),
+          ),
+        ],
         if (isRays) ...[
           const SizedBox(height: 8),
           SizedBox(
@@ -678,7 +991,27 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
             ),
           ),
         ],
-        if (isOrbit || isWave) ...[
+        if (isCinematicFlare) ...[
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.tonalIcon(
+              onPressed: () => _applyRandomCinematicFlare(effect),
+              icon: const Icon(Icons.casino_outlined),
+              label: const Text('Random Flare'),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(left: 12, top: 2, bottom: 4),
+            child: Text(
+              _lastRandomFlareLookName == null
+                  ? 'Apply one of 5 cinematic flare looks.'
+                  : 'Applied look: $_lastRandomFlareLookName',
+              style: TextStyle(color: AppColors.secondaryText, fontSize: 11),
+            ),
+          ),
+        ],
+        if (isOrbit || isWave || isGlitchBurst || isCinematicFlare) ...[
           Row(
             children: [
               Expanded(
@@ -711,16 +1044,38 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
               (isSweep && parameter.key.startsWith('sweep')) ||
               (isOrbit && parameter.key.startsWith('orbit')) ||
               (isWave && parameter.key.startsWith('wave')) ||
+              (isGlitchBurst && parameter.key.startsWith('glitchBurst')) ||
+              (isCinematicFlare && parameter.key.startsWith('flare')) ||
+              (isCinematicFlare &&
+                  const {
+                    'flashAtSeconds',
+                    'intensity',
+                    'durationMs',
+                    'attackMs',
+                    'holdMs',
+                  }.contains(parameter.key)) ||
               (!isLeak &&
                   !isRays &&
                   !isSweep &&
                   !isOrbit &&
                   !isWave &&
+                  !isGlitchBurst &&
+                  !isCinematicFlare &&
                   !parameter.key.startsWith('leak') &&
                   !parameter.key.startsWith('ray') &&
                   !parameter.key.startsWith('sweep') &&
                   !parameter.key.startsWith('orbit') &&
-                  !parameter.key.startsWith('wave')))
+                  !parameter.key.startsWith('wave') &&
+                  !parameter.key.startsWith('glitchBurst') &&
+                  !parameter.key.startsWith('flare') &&
+                  (!isCinematicFlare ||
+                      !const {
+                        'flashAtSeconds',
+                        'intensity',
+                        'durationMs',
+                        'attackMs',
+                        'holdMs',
+                      }.contains(parameter.key))))
             _parameterControl(effect, parameter),
         _slider(
           title: 'Mix',
@@ -1921,7 +2276,26 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
     CineRokEffectInstance effect,
     EffectParameterDefinition parameter,
   ) {
-    final value = effect.parameters[parameter.key] ?? parameter.defaultValue;
+    final hasParameterKeyframes = effect.parameterKeyframes.any(
+      (frame) => frame['parameter'] == parameter.key,
+    );
+    final canKeyframe =
+        effect.effectId == 'FX013' &&
+        (effect.parameters['preset'] ?? 0).round() == 6 &&
+        const {
+          'glitchBurstIntensity',
+          'glitchBurstSpeed',
+          'glitchBurstFrequency',
+        }.contains(parameter.key);
+    final keyframeTimeUs = canKeyframe
+        ? math.max(
+            0,
+            widget.maskKeyframeTimeUs() - (effect.runtimeTimeOffsetUs ?? 0),
+          )
+        : 0;
+    final value = canKeyframe
+        ? effect.parameterValueAt(parameter.key, keyframeTimeUs)
+        : effect.parameters[parameter.key] ?? parameter.defaultValue;
     if (parameter.kind == EffectParameterKind.choice) {
       final index = value.round().clamp(0, parameter.choices.length - 1);
       return ListTile(
@@ -2004,6 +2378,13 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
             .toDouble();
       }
     }
+    final isKeyframeAtPlayhead =
+        canKeyframe &&
+        effect.parameterKeyframes.any(
+          (frame) =>
+              frame['parameter'] == parameter.key &&
+              (frame['timeUs'] as num?)?.toInt() == keyframeTimeUs,
+        );
     final slider = _slider(
       title: parameter.label,
       value: value.clamp(parameter.minimum, controlMaximum).toDouble(),
@@ -2021,13 +2402,40 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
           : parameter.kind == EffectParameterKind.integer
           ? (controlMaximum - parameter.minimum).round()
           : 100,
-      onChanged: (next) => _updateEffectParameter(
-        effect,
-        parameter.key,
-        parameter.kind == EffectParameterKind.integer
+      trailing: canKeyframe
+          ? IconButton(
+              tooltip: isKeyframeAtPlayhead
+                  ? 'Remove keyframe at playhead'
+                  : 'Add keyframe at playhead',
+              visualDensity: VisualDensity.compact,
+              iconSize: 18,
+              color: isKeyframeAtPlayhead
+                  ? AppColors.primary
+                  : AppColors.secondaryText,
+              onPressed: () => _toggleGlitchBurstKeyframe(
+                effect,
+                parameter.key,
+                keyframeTimeUs,
+                value,
+              ),
+              icon: const Icon(Icons.key_outlined),
+            )
+          : null,
+      onChanged: (next) {
+        final normalized = parameter.kind == EffectParameterKind.integer
             ? next.roundToDouble()
-            : next,
-      ),
+            : next;
+        if (canKeyframe && hasParameterKeyframes) {
+          _setGlitchBurstKeyframe(
+            effect,
+            parameter.key,
+            keyframeTimeUs,
+            normalized,
+          );
+        } else {
+          _updateEffectParameter(effect, parameter.key, normalized);
+        }
+      },
       displayValue:
           effect.effectId == 'FX013' && parameter.key == 'flashAtSeconds'
           ? '${value.toStringAsFixed(1)} s'
@@ -2110,6 +2518,54 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
     _update(effect.copyWith(parameters: parameters));
   }
 
+  void _toggleGlitchBurstKeyframe(
+    CineRokEffectInstance effect,
+    String key,
+    int timeUs,
+    double value,
+  ) {
+    final frames = effect.parameterKeyframes
+        .map((frame) => Map<String, Object?>.from(frame))
+        .toList();
+    final existingIndex = frames.indexWhere(
+      (frame) =>
+          frame['parameter'] == key &&
+          (frame['timeUs'] as num?)?.toInt() == timeUs,
+    );
+    if (existingIndex >= 0) {
+      frames.removeAt(existingIndex);
+    } else {
+      frames.add({'parameter': key, 'timeUs': timeUs, 'value': value});
+    }
+    frames.sort(
+      (first, second) =>
+          (first['timeUs'] as num).compareTo(second['timeUs'] as num),
+    );
+    _update(effect.copyWith(parameterKeyframes: frames));
+  }
+
+  void _setGlitchBurstKeyframe(
+    CineRokEffectInstance effect,
+    String key,
+    int timeUs,
+    double value,
+  ) {
+    final frames = effect.parameterKeyframes
+        .map((frame) => Map<String, Object?>.from(frame))
+        .where(
+          (frame) =>
+              frame['parameter'] != key ||
+              (frame['timeUs'] as num?)?.toInt() != timeUs,
+        )
+        .toList();
+    frames.add({'parameter': key, 'timeUs': timeUs, 'value': value});
+    frames.sort(
+      (first, second) =>
+          (first['timeUs'] as num).compareTo(second['timeUs'] as num),
+    );
+    _update(effect.copyWith(parameterKeyframes: frames));
+  }
+
   void _updateRgbMode(CineRokEffectInstance effect, double nextMode) {
     final preset = RGBModePreset.fromIndex(nextMode);
     final definition = effect.definition!;
@@ -2138,12 +2594,14 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
     required ValueChanged<double> onChanged,
     String suffix = '',
     String? displayValue,
+    Widget? trailing,
   }) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       Row(
         children: [
           Expanded(child: Text(title)),
+          ?trailing,
           Text(
             displayValue ??
                 '${value.toStringAsFixed(value == value.roundToDouble() ? 0 : 1)}$suffix',

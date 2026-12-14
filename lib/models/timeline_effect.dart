@@ -3127,13 +3127,13 @@ class CineRokEffectRegistry {
     id: 'FX013',
     name: 'Light',
     category: 'Light',
-    algorithmVersion: 5,
+    algorithmVersion: 7,
     parameters: [
       EffectParameterDefinition(
         key: 'preset',
         label: 'Preset',
         minimum: 0,
-        maximum: 5,
+        maximum: 7,
         defaultValue: 0,
         kind: EffectParameterKind.choice,
         choices: [
@@ -3143,6 +3143,8 @@ class CineRokEffectRegistry {
           'Light Sweep',
           'Orbit Loop',
           'Wave Loop',
+          'Light Glitch Burst',
+          'Cinematic Flare',
         ],
       ),
       EffectParameterDefinition(
@@ -3709,7 +3711,7 @@ class CineRokEffectRegistry {
         label: 'Wave Count',
         minimum: 1,
         maximum: 5,
-        defaultValue: 2,
+        defaultValue: 1,
         kind: EffectParameterKind.integer,
       ),
       EffectParameterDefinition(
@@ -3855,6 +3857,113 @@ class CineRokEffectRegistry {
         choices: ['Normal', 'Add', 'Screen'],
       ),
       EffectParameterDefinition(
+        key: 'glitchBurstAnimation',
+        label: 'Animation',
+        minimum: 0,
+        maximum: 7,
+        defaultValue: 6,
+        kind: EffectParameterKind.choice,
+        choices: [
+          'Horizontal',
+          'Vertical',
+          'Diagonal',
+          'Curved',
+          'Edge Burst',
+          'Cross Burst',
+          'Random Burst',
+          'Chaos',
+        ],
+      ),
+      EffectParameterDefinition(
+        key: 'glitchBurstIntensity',
+        label: 'Intensity',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 68,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'glitchBurstSpeed',
+        label: 'Speed',
+        minimum: 0.2,
+        maximum: 2,
+        defaultValue: 1,
+        unit: '×',
+      ),
+      EffectParameterDefinition(
+        key: 'glitchBurstFrequency',
+        label: 'Frequency',
+        minimum: 0.15,
+        maximum: 3,
+        defaultValue: 0.8,
+        unit: ' bursts/s',
+      ),
+      EffectParameterDefinition(
+        key: 'glitchBurstColor',
+        label: 'Color',
+        minimum: 0,
+        maximum: 5,
+        defaultValue: 0,
+        kind: EffectParameterKind.choice,
+        choices: ['Original', 'Warm', 'Cold', 'Neon', 'White', 'Rainbow'],
+      ),
+      EffectParameterDefinition(
+        key: 'flareAnimation',
+        label: 'Animation',
+        minimum: 0,
+        maximum: 5,
+        defaultValue: 5,
+        kind: EffectParameterKind.choice,
+        choices: [
+          'Horizontal Sweep',
+          'Vertical Sweep',
+          'Diagonal Sweep',
+          'Edge Flare',
+          'Flare Pulse',
+          'Dynamic Flare',
+        ],
+      ),
+      EffectParameterDefinition(
+        key: 'flareIntensity',
+        label: 'Intensity',
+        minimum: 0,
+        maximum: 100,
+        defaultValue: 58,
+        unit: '%',
+      ),
+      EffectParameterDefinition(
+        key: 'flareSpeed',
+        label: 'Speed',
+        minimum: 0.2,
+        maximum: 2,
+        defaultValue: 0.8,
+        unit: '×',
+      ),
+      EffectParameterDefinition(
+        key: 'flareFrequency',
+        label: 'Frequency',
+        minimum: 0.1,
+        maximum: 1.5,
+        defaultValue: 0.45,
+        unit: ' cycles/s',
+      ),
+      EffectParameterDefinition(
+        key: 'flareColor',
+        label: 'Color',
+        minimum: 0,
+        maximum: 3,
+        defaultValue: 0,
+        kind: EffectParameterKind.choice,
+        choices: ['Golden', 'Blue', 'White', 'Multicolor'],
+      ),
+      EffectParameterDefinition(
+        key: 'cinematicFlareStyle',
+        label: 'Internal Flare Style',
+        minimum: 0,
+        maximum: 1,
+        defaultValue: 0,
+      ),
+      EffectParameterDefinition(
         key: 'sweepStartSeconds',
         label: 'Start Time',
         minimum: 0,
@@ -3979,6 +4088,7 @@ class CineRokEffectInstance {
     this.position = 0,
     this.runtimeTimeOffsetUs,
     this.mask,
+    this.parameterKeyframes = const [],
   });
 
   final String instanceId;
@@ -3992,6 +4102,48 @@ class CineRokEffectInstance {
   final int position;
   final int? runtimeTimeOffsetUs;
   final Map<String, Object?>? mask;
+  final List<Map<String, Object?>> parameterKeyframes;
+
+  double parameterValueAt(String key, int localTimeUs) {
+    final baseValue =
+        parameters[key] ?? definition?.defaultParameters[key] ?? 0;
+    final frames =
+        parameterKeyframes
+            .where(
+              (frame) =>
+                  frame['parameter'] == key &&
+                  frame['timeUs'] is num &&
+                  frame['value'] is num &&
+                  (frame['value'] as num).toDouble().isFinite,
+            )
+            .toList()
+          ..sort(
+            (first, second) =>
+                (first['timeUs'] as num).compareTo(second['timeUs'] as num),
+          );
+    if (frames.isEmpty) return baseValue;
+    if (localTimeUs <= (frames.first['timeUs'] as num).toInt()) {
+      return (frames.first['value'] as num).toDouble();
+    }
+    if (localTimeUs >= (frames.last['timeUs'] as num).toInt()) {
+      return (frames.last['value'] as num).toDouble();
+    }
+    for (var index = 1; index < frames.length; index++) {
+      final after = frames[index];
+      final afterTime = (after['timeUs'] as num).toInt();
+      if (localTimeUs > afterTime) continue;
+      final before = frames[index - 1];
+      final beforeTime = (before['timeUs'] as num).toInt();
+      final span = math.max(1, afterTime - beforeTime);
+      final amount = ((localTimeUs - beforeTime) / span)
+          .clamp(0.0, 1.0)
+          .toDouble();
+      final beforeValue = (before['value'] as num).toDouble();
+      final afterValue = (after['value'] as num).toDouble();
+      return beforeValue + (afterValue - beforeValue) * amount;
+    }
+    return baseValue;
+  }
 
   EffectDefinition? get definition => CineRokEffectRegistry.byId(effectId);
 
@@ -4006,6 +4158,7 @@ class CineRokEffectInstance {
     int? position,
     int? runtimeTimeOffsetUs,
     Map<String, Object?>? mask,
+    List<Map<String, Object?>>? parameterKeyframes,
     bool clearMask = false,
   }) => CineRokEffectInstance(
     instanceId: instanceId ?? this.instanceId,
@@ -4019,6 +4172,7 @@ class CineRokEffectInstance {
     position: position ?? this.position,
     runtimeTimeOffsetUs: runtimeTimeOffsetUs ?? this.runtimeTimeOffsetUs,
     mask: clearMask ? null : (mask ?? this.mask),
+    parameterKeyframes: parameterKeyframes ?? this.parameterKeyframes,
   );
 
   Map<String, Object?> toMap() => {
@@ -4048,6 +4202,7 @@ class CineRokEffectInstance {
     'position': position,
     if (runtimeTimeOffsetUs != null) 'runtimeTimeOffsetUs': runtimeTimeOffsetUs,
     if (mask != null) 'mask': mask,
+    if (parameterKeyframes.isNotEmpty) 'parameterKeyframes': parameterKeyframes,
   };
 
   factory CineRokEffectInstance.create(
@@ -4148,6 +4303,35 @@ class CineRokEffectInstance {
         if (rawValue is num && rawValue.toDouble().isFinite) {
           savedParameters[entry.key.toString()] = rawValue.toDouble();
         }
+      }
+    }
+    final parameterKeyframes = <Map<String, Object?>>[];
+    if (map['parameterKeyframes'] is List) {
+      for (final rawFrame in map['parameterKeyframes']! as List) {
+        if (rawFrame is! Map ||
+            rawFrame['parameter'] is! String ||
+            rawFrame['timeUs'] is! num ||
+            rawFrame['value'] is! num ||
+            !(rawFrame['value'] as num).toDouble().isFinite) {
+          continue;
+        }
+        final parameterName = rawFrame['parameter'] as String;
+        final parameterDefinition = definition?.parameters
+            .where((parameter) => parameter.key == parameterName)
+            .firstOrNull;
+        if (parameterDefinition == null ||
+            parameterDefinition.kind == EffectParameterKind.choice) {
+          continue;
+        }
+        final frameValue = (rawFrame['value'] as num)
+            .toDouble()
+            .clamp(parameterDefinition.minimum, parameterDefinition.maximum)
+            .toDouble();
+        parameterKeyframes.add({
+          'parameter': parameterName,
+          'timeUs': math.max(0, (rawFrame['timeUs'] as num).toInt()),
+          'value': frameValue,
+        });
       }
     }
     final lensMode = ((savedParameters['mode'] ?? 0).round()).clamp(0, 3);
@@ -4265,6 +4449,7 @@ class CineRokEffectInstance {
       mask: map['mask'] is Map
           ? Map<String, Object?>.from(map['mask']! as Map)
           : null,
+      parameterKeyframes: parameterKeyframes,
     );
   }
 }

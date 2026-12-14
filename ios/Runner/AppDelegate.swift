@@ -733,7 +733,7 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
       float axisLength = max(frameSize.x, frameSize.y) * waveShape.x / 100.0;
       float along = dot(relative, axis) / max(axisLength, 0.001) + 0.5;
       float across = dot(relative, normal);
-      float count = clamp(floor(waveShape.y + 0.5), 1.0, 5.0);
+    float count = clamp(floor(waveShape.y + 0.5), 1.0, 5.0);
       float frequency = clamp(floor(waveSource.w + 0.5), 1.0, 8.0);
       float amplitude = waveSource.z / 100.0 / shortSide;
       float spacing = waveShape.z / 100.0 / shortSide;
@@ -783,10 +783,12 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
               : mod(waveHead - along + 1.0, 1.0);
           float trailMask = 1.0 - smoothstep(trailLength * 0.94, trailLength, trail);
           float edgeFade = smoothstep(0.0, 0.035, along) * (1.0 - smoothstep(0.965, 1.0, along));
+          float tailFade = exp(-trail / max(trailLength, 0.001) * decay);
+          float spatialFade = pow(max(sin(along * 3.14159265), 0.0), 0.55);
+          float bodyStrength = edgeFade * spatialFade * (0.62 + 0.38 * trailMask * tailFade);
           float width = thickness * mix(1.25, 0.48, clamp(trail / max(trailLength, 0.001), 0.0, 1.0));
           float filament = 1.0 - smoothstep(width * mix(0.35, 1.0, softness),
               width * mix(1.15, 2.5, softness), distancePath);
-          float tailFade = exp(-trail / max(trailLength, 0.001) * decay);
           float glowRadius = max(waveLight.z / 100.0 / shortSide, width * 2.0);
           float glow = exp(-distancePath * distancePath
               / max(glowRadius * glowRadius, width * width * 32.0));
@@ -796,6 +798,7 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
               + (float(i) - (count - 1.0) * 0.5) * spacing;
           float headDistance = length(vec2((along - waveHead) * axisLength, across - headY));
           float core = exp(-headDistance * headDistance / max(width * width * 2.5, 0.00001));
+          float coreFilament = 1.0 - smoothstep(width * 0.08, width * 0.5, distancePath);
           float intensity = clamp(waveLight.x * waveLight.y * pulse, 0.0, 1.0);
           vec3 tint = mix(glowTint, coreTint, 0.42);
           if (gradientMode > 0.5 && gradientMode < 1.5)
@@ -803,17 +806,288 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
           else if (gradientMode >= 1.5)
               tint = 0.5 + 0.5 * sin(vec3(along * frequency * 6.2831853,
                   along * frequency * 6.2831853 + 2.094, along * frequency * 6.2831853 + 4.188));
-          light += tint * (filament * trailMask * tailFade * edgeFade * intensity * 0.9
-              + glow * trailMask * tailFade * edgeFade * intensity * 0.28);
-          light += coreTint * (core * intensity * edgeFade * 1.7
-              + filament * trailMask * tailFade * edgeFade * intensity * 0.18);
-          alpha = max(alpha, clamp((filament * trailMask * tailFade + core) * intensity * edgeFade, 0.0, 1.0));
+          light += tint * (filament * bodyStrength * intensity * 0.72
+              + glow * bodyStrength * intensity * 0.24);
+          light += mix(coreTint, vec3(1.0), 0.64)
+              * coreFilament * bodyStrength * intensity * 0.82;
+          light += coreTint * core * intensity * edgeFade * 0.46;
+          alpha = max(alpha, clamp((filament * bodyStrength
+              + coreFilament * bodyStrength * 0.64 + core * edgeFade * 0.32)
+              * intensity, 0.0, 1.0));
         }
       }
       light = clamp(light, 0.0, 1.0);
       vec3 result = blendMode < 0.5 ? mix(base.rgb, light, alpha)
           : blendMode < 1.5 ? min(base.rgb + light, vec3(1.0))
           : vec3(1.0) - (vec3(1.0) - base.rgb) * (vec3(1.0) - light);
+      return vec4(mix(base.rgb, result, clamp(mixAmount, 0.0, 1.0)), base.a);
+    }
+    """)
+  private static let lightGlitchBurstKernel = CIKernel(source: """
+    float cinerokBurstHash(float seed, float salt) {
+      float value = fract(seed + salt * 0.61803398875);
+      return fract((value + 0.1031) * (value * 17.0 + 0.11369));
+    }
+    vec3 cinerokBurstHue(float hue) {
+      vec3 p = abs(fract(hue + vec3(0.0, 0.6666667, 0.3333333)) * 6.0 - 3.0);
+      return clamp(p - 1.0, 0.0, 1.0);
+    }
+    vec3 cinerokBurstTint(float colorMode, float seed, float along) {
+      float hue = fract(seed * 0.7919 + along * 0.19);
+      if (colorMode < 0.5) {
+        float palette = floor(hue * 6.0);
+        if (palette < 1.0) return vec3(1.0, 0.86, 0.62);
+        if (palette < 2.0) return vec3(1.0, 0.34, 0.22);
+        if (palette < 3.0) return vec3(0.20, 0.82, 1.0);
+        if (palette < 4.0) return vec3(0.52, 0.30, 1.0);
+        if (palette < 5.0) return vec3(1.0, 0.25, 0.68);
+        return vec3(0.65, 1.0, 0.34);
+      }
+      if (colorMode < 1.5) return cinerokBurstHue(fract(0.035 + hue * 0.12)) * vec3(1.0, 0.88, 0.72);
+      if (colorMode < 2.5) return cinerokBurstHue(fract(0.48 + hue * 0.20)) * vec3(0.72, 0.90, 1.0);
+      if (colorMode < 3.5) return cinerokBurstHue(hue) * 1.15;
+      if (colorMode < 4.5) return vec3(0.90, 0.97, 1.0);
+      return cinerokBurstHue(fract(hue + along * 0.36));
+    }
+    kernel vec4 cinerokLightGlitchBurst(sampler source, vec4 burstSettings,
+        vec4 burstAnimation, vec4 imageBounds, float mixAmount) {
+      vec2 p = destCoord();
+      vec4 base = sample(source, samplerTransform(source, p));
+      float aspect = max(imageBounds.z / max(imageBounds.w, 1.0), 0.0001);
+      float shortSide = min(aspect, 1.0);
+      vec2 frameSize = vec2(aspect / shortSide, 1.0 / shortSide);
+      vec2 uv = (p - imageBounds.xy) / imageBounds.zw;
+      vec2 point = vec2(uv.x, 1.0 - uv.y) * frameSize;
+      float mode = floor(burstSettings.x + 0.5);
+      float intensity = clamp(burstSettings.y, 0.0, 1.0);
+      float speed = clamp(burstSettings.z, 0.2, 2.0);
+      float frequency = clamp(burstSettings.w, 0.15, 3.0);
+      float colorMode = floor(burstAnimation.x + 0.5);
+      float seed = burstAnimation.y;
+      float phase = clamp(burstAnimation.z, 0.0, 0.999999);
+      float diagonal = length(frameSize);
+      vec2 center = frameSize * 0.5;
+      vec3 light = vec3(0.0);
+      float count = mode > 6.5 ? 8.0 : mode > 4.5 ? 7.0 : 5.0;
+      for (int i = 0; i < 8; i++) {
+        if (float(i) < count) {
+          float index = float(i);
+          float r0 = cinerokBurstHash(seed, index * 11.1 + 1.0);
+          float r1 = cinerokBurstHash(seed, index * 17.7 + 2.0);
+          float r2 = cinerokBurstHash(seed, index * 23.3 + 3.0);
+          float r3 = cinerokBurstHash(seed, index * 29.9 + 4.0);
+          float start = 0.02 + r0 * 0.12 + index / count * 0.04;
+          float duration = 0.45 + r1 * 0.35;
+          float life = (phase - start) / duration;
+          if (life >= 0.0 && life <= 1.0) {
+            float envelope = smoothstep(0.0, 0.16, life) * (1.0 - smoothstep(0.66, 1.0, life));
+            float motion = smoothstep(0.0, 1.0, clamp(life * (0.62 + speed * 0.40), 0.0, 1.0));
+            float angle = (r0 - 0.5) * 1.05;
+            vec2 origin = vec2(mix(0.12, 0.88, r1) * frameSize.x,
+                mix(0.12, 0.88, r2) * frameSize.y);
+            float curve = 0.0;
+            if (mode < 0.5) {
+              angle = r0 < 0.5 ? 0.0 : 3.14159265;
+              origin = vec2(r0 < 0.5 ? -0.14 : frameSize.x + 0.14, mix(0.08, 0.92, r1) * frameSize.y);
+            } else if (mode < 1.5) {
+              angle = r0 < 0.5 ? 1.5707963 : -1.5707963;
+              origin = vec2(mix(0.08, 0.92, r1) * frameSize.x, r0 < 0.5 ? -0.14 : frameSize.y + 0.14);
+            } else if (mode < 2.5) {
+              angle = (r0 < 0.5 ? 1.0 : -1.0) * (0.58 + r1 * 0.38);
+              origin = vec2(r0 < 0.5 ? -0.12 : frameSize.x + 0.12, mix(0.12, 0.88, r2) * frameSize.y);
+            } else if (mode < 3.5) {
+              angle = r0 < 0.5 ? 0.0 : 3.14159265;
+              origin = vec2(r0 < 0.5 ? -0.12 : frameSize.x + 0.12, mix(0.12, 0.88, r2) * frameSize.y);
+              curve = (r1 < 0.5 ? -1.0 : 1.0) * (0.12 + r2 * 0.28);
+            } else if (mode < 4.5) {
+              float edge = floor(r0 * 4.0);
+              origin = edge < 0.5 ? vec2(frameSize.x * r1, -0.08)
+                : edge < 1.5 ? vec2(frameSize.x + 0.08, frameSize.y * r1)
+                : edge < 2.5 ? vec2(frameSize.x * r1, frameSize.y + 0.08)
+                : vec2(-0.08, frameSize.y * r1);
+              angle = atan(center.y - origin.y, center.x - origin.x) + (r2 - 0.5) * 0.48;
+            } else if (mode < 5.5) {
+              angle = mod(index, 4.0) * 0.78539816 + 0.39269908;
+              origin = center;
+            } else if (mode < 6.5) {
+              angle = r0 * 6.2831853;
+            } else {
+              angle = r0 * 6.2831853;
+              curve = (r1 - 0.5) * 0.46;
+            }
+            vec2 direction = vec2(cos(angle), sin(angle));
+            vec2 normal = vec2(-direction.y, direction.x);
+            float trailLength = diagonal * (0.13 + r3 * 0.24) * (0.55 + intensity * 0.65);
+            float streakLength = diagonal * (0.035 + r2 * 0.13);
+            vec2 head = origin + direction * (motion * diagonal * (mode > 4.5 && mode < 5.5 ? 0.75 : 1.15));
+            vec2 relative = point - head;
+            float along = dot(relative, direction);
+            float across = dot(relative, normal);
+            float bend = curve * diagonal * sin(clamp(-along / max(trailLength, 0.001), 0.0, 1.0) * 3.14159265);
+            float distanceFromPath = abs(across - bend);
+            float width = diagonal * (0.0016 + cinerokBurstHash(seed, index * 31.3 + 5.0) * 0.0048)
+                * (0.58 + intensity * 0.9) * (mode > 6.5 ? 0.82 : 1.0);
+            float tailProfile = exp(-max(-along, 0.0) / max(trailLength * 0.34, 0.001));
+            float headProfile = exp(-pow(max(along, 0.0) / max(streakLength * 0.42, 0.001), 2.0));
+            float lengthProfile = along < 0.0 ? tailProfile : headProfile;
+            float filament = exp(-distanceFromPath * distanceFromPath / max(width * width * 1.4, 0.000001));
+            float halo = exp(-distanceFromPath * distanceFromPath / max(width * width * 30.0, 0.000001));
+            float core = exp(-dot(relative, relative) / max(width * width * 5.0, 0.000001));
+            float flicker = 0.92 + 0.08 * sin(phase * 6.2831853 + index * 2.1 + r3 * 6.0);
+            float amount = envelope * intensity * (0.72 + r2 * 0.38) * flicker;
+            vec3 tint = cinerokBurstTint(colorMode, seed + index * 0.071,
+                clamp(-along / max(trailLength, 0.001), 0.0, 1.0));
+            light += tint * (filament * lengthProfile * amount * 0.82 + halo * lengthProfile * amount * 0.24);
+            light += mix(tint, vec3(1.0), 0.52) * core * amount * 1.55;
+          }
+        }
+      }
+      light = clamp(light, 0.0, 1.0);
+      vec3 result = min(base.rgb + light, vec3(1.0));
+      return vec4(mix(base.rgb, result, clamp(mixAmount, 0.0, 1.0)), base.a);
+    }
+    """)
+  private static let cinematicFlareKernel = CIKernel(source: """
+    vec3 cinerokFlareTint(float mode, float seed) {
+      if (mode < 0.5) return vec3(1.0, 0.68, 0.27);
+      if (mode < 1.5) return vec3(0.28, 0.68, 1.0);
+      if (mode < 2.5) return vec3(0.94, 0.98, 1.0);
+      vec3 p = abs(fract(seed + vec3(0.0, 0.6666667, 0.3333333)) * 6.0 - 3.0);
+      return clamp(p - 1.0, 0.0, 1.0) * 1.08;
+    }
+    kernel vec4 cinerokCinematicFlare(sampler source, vec4 flareSettings,
+        vec4 flareTiming, vec4 imageBounds, float mixAmount) {
+      vec2 p = destCoord();
+      vec4 base = sample(source, samplerTransform(source, p));
+      float aspect = max(imageBounds.z / max(imageBounds.w, 1.0), 0.0001);
+      float shortSide = min(aspect, 1.0);
+      vec2 frameSize = vec2(aspect / shortSide, 1.0 / shortSide);
+      vec2 uv = (p - imageBounds.xy) / imageBounds.zw;
+      vec2 point = vec2(uv.x, 1.0 - uv.y) * frameSize;
+      vec2 center = frameSize * 0.5;
+      float mode = floor(flareSettings.x + 0.5);
+      float intensity = clamp(flareSettings.y, 0.0, 1.0);
+      float colorMode = floor(flareSettings.z + 0.5);
+      float seed = flareSettings.w;
+      float phase = clamp(flareTiming.x, 0.0, 0.999999);
+      float opticalStyle = floor(flareTiming.y + 0.5);
+      float eased = phase * phase * (3.0 - 2.0 * phase);
+      float envelope = pow(max(sin(phase * 3.14159265), 0.0), 0.65);
+      vec2 sourcePoint = center;
+      float streakAngle = 0.0;
+      if (mode < 0.5) sourcePoint = vec2(mix(-0.12, 1.12, eased) * frameSize.x, frameSize.y * 0.42);
+      else if (mode < 1.5) {
+        sourcePoint = vec2(frameSize.x * 0.55, mix(1.12, -0.12, eased) * frameSize.y);
+      } else if (mode < 2.5) {
+        sourcePoint = vec2(mix(-0.10, 1.10, eased) * frameSize.x,
+          mix(1.08, -0.08, eased) * frameSize.y);
+        streakAngle = -0.7853982;
+      } else if (mode < 3.5) {
+        float edge = floor(seed * 4.0);
+        if (edge < 0.5) sourcePoint = vec2(mix(-0.08, 0.58, eased) * frameSize.x, frameSize.y * 0.24);
+        else if (edge < 1.5) sourcePoint = vec2(mix(1.08, 0.42, eased) * frameSize.x, frameSize.y * 0.76);
+        else if (edge < 2.5) sourcePoint = vec2(frameSize.x * 0.76, mix(-0.08, 0.58, eased) * frameSize.y);
+        else sourcePoint = vec2(frameSize.x * 0.24, mix(1.08, 0.42, eased) * frameSize.y);
+        // Keep the anamorphic streak aligned to the lens even when the source enters vertically.
+      } else if (mode < 4.5) {
+        sourcePoint = vec2(frameSize.x * 0.52, frameSize.y * 0.45);
+        envelope = 0.55 + 0.45 * (0.5 + 0.5 * sin(phase * 6.2831853));
+        if (opticalStyle > 0.5) sourcePoint = vec2(frameSize.x * 0.27, frameSize.y * 0.57);
+      } else {
+        sourcePoint = center + vec2(frameSize.x * 0.36 * sin(phase * 6.2831853),
+          frameSize.y * 0.28 * sin(phase * 12.5663706 + 0.6));
+        streakAngle = 0.08 * sin(phase * 6.2831853);
+      }
+      float alpha = intensity * envelope;
+      if (alpha <= 0.002) return base;
+      vec3 tint = opticalStyle > 0.5 ? vec3(0.15, 0.67, 1.0) : cinerokFlareTint(colorMode, phase);
+      vec2 axis = vec2(cos(streakAngle), sin(streakAngle));
+      vec2 relative = point - sourcePoint;
+      float radialDistance = length(relative);
+      float diagonal = length(frameSize);
+      float coreRadius = shortSide * (0.012 + intensity * 0.012);
+      float glowRadius = shortSide * (0.12 + intensity * 0.08);
+      float bloom = exp(-radialDistance * radialDistance / max(glowRadius * glowRadius, 0.00001));
+      float core = exp(-radialDistance * radialDistance / max(coreRadius * coreRadius, 0.000001));
+      float along = dot(relative, axis);
+      float across = abs(dot(relative, vec2(-axis.y, axis.x)));
+      float streak = exp(-across * across / max(pow(shortSide * 0.008, 2.0), 0.000001));
+      streak *= 1.0 - smoothstep(diagonal * 0.48, diagonal * 0.72, abs(along));
+      vec3 light = tint * bloom * alpha * 0.44;
+      light += mix(tint, vec3(1.0), 0.65) * core * alpha * 2.2;
+      light += mix(tint, vec3(1.0), 0.32) * streak * alpha * 0.62;
+      if (opticalStyle > 0.5) {
+        float cyanLine = exp(-pow((across - shortSide * 0.005) / max(shortSide * 0.002, 0.0001), 2.0));
+        float violetLine = exp(-pow((across + shortSide * 0.006) / max(shortSide * 0.0026, 0.0001), 2.0));
+        float lineFade = 1.0 - smoothstep(diagonal * 0.30, diagonal * 0.72, abs(along));
+        light += vec3(0.10, 0.62, 1.0) * cyanLine * lineFade * alpha * 0.34;
+        light += vec3(0.36, 0.18, 0.82) * violetLine * lineFade * alpha * 0.17;
+        vec2 secondary = sourcePoint + vec2(0.0, -frameSize.y * 0.30);
+        vec2 starRelative = point - secondary;
+        float starDistance = length(starRelative);
+        float starRadius = shortSide * 0.006;
+        float starGlow = exp(-starDistance * starDistance / max(pow(shortSide * 0.055, 2.0), 0.000001));
+        float starCore = exp(-starDistance * starDistance / max(starRadius * starRadius, 0.000001));
+        light += vec3(1.0, 0.54, 0.16) * starGlow * alpha * 0.62;
+        light += vec3(1.0, 0.82, 0.48) * starCore * alpha * 2.8;
+        for (int i = 0; i < 4; i++) {
+          vec2 starAxis = i == 0 ? vec2(1.0, 0.0)
+            : i == 1 ? vec2(0.0, 1.0)
+            : i == 2 ? vec2(0.7071, 0.7071)
+            : vec2(0.7071, -0.7071);
+          float starAlong = abs(dot(starRelative, starAxis));
+          float starAcross = abs(dot(starRelative, vec2(-starAxis.y, starAxis.x)));
+          float starRay = exp(-starAcross * starAcross / max(pow(shortSide * 0.0018, 2.0), 0.000001));
+          starRay *= 1.0 - smoothstep(shortSide * 0.006, shortSide * (i < 2 ? 0.11 : 0.075), starAlong);
+          light += vec3(1.0, 0.72, 0.32) * starRay * alpha * (i < 2 ? 0.48 : 0.25);
+        }
+        vec2 ellipseOffset = (point - center) / vec2(frameSize.x * 0.47, frameSize.y * 0.38);
+        float ellipseRadius = length(ellipseOffset);
+        float haloRing = exp(-pow((ellipseRadius - 1.0) / 0.035, 2.0));
+        float haloArc = 0.55 + 0.45 * smoothstep(-0.35, 0.75, ellipseOffset.y);
+        light += vec3(0.16, 0.22, 0.34) * haloRing * haloArc * alpha * 0.22;
+      }
+      vec2 ghostAxis = center - sourcePoint;
+      float ghostAxisLength = length(ghostAxis);
+      vec2 ghostDirection = ghostAxisLength > 0.0001 ? ghostAxis / ghostAxisLength : vec2(1.0, 0.0);
+      for (int i = 1; i <= 4; i++) {
+        float fi = float(i);
+        float t = fi * 0.31;
+        vec2 ghostCenter = sourcePoint + ghostAxis * t;
+        float ghostRadius = shortSide * (0.010 + mod(fi, 2.0) * 0.009);
+        vec2 ghostRelative = point - ghostCenter;
+        float ghostAspect = mod(fi, 2.0) < 0.5 ? 1.45 : 0.82;
+        float ghostAlong = dot(ghostRelative, axis) / max(ghostRadius * ghostAspect, 0.0001);
+        float ghostAcross = dot(ghostRelative, vec2(-axis.y, axis.x)) * ghostAspect / max(ghostRadius, 0.0001);
+        float ghostDistance = length(vec2(ghostAlong, ghostAcross));
+        float ring = exp(-pow((ghostDistance - 1.0) / 0.28, 2.0));
+        float fill = exp(-ghostDistance * ghostDistance * 5.0);
+        float redRing = exp(-pow((length(vec2(ghostAlong - 0.055, ghostAcross)) - 1.0) / 0.28, 2.0));
+        float blueRing = exp(-pow((length(vec2(ghostAlong + 0.055, ghostAcross)) - 1.0) / 0.28, 2.0));
+        vec3 ghostTint = cinerokFlareTint(colorMode, phase + fi * 0.19);
+        vec3 ghostColor = ghostTint * ring * 0.12
+          + vec3(ghostTint.r * redRing, ghostTint.g * ring, ghostTint.b * blueRing) * 0.035
+          + mix(ghostTint, vec3(1.0), 0.25) * fill * 0.045;
+        light += ghostColor * alpha * (1.0 - fi * 0.12);
+      }
+      for (int i = 0; i < 5; i++) {
+        float side = float(i - 2);
+        float absoluteSide = abs(side);
+        float rayCos = absoluteSide < 0.5 ? 1.0 : absoluteSide < 1.5 ? 0.983844 : 0.935897;
+        float raySin = absoluteSide < 0.5 ? 0.0 : absoluteSide < 1.5 ? 0.17903 : 0.352274;
+        raySin *= side < 0.0 ? -1.0 : 1.0;
+        vec2 rayAxis = vec2(ghostDirection.x * rayCos - ghostDirection.y * raySin,
+          ghostDirection.x * raySin + ghostDirection.y * rayCos);
+        float rayAlong = dot(relative, rayAxis);
+        float rayAcross = abs(dot(relative, vec2(-rayAxis.y, rayAxis.x)));
+        float ray = exp(-rayAcross * rayAcross / max(pow(shortSide * 0.005, 2.0), 0.000001));
+        ray *= smoothstep(0.0, shortSide * 0.025, rayAlong)
+          * (1.0 - smoothstep(diagonal * 0.18, diagonal * 0.46, rayAlong));
+        light += tint * ray * alpha * 0.08;
+      }
+      light = light / (vec3(1.0) + light * 0.42);
+      vec3 highlightHeadroom = clamp(vec3(1.0) - base.rgb, 0.0, 1.0);
+      vec3 result = base.rgb + highlightHeadroom * (vec3(1.0) - exp(-light));
       return vec4(mix(base.rgb, result, clamp(mixAmount, 0.0, 1.0)), base.a);
     }
     """)
@@ -1570,12 +1844,108 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
       func value(_ key: String, _ fallback: Double) -> Double {
         (parameters[key] as? NSNumber)?.doubleValue ?? fallback
       }
+      func animatedValue(_ key: String, _ fallback: Double) -> Double {
+        let frames = ((effect["parameterKeyframes"] as? [[String: Any]]) ?? [])
+          .filter { ($0["parameter"] as? String) == key &&
+            ($0["timeUs"] as? NSNumber) != nil && ($0["value"] as? NSNumber) != nil }
+          .sorted { ($0["timeUs"] as! NSNumber).int64Value < ($1["timeUs"] as! NSNumber).int64Value }
+        guard let first = frames.first, let last = frames.last else { return value(key, fallback) }
+        let localTimeUs = Int64(effectTimeSeconds * 1_000_000)
+        let firstTime = (first["timeUs"] as! NSNumber).int64Value
+        let lastTime = (last["timeUs"] as! NSNumber).int64Value
+        if localTimeUs <= firstTime { return (first["value"] as! NSNumber).doubleValue }
+        if localTimeUs >= lastTime { return (last["value"] as! NSNumber).doubleValue }
+        for index in 1..<frames.count {
+          let before = frames[index - 1]
+          let after = frames[index]
+          let beforeTime = (before["timeUs"] as! NSNumber).int64Value
+          let afterTime = (after["timeUs"] as! NSNumber).int64Value
+          if localTimeUs > afterTime { continue }
+          let beforeValue = (before["value"] as! NSNumber).doubleValue
+          let afterValue = (after["value"] as! NSNumber).doubleValue
+          let amount = Double(localTimeUs - beforeTime) / Double(max(1, afterTime - beforeTime))
+          return beforeValue + (afterValue - beforeValue) * max(0, min(1, amount))
+        }
+        return value(key, fallback)
+      }
       let mixAmount = max(0, min(1, (effect["mix"] as? NSNumber)?.doubleValue ?? 1))
       guard mixAmount > 0 else { continue }
 
       switch effect["effectId"] as? String {
       case "FX013":
-        let preset = Int(max(0, min(5, value("preset", 0))).rounded())
+        let preset = Int(max(0, min(7, value("preset", 0))).rounded())
+        if preset == 7 {
+          guard let kernel = Self.cinematicFlareKernel else {
+            throw NSError(domain: "CineRokFX013", code: 14,
+              userInfo: [NSLocalizedDescriptionKey: "Cinematic Flare could not initialize its video renderer."])
+          }
+          let speed = max(0.2, min(2, value("flareSpeed", 0.8)))
+          let frequency = max(0.1, min(1.5, value("flareFrequency", 0.45)))
+          let cycle = speed * frequency
+          let phase = (effectTimeSeconds * cycle).truncatingRemainder(dividingBy: 1)
+          let eventIndex = Int64(effectTimeSeconds * cycle)
+          var seedBits = UInt32(truncatingIfNeeded: eventIndex) ^ 0x9e3779b9
+          seedBits = (seedBits ^ (seedBits >> 16)) &* 0x85ebca6b
+          seedBits = (seedBits ^ (seedBits >> 13)) &* 0xc2b2ae35
+          seedBits ^= seedBits >> 16
+          let seed = Double(seedBits >> 8) / 16_777_216
+          let intensity = max(0, min(100, value("flareIntensity", 58))) / 100
+          guard let output = kernel.apply(
+            extent: extent,
+            roiCallback: { _, rect in rect },
+            arguments: [
+              image,
+              CIVector(x: value("flareAnimation", 5), y: intensity,
+                z: value("flareColor", 0), w: seed),
+              CIVector(x: phase, y: value("cinematicFlareStyle", 0), z: 0, w: 0),
+              CIVector(x: Double(extent.origin.x), y: Double(extent.origin.y),
+                z: width, w: height),
+              NSNumber(value: mixAmount),
+            ]
+          ) else {
+            throw NSError(domain: "CineRokFX013", code: 15,
+              userInfo: [NSLocalizedDescriptionKey: "Cinematic Flare could not render a video frame."])
+          }
+          image = output.cropped(to: extent)
+          continue
+        }
+        if preset == 6 {
+          guard let kernel = Self.lightGlitchBurstKernel else {
+            throw NSError(domain: "CineRokFX013", code: 12,
+              userInfo: [NSLocalizedDescriptionKey: "Light Glitch Burst could not initialize its video renderer."])
+          }
+          let intensity = max(0, min(100, animatedValue("glitchBurstIntensity", 68))) / 100
+          let speed = max(0.2, min(2, animatedValue("glitchBurstSpeed", 1)))
+          let frequency = Double(Float(max(0.15, min(3, animatedValue("glitchBurstFrequency", 0.8)))))
+          let intervalUs = Int64(Float(1_000_000) / Float(frequency))
+          let localTimeUs = Int64(effectTimeSeconds * 1_000_000)
+          let eventIndex = localTimeUs / max(1, intervalUs)
+          let eventPhase = Double(localTimeUs % max(1, intervalUs)) / Double(max(1, intervalUs))
+          var seedBits = UInt32(truncatingIfNeeded: eventIndex) ^ 0x9e3779b9
+          seedBits = (seedBits ^ (seedBits >> 16)) &* 0x85ebca6b
+          seedBits = (seedBits ^ (seedBits >> 13)) &* 0xc2b2ae35
+          seedBits ^= seedBits >> 16
+          let eventSeed = Double(seedBits >> 8) / 16_777_216
+          guard let output = kernel.apply(
+            extent: extent,
+            roiCallback: { _, rect in rect },
+            arguments: [
+              image,
+              CIVector(x: value("glitchBurstAnimation", 6), y: intensity,
+                z: speed, w: frequency),
+              CIVector(x: value("glitchBurstColor", 0), y: eventSeed,
+                z: eventPhase, w: 0),
+              CIVector(x: Double(extent.origin.x), y: Double(extent.origin.y),
+                z: width, w: height),
+              NSNumber(value: mixAmount),
+            ]
+          ) else {
+            throw NSError(domain: "CineRokFX013", code: 13,
+              userInfo: [NSLocalizedDescriptionKey: "Light Glitch Burst could not render a video frame."])
+          }
+          image = output.cropped(to: extent)
+          continue
+        }
         if preset == 5 {
           guard let kernel = Self.waveLoopKernel else {
             throw NSError(domain: "CineRokFX013", code: 10,
@@ -1591,7 +1961,7 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
               image,
               CIVector(x: value("wavePositionX", 50), y: value("wavePositionY", 50),
                 z: value("waveAmplitude", 18), w: value("waveFrequency", 2)),
-              CIVector(x: value("waveLength", 90), y: value("waveCount", 2),
+              CIVector(x: value("waveLength", 90), y: value("waveCount", 1),
                 z: value("waveSpacing", 5), w: value("waveRotation", 0)),
               CIVector(x: value("waveDirection", 0) < 0.5 ? 1 : -1,
                 y: value("waveLoopMode", 0), z: value("waveCoreColor", 0),

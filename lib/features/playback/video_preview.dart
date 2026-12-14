@@ -633,7 +633,36 @@ class _TextClipOverlay extends StatelessWidget {
               )
               .toDouble();
           final lightPreset = value('preset', 0).round();
-          if (lightPreset == 5) {
+          if (lightPreset == 6) {
+            final burstParameters = <String, double>{...parameters};
+            for (final key in const [
+              'glitchBurstIntensity',
+              'glitchBurstSpeed',
+              'glitchBurstFrequency',
+            ]) {
+              burstParameters[key] = effect.parameterValueAt(
+                key,
+                (effectTimeSeconds * 1000000).round(),
+              );
+            }
+            result = CustomPaint(
+              foregroundPainter: _LightGlitchBurstPainter(
+                parameters: burstParameters,
+                timeSeconds: effectTimeSeconds,
+                mix: effect.mix,
+              ),
+              child: result,
+            );
+          } else if (lightPreset == 7) {
+            result = CustomPaint(
+              foregroundPainter: _CinematicFlarePainter(
+                parameters: parameters,
+                timeSeconds: effectTimeSeconds,
+                mix: effect.mix,
+              ),
+              child: result,
+            );
+          } else if (lightPreset == 5) {
             result = CustomPaint(
               foregroundPainter: _WaveLoopPainter(
                 parameters: parameters,
@@ -1352,6 +1381,598 @@ double _textHash(int value) {
   return (amplitude * math.cos(angle), amplitude * math.sin(angle), 1 + radial);
 }
 
+class _LightGlitchBurstPainter extends CustomPainter {
+  const _LightGlitchBurstPainter({
+    required this.parameters,
+    required this.timeSeconds,
+    required this.mix,
+  });
+
+  final Map<String, double> parameters;
+  final double timeSeconds;
+  final double mix;
+
+  double _v(String key, double fallback, double min, double max) =>
+      (parameters[key] ?? fallback).clamp(min, max).toDouble();
+
+  static int _seedFor(int index) {
+    var value = (index ^ 0x9e3779b9) & 0xffffffff;
+    value = ((value ^ (value >> 16)) * 0x85ebca6b) & 0xffffffff;
+    value = ((value ^ (value >> 13)) * 0xc2b2ae35) & 0xffffffff;
+    value = (value ^ (value >> 16)) & 0xffffffff;
+    return (value >> 8) & 0xffffff;
+  }
+
+  double _random(double seed, double salt) {
+    final mixed = seed + salt * 0.61803398875;
+    final value = mixed - mixed.floorToDouble();
+    final hashed = (value + 0.1031) * (value * 17.0 + 0.11369);
+    return hashed - hashed.floorToDouble();
+  }
+
+  double _smooth(double a, double b, double x) {
+    final t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    return t * t * (3 - 2 * t);
+  }
+
+  Color _color(int mode, double seed, double along, double alpha) {
+    switch (mode) {
+      case 1:
+        return HSVColor.fromAHSV(
+          alpha,
+          18 + _random(seed, 6) * 42 + along * 10,
+          0.78,
+          1,
+        ).toColor();
+      case 2:
+        return HSVColor.fromAHSV(
+          alpha,
+          178 + _random(seed, 6) * 72,
+          0.72,
+          1,
+        ).toColor();
+      case 3:
+        return HSVColor.fromAHSV(
+          alpha,
+          (_random(seed, 6) * 360 + along * 42) % 360,
+          0.96,
+          1,
+        ).toColor();
+      case 4:
+        return Color.fromRGBO(238, 248, 255, alpha);
+      case 5:
+        return HSVColor.fromAHSV(
+          alpha,
+          (seed * 360 + along * 190) % 360,
+          0.9,
+          1,
+        ).toColor();
+      default:
+        return HSVColor.fromAHSV(
+          alpha,
+          (_random(seed, 6) * 360 + along * 18) % 360,
+          0.72,
+          1,
+        ).toColor();
+    }
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty || mix <= 0) return;
+    final frequency = _v('glitchBurstFrequency', 0.8, 0.15, 3);
+    final eventPosition = math.max(0, timeSeconds) * frequency;
+    final eventIndex = eventPosition.floor();
+    final phase = eventPosition - eventIndex;
+    final seed = _seedFor(eventIndex) / 16777216.0;
+    final mode = _v('glitchBurstAnimation', 6, 0, 7).round();
+    final intensity = _v('glitchBurstIntensity', 68, 0, 100) / 100;
+    final speed = _v('glitchBurstSpeed', 1, 0.2, 2);
+    final colorMode = _v('glitchBurstColor', 0, 0, 5).round();
+    final shortSide = size.shortestSide;
+    final frame = Rect.fromLTWH(0, 0, size.width, size.height);
+    final center = Offset(size.width / 2, size.height / 2);
+    final diag = math.sqrt(size.width * size.width + size.height * size.height);
+
+    canvas.save();
+    canvas.clipRect(frame);
+    final count = mode == 7 ? 8 : (3 + (intensity * 4).round());
+    for (var i = 0; i < count; i++) {
+      final a = _random(seed, i * 11.1 + 1);
+      final b = _random(seed, i * 17.7 + 2);
+      final c = _random(seed, i * 23.3 + 3);
+      final d = _random(seed, i * 29.9 + 4);
+      final start = 0.03 + a * (mode == 7 ? 0.36 : 0.25) + i / count * 0.08;
+      final lifeDuration = 0.28 + b * (mode == 7 ? 0.38 : 0.48);
+      final life = (phase - start) / lifeDuration;
+      if (life < 0 || life > 1) continue;
+      final envelope = _smooth(0, 0.16, life) * (1 - _smooth(0.64, 1, life));
+      if (envelope <= 0.001) continue;
+      final travel = _smooth(0, 1, (life * speed).clamp(0.0, 1.0));
+      var angle = (b - 0.5) * math.pi * 0.34;
+      var origin = Offset(
+        size.width * (0.12 + a * 0.76),
+        size.height * (0.12 + c * 0.76),
+      );
+      var curve = 0.0;
+      switch (mode) {
+        case 0:
+          angle = a < 0.5 ? 0 : math.pi;
+          origin = Offset(
+            a < 0.5 ? -shortSide * 0.15 : size.width + shortSide * 0.15,
+            size.height * (0.08 + b * 0.84),
+          );
+          break;
+        case 1:
+          angle = a < 0.5 ? math.pi / 2 : -math.pi / 2;
+          origin = Offset(
+            size.width * (0.08 + b * 0.84),
+            a < 0.5 ? -shortSide * 0.15 : size.height + shortSide * 0.15,
+          );
+          break;
+        case 2:
+          angle = (a < 0.5 ? 1 : -1) * (math.pi / 4 + b * 0.35);
+          origin = Offset(
+            a < 0.5 ? -shortSide * 0.15 : size.width + shortSide * 0.15,
+            size.height * (0.08 + c * 0.84),
+          );
+          break;
+        case 3:
+          angle = a < 0.5 ? 0 : math.pi;
+          origin = Offset(
+            a < 0.5 ? -shortSide * 0.15 : size.width + shortSide * 0.15,
+            size.height * (0.12 + c * 0.76),
+          );
+          curve = (b < 0.5 ? -1 : 1) * shortSide * (0.14 + c * 0.28);
+          break;
+        case 4:
+          final edge = (a * 4).floor();
+          origin = switch (edge) {
+            0 => Offset(size.width * b, -shortSide * 0.08),
+            1 => Offset(size.width + shortSide * 0.08, size.height * b),
+            2 => Offset(size.width * b, size.height + shortSide * 0.08),
+            _ => Offset(-shortSide * 0.08, size.height * b),
+          };
+          angle =
+              math.atan2(center.dy - origin.dy, center.dx - origin.dx) +
+              (c - 0.5) * 0.48;
+          break;
+        case 5:
+          angle = (i % 4) * math.pi / 4 + math.pi / 8;
+          origin = center;
+          break;
+        case 6:
+          angle = a * math.pi * 2;
+          break;
+        case 7:
+          angle = a * math.pi * 2;
+          curve = (b - 0.5) * shortSide * 0.48;
+          break;
+      }
+      final direction = Offset(math.cos(angle), math.sin(angle));
+      final normal = Offset(-direction.dy, direction.dx);
+      final travelSpan = diag * (mode == 5 ? 0.9 : 1.2) * travel;
+      final head = origin + direction * travelSpan;
+      final trailLength =
+          shortSide * (0.12 + d * 0.36) * (mode == 7 ? 0.75 : 1.0);
+      final width =
+          shortSide *
+          (0.002 + _random(seed, i * 31.3 + 5) * 0.007) *
+          (0.55 + intensity * 0.9) *
+          (mode == 7 ? 0.8 : 1.0);
+      final points = <Offset>[];
+      const segments = 20;
+      for (var segment = 0; segment <= segments; segment++) {
+        final t = segment / segments;
+        final bend = normal * (curve * math.sin(t * math.pi));
+        points.add(head - direction * (t * trailLength) + bend);
+      }
+      for (var segment = 0; segment < segments; segment++) {
+        final t = (segment + 0.5) / segments;
+        final fade =
+            math.pow(1 - t, 1.65).toDouble() * envelope * intensity * mix;
+        if (fade <= 0.002) continue;
+        final path = Path()
+          ..moveTo(points[segment].dx, points[segment].dy)
+          ..lineTo(points[segment + 1].dx, points[segment + 1].dy);
+        final tint = _color(colorMode, seed + i * 0.071, t, fade);
+        canvas.drawPath(
+          path,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeCap = StrokeCap.round
+            ..strokeWidth = width * (1.2 - t * 0.45) * 4.2
+            ..color = tint.withValues(alpha: fade * 0.42)
+            ..maskFilter = MaskFilter.blur(BlurStyle.normal, width * 2.8),
+        );
+        canvas.drawPath(
+          path,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeCap = StrokeCap.round
+            ..strokeWidth = width * (1.3 - t * 0.55)
+            ..color = tint,
+        );
+      }
+      canvas.drawCircle(
+        head,
+        width * 1.7,
+        Paint()
+          ..color = _color(
+            colorMode,
+            seed + i * 0.071,
+            0,
+            envelope * intensity * mix,
+          )
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, width * 2.5),
+      );
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _LightGlitchBurstPainter oldDelegate) =>
+      oldDelegate.parameters != parameters ||
+      oldDelegate.timeSeconds != timeSeconds ||
+      oldDelegate.mix != mix;
+}
+
+class _CinematicFlarePainter extends CustomPainter {
+  const _CinematicFlarePainter({
+    required this.parameters,
+    required this.timeSeconds,
+    required this.mix,
+  });
+
+  final Map<String, double> parameters;
+  final double timeSeconds;
+  final double mix;
+
+  double _v(String key, double fallback, double min, double max) =>
+      (parameters[key] ?? fallback).clamp(min, max).toDouble();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty || mix <= 0) return;
+    final animation = _v('flareAnimation', 5, 0, 5).round();
+    final speed = _v('flareSpeed', 0.8, 0.2, 2);
+    final frequency = _v('flareFrequency', 0.45, 0.1, 1.5);
+    final intensity = _v('flareIntensity', 58, 0, 100) / 100;
+    final colorMode = _v('flareColor', 0, 0, 3).round();
+    final phase = (math.max(0, timeSeconds) * speed * frequency) % 1;
+    final eased = phase * phase * (3 - 2 * phase);
+    final center = Offset(size.width / 2, size.height / 2);
+    final shortSide = size.shortestSide;
+    final diagonal = math.sqrt(
+      size.width * size.width + size.height * size.height,
+    );
+    final colors = switch (colorMode) {
+      1 => (const Color(0xFF71CFFF), const Color(0xFF287EFF)),
+      2 => (const Color(0xFFFFFFFF), const Color(0xFFDCEBFF)),
+      3 => (
+        HSVColor.fromAHSV(1, phase * 360, 0.88, 1).toColor(),
+        HSVColor.fromAHSV(1, (phase * 360 + 48) % 360, 0.92, 1).toColor(),
+      ),
+      _ => (const Color(0xFFFFE0A0), const Color(0xFFFF8B35)),
+    };
+    final opticalStyle = _v('cinematicFlareStyle', 0, 0, 1) >= 0.5;
+    final flareColors = opticalStyle
+        ? (const Color(0xFF26B7FF), const Color(0xFF766CFF))
+        : colors;
+    var source = center;
+    var angle = 0.0;
+    var envelope = math.pow(math.sin(math.pi * phase).abs(), 0.65).toDouble();
+    switch (animation) {
+      case 0:
+        source = Offset(
+          size.width * (-0.12 + eased * 1.24),
+          size.height * 0.42,
+        );
+      case 1:
+        source = Offset(size.width * 0.55, size.height * (1.12 - eased * 1.24));
+      case 2:
+        source = Offset(
+          size.width * (-0.1 + eased * 1.2),
+          size.height * (1.08 - eased * 1.16),
+        );
+        angle = -math.pi / 4;
+      case 3:
+        final edge = (timeSeconds * speed * frequency).floor() % 4;
+        final edgePhase = phase * phase * (3 - 2 * phase);
+        source = switch (edge) {
+          0 => Offset(
+            size.width * (-0.08 + edgePhase * 0.58),
+            size.height * 0.24,
+          ),
+          1 => Offset(
+            size.width * (1.08 - edgePhase * 0.58),
+            size.height * 0.76,
+          ),
+          2 => Offset(
+            size.width * 0.76,
+            size.height * (-0.08 + edgePhase * 0.58),
+          ),
+          _ => Offset(
+            size.width * 0.24,
+            size.height * (1.08 - edgePhase * 0.58),
+          ),
+        };
+      case 4:
+        source = Offset(size.width * 0.52, size.height * 0.45);
+        envelope = 0.55 + 0.45 * (0.5 + 0.5 * math.sin(phase * math.pi * 2));
+        if (opticalStyle) {
+          source = Offset(size.width * 0.27, size.height * 0.57);
+        }
+      case 5:
+        source = Offset(
+          size.width * (0.5 + 0.36 * math.sin(phase * math.pi * 2)),
+          size.height * (0.5 + 0.28 * math.sin(phase * math.pi * 4 + 0.6)),
+        );
+        angle = 0.08 * math.sin(phase * math.pi * 2);
+    }
+    final alpha = (intensity * mix * envelope).clamp(0.0, 1.0);
+    if (alpha < 0.005) return;
+    final flareAxis = Offset(math.cos(angle), math.sin(angle));
+    final coreRadius = shortSide * (0.018 + 0.014 * intensity);
+    final glowRadius = shortSide * (0.12 + 0.08 * intensity);
+
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
+    // Atmospheric bloom around the source.
+    canvas.drawCircle(
+      source,
+      glowRadius,
+      Paint()
+        ..shader = RadialGradient(
+          colors: [
+            flareColors.$1.withValues(alpha: alpha * 0.5),
+            flareColors.$2.withValues(alpha: 0),
+          ],
+        ).createShader(Rect.fromCircle(center: source, radius: glowRadius))
+        ..blendMode = BlendMode.screen,
+    );
+
+    // Soft anamorphic streak aligned to the optical axis.
+    final streakHalf = diagonal * 0.72;
+    final streakStart = source - flareAxis * streakHalf;
+    final streakEnd = source + flareAxis * streakHalf;
+    final streakPaint = Paint()
+      ..shader = LinearGradient(
+        colors: [
+          flareColors.$2.withValues(alpha: 0),
+          flareColors.$1.withValues(alpha: alpha * 0.68),
+          Colors.white.withValues(alpha: alpha * 0.9),
+          flareColors.$1.withValues(alpha: alpha * 0.68),
+          flareColors.$2.withValues(alpha: 0),
+        ],
+        stops: const [0, 0.42, 0.5, 0.58, 1],
+      ).createShader(Offset.zero & size)
+      ..blendMode = BlendMode.screen
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(
+      streakStart,
+      streakEnd,
+      streakPaint
+        ..strokeWidth = shortSide * 0.018
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, shortSide * 0.025),
+    );
+    canvas.drawLine(
+      streakStart,
+      streakEnd,
+      streakPaint
+        ..strokeWidth = shortSide * 0.0025
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, shortSide * 0.003),
+    );
+    if (opticalStyle) {
+      final lineFade = alpha;
+      final cyanOffset =
+          Offset(-flareAxis.dy, flareAxis.dx) * shortSide * 0.005;
+      final violetOffset =
+          Offset(flareAxis.dy, -flareAxis.dx) * shortSide * 0.006;
+      canvas.drawLine(
+        streakStart + cyanOffset,
+        streakEnd + cyanOffset,
+        Paint()
+          ..color = const Color(0xFF1B9DFF).withValues(alpha: lineFade * 0.75)
+          ..strokeWidth = shortSide * 0.002
+          ..strokeCap = StrokeCap.round
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, shortSide * 0.002)
+          ..blendMode = BlendMode.screen,
+      );
+      canvas.drawLine(
+        streakStart + violetOffset,
+        streakEnd + violetOffset,
+        Paint()
+          ..color = const Color(0xFF9C58FF).withValues(alpha: lineFade * 0.45)
+          ..strokeWidth = shortSide * 0.0018
+          ..strokeCap = StrokeCap.round
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, shortSide * 0.002)
+          ..blendMode = BlendMode.screen,
+      );
+      final secondary = source + Offset(0, -size.height * 0.30);
+      final secondaryGlowRadius = shortSide * 0.055;
+      canvas.drawCircle(
+        secondary,
+        secondaryGlowRadius,
+        Paint()
+          ..shader =
+              RadialGradient(
+                colors: [
+                  const Color(0xFFFFB548).withValues(alpha: lineFade * 0.62),
+                  const Color(0xFFFF8A28).withValues(alpha: lineFade * 0.16),
+                  Colors.transparent,
+                ],
+              ).createShader(
+                Rect.fromCircle(center: secondary, radius: secondaryGlowRadius),
+              )
+          ..blendMode = BlendMode.screen,
+      );
+      final starRadius = shortSide * 0.006;
+      canvas.drawCircle(
+        secondary,
+        starRadius,
+        Paint()
+          ..shader = RadialGradient(
+            colors: [
+              Colors.white.withValues(alpha: lineFade),
+              const Color(0xFFFFD27A).withValues(alpha: lineFade * 0.7),
+              Colors.transparent,
+            ],
+          ).createShader(Rect.fromCircle(center: secondary, radius: starRadius))
+          ..blendMode = BlendMode.screen,
+      );
+      for (final rayAngle in const [
+        0.0,
+        math.pi / 2,
+        math.pi / 4,
+        -math.pi / 4,
+      ]) {
+        final ray = Offset(math.cos(rayAngle), math.sin(rayAngle));
+        final halfLength = rayAngle.abs() == math.pi / 2
+            ? shortSide * 0.11
+            : shortSide * 0.075;
+        canvas.drawLine(
+          secondary - ray * halfLength,
+          secondary + ray * halfLength,
+          Paint()
+            ..color = const Color(0xFFFFCB72).withValues(alpha: lineFade * 0.65)
+            ..strokeWidth = shortSide * 0.0018
+            ..strokeCap = StrokeCap.round
+            ..maskFilter = MaskFilter.blur(BlurStyle.normal, shortSide * 0.002)
+            ..blendMode = BlendMode.screen,
+        );
+      }
+      final haloRect = Rect.fromCenter(
+        center: center,
+        width: size.width * 0.94,
+        height: size.height * 0.76,
+      );
+      canvas.drawOval(
+        haloRect,
+        Paint()
+          ..color = const Color(0xFF8291B5).withValues(alpha: lineFade * 0.22)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = shortSide * 0.003
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, shortSide * 0.009)
+          ..blendMode = BlendMode.screen,
+      );
+    }
+
+    // Lens ghosts sit on the line between the source and optical center.
+    final ghostVector = center - source;
+    final ghostDirection = ghostVector.distance > 0.001
+        ? ghostVector / ghostVector.distance
+        : const Offset(1, 0);
+    final ghostAngle = math.atan2(ghostDirection.dy, ghostDirection.dx);
+    for (var index = 1; index <= 4; index++) {
+      final t = index / 5;
+      final ghostCenter = source + ghostVector * (t * 1.65);
+      final radius = shortSide * (0.012 + (index % 2) * 0.009);
+      final ghostAlpha = alpha * (0.12 - index * 0.015);
+      final ellipse = index.isEven ? 1.45 : 0.82;
+      canvas.save();
+      canvas.translate(ghostCenter.dx, ghostCenter.dy);
+      canvas.rotate(ghostAngle);
+      canvas.scale(ellipse, 1 / ellipse);
+      canvas.drawCircle(
+        Offset.zero,
+        radius,
+        Paint()
+          ..color = flareColors.$1.withValues(alpha: ghostAlpha * 0.72)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = radius * 0.32
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, radius * 0.25)
+          ..blendMode = BlendMode.screen,
+      );
+      canvas.drawCircle(
+        Offset(radius * 0.12, 0),
+        radius,
+        Paint()
+          ..color = flareColors.$1.withValues(alpha: ghostAlpha * 0.22)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = radius * 0.18
+          ..blendMode = BlendMode.screen,
+      );
+      canvas.drawCircle(
+        Offset(-radius * 0.12, 0),
+        radius,
+        Paint()
+          ..color = flareColors.$2.withValues(alpha: ghostAlpha * 0.28)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = radius * 0.18
+          ..blendMode = BlendMode.screen,
+      );
+      canvas.drawCircle(
+        Offset.zero,
+        radius * 0.55,
+        Paint()
+          ..color = Colors.white.withValues(alpha: ghostAlpha * 0.45)
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, radius * 0.8)
+          ..blendMode = BlendMode.screen,
+      );
+      canvas.restore();
+    }
+
+    // A small fixed ray fan keeps the look cinematic without extra controls.
+    final rayBaseAngle = math.atan2(ghostDirection.dy, ghostDirection.dx);
+    for (var index = -2; index <= 2; index++) {
+      final rayAngle = rayBaseAngle + index * 0.19;
+      final ray = Offset(math.cos(rayAngle), math.sin(rayAngle));
+      final end = source + ray * diagonal * (0.16 + 0.06 * (2 - index.abs()));
+      final path = Path()
+        ..moveTo(source.dx, source.dy)
+        ..lineTo(end.dx, end.dy)
+        ..lineTo(
+          end.dx + ray.dy * shortSide * 0.008,
+          end.dy - ray.dx * shortSide * 0.008,
+        )
+        ..close();
+      canvas.drawPath(
+        path,
+        Paint()
+          ..shader = LinearGradient(
+            colors: [
+              flareColors.$1.withValues(alpha: alpha * 0.2),
+              Colors.transparent,
+            ],
+          ).createShader(Rect.fromPoints(source, end))
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, shortSide * 0.012)
+          ..blendMode = BlendMode.screen,
+      );
+    }
+
+    // Concentrated core and its soft halo.
+    canvas.drawCircle(
+      source,
+      coreRadius * 2.5,
+      Paint()
+        ..color = flareColors.$1.withValues(alpha: alpha * 0.72)
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, coreRadius * 2.4)
+        ..blendMode = BlendMode.screen,
+    );
+    canvas.drawCircle(
+      source,
+      coreRadius,
+      Paint()
+        ..shader = RadialGradient(
+          colors: [
+            Colors.white.withValues(alpha: alpha),
+            flareColors.$1.withValues(alpha: alpha * 0.7),
+            flareColors.$2.withValues(alpha: 0),
+          ],
+        ).createShader(Rect.fromCircle(center: source, radius: coreRadius))
+        ..blendMode = BlendMode.screen,
+    );
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _CinematicFlarePainter oldDelegate) =>
+      oldDelegate.parameters != parameters ||
+      oldDelegate.timeSeconds != timeSeconds ||
+      oldDelegate.mix != mix;
+}
+
 class _WaveLoopPainter extends CustomPainter {
   const _WaveLoopPainter({
     required this.parameters,
@@ -1400,7 +2021,7 @@ class _WaveLoopPainter extends CustomPainter {
         math.max(size.width, size.height) * _v('waveLength', 90, 20, 120) / 100;
     final amplitude = shortSide * _v('waveAmplitude', 18, 2, 40) / 100;
     final frequency = _v('waveFrequency', 2, 1, 8).round();
-    final count = _v('waveCount', 2, 1, 5).round();
+    final count = _v('waveCount', 1, 1, 5).round();
     final spacing = shortSide * _v('waveSpacing', 5, 0, 20) / 100;
     final speed = _v('waveSpeed', 0.35, 0.05, 1.5);
     final phaseOffset = _v('wavePhaseOffset', 0, 0, 360) / 360;
@@ -1465,38 +2086,41 @@ class _WaveLoopPainter extends CustomPainter {
     for (var wave = 0; wave < count; wave++) {
       final waveHead = (head + wave / count) % 1;
       for (var segment = 0; segment < segmentCount; segment++) {
-        final startTrail = trailLength * segment / segmentCount;
-        final endTrail = trailLength * (segment + 1) / segmentCount;
-        final u0 = travelDirection > 0
-            ? waveHead - startTrail
-            : waveHead + startTrail;
-        final u1 = travelDirection > 0
-            ? waveHead - endTrail
-            : waveHead + endTrail;
-        final wrapped0 = (u0 % 1 + 1) % 1;
-        final wrapped1 = (u1 % 1 + 1) % 1;
-        if ((wrapped0 - wrapped1).abs() > 0.5) continue;
+        final u0 = segment / segmentCount;
+        final u1 = (segment + 1) / segmentCount;
         final path = Path()
-          ..moveTo(pointAt(wrapped0, wave).dx, pointAt(wrapped0, wave).dy)
-          ..lineTo(pointAt(wrapped1, wave).dx, pointAt(wrapped1, wave).dy);
-        final along = (startTrail + endTrail) * 0.5 / trailLength;
+          ..moveTo(pointAt(u0, wave).dx, pointAt(u0, wave).dy)
+          ..lineTo(pointAt(u1, wave).dx, pointAt(u1, wave).dy);
+        final alongPath = (u0 + u1) * 0.5;
+        final travel = travelDirection > 0
+            ? (waveHead - alongPath + 1) % 1
+            : (alongPath - waveHead + 1) % 1;
+        final trailProgress = travel / trailLength;
+        final withinTrail =
+            1 - smoothStep(trailLength * 0.94, trailLength, travel);
+        final tailFade = math.exp(-trailProgress * decay);
         final edgeFade =
-            smoothStep(0, 0.035, wrapped0) *
-            (1 - smoothStep(0.965, 1, wrapped0));
-        final fade =
-            math.exp(-along * decay) * (1 - along).clamp(0.0, 1.0) * edgeFade;
+            smoothStep(0, 0.035, alongPath) *
+            (1 - smoothStep(0.965, 1, alongPath));
+        final spatialFade = math.pow(
+          math.sin(alongPath * math.pi).clamp(0.0, 1.0),
+          0.55,
+        );
+        final bodyStrength =
+            edgeFade * spatialFade * (0.62 + 0.38 * withinTrail * tailFade);
+        final fade = bodyStrength;
         final alpha = (fade * intensity * pulse).clamp(0.0, 1.0).toDouble();
         final tint = gradientMode == 1
-            ? Color.lerp(glowColor, coreColor, along)!
+            ? Color.lerp(glowColor, coreColor, trailProgress.clamp(0.0, 1.0))!
             : gradientMode == 2
             ? HSVColor.fromAHSV(
                 1,
-                (wrapped0 * frequency * 360) % 360,
+                (alongPath * frequency * 360) % 360,
                 0.8,
                 1,
               ).toColor()
             : Color.lerp(glowColor, coreColor, 0.42)!;
-        final width = thickness * (1.25 - along * 0.48);
+        final width = thickness * (1.25 - trailProgress.clamp(0.0, 1.0) * 0.48);
         canvas.drawPath(
           path,
           Paint()
@@ -1521,6 +2145,19 @@ class _WaveLoopPainter extends CustomPainter {
             ..strokeWidth = width
             ..color = tint.withValues(alpha: alpha),
         );
+        canvas.drawPath(
+          path,
+          Paint()
+            ..blendMode = blend
+            ..style = PaintingStyle.stroke
+            ..strokeCap = StrokeCap.round
+            ..strokeWidth = width * 0.42
+            ..color = Color.lerp(
+              coreColor,
+              Colors.white,
+              0.64,
+            )!.withValues(alpha: alpha * 0.82),
+        );
       }
       final headPoint = pointAt(waveHead, wave);
       final headEdgeFade =
@@ -1528,11 +2165,11 @@ class _WaveLoopPainter extends CustomPainter {
           ((1 - waveHead) / 0.035).clamp(0.0, 1.0);
       canvas.drawCircle(
         headPoint,
-        math.max(1.0, thickness * 1.5),
+        math.max(1.0, thickness * 1.25),
         Paint()
           ..blendMode = blend
           ..color = Color.lerp(coreColor, Colors.white, 0.42)!.withValues(
-            alpha: (intensity * pulse * headEdgeFade)
+            alpha: (intensity * pulse * headEdgeFade * 0.28)
                 .clamp(0.0, 1.0)
                 .toDouble(),
           )

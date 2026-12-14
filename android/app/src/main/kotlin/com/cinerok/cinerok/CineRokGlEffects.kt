@@ -214,7 +214,7 @@ internal class CineRokLightEffect(
             val intensity = parameter("intensity", 90f, 0f, 100f) / 100f
             val rawMix = (data["mix"] as? Number)?.toFloat() ?: 1f
             val mix = if (rawMix.isFinite()) rawMix.coerceIn(0f, 1f) else 1f
-            val preset = parameter("preset", 0f, 0f, 5f).roundToInt()
+            val preset = parameter("preset", 0f, 0f, 7f).roundToInt()
             program.setFloatUniform(
                 "uPreset", preset.toFloat(),
             )
@@ -396,7 +396,7 @@ internal class CineRokLightEffect(
                 ))
                 program.setFloatsUniform("uRayShape", floatArrayOf(
                     parameter("waveLength", 90f, 20f, 120f),
-                    parameter("waveCount", 2f, 1f, 5f).roundToInt().toFloat(),
+                    parameter("waveCount", 1f, 1f, 5f).roundToInt().toFloat(),
                     parameter("waveSpacing", 5f, 0f, 20f),
                     parameter("waveRotation", 0f, -180f, 180f),
                 ))
@@ -411,6 +411,99 @@ internal class CineRokLightEffect(
                     parameter("waveTrailDecay", 62f, 0f, 100f),
                     parameter("waveThickness", 0.65f, 0.1f, 3f),
                     parameter("waveColorGradient", 0f, 0f, 2f).roundToInt().toFloat(),
+                ))
+            }
+            if (preset == 6) {
+                fun burstParameter(name: String, fallback: Float, min: Float, max: Float): Float {
+                    val base = parameter(name, fallback, min, max)
+                    val frames = (data["parameterKeyframes"] as? List<*>)
+                        .orEmpty()
+                        .mapNotNull { it as? Map<*, *> }
+                        .filter { it["parameter"] == name && it["timeUs"] is Number && it["value"] is Number }
+                        .sortedBy { (it["timeUs"] as Number).toLong() }
+                    if (frames.isEmpty()) return base
+                    val firstTime = (frames.first()["timeUs"] as Number).toLong()
+                    if (localTimeUs <= firstTime) {
+                        return ((frames.first()["value"] as Number).toFloat()).coerceIn(min, max)
+                    }
+                    val lastTime = (frames.last()["timeUs"] as Number).toLong()
+                    if (localTimeUs >= lastTime) {
+                        return ((frames.last()["value"] as Number).toFloat()).coerceIn(min, max)
+                    }
+                    for (index in 1 until frames.size) {
+                        val after = frames[index]
+                        val afterTime = (after["timeUs"] as Number).toLong()
+                        if (localTimeUs > afterTime) continue
+                        val before = frames[index - 1]
+                        val beforeTime = (before["timeUs"] as Number).toLong()
+                        val beforeValue = (before["value"] as Number).toFloat()
+                        val afterValue = (after["value"] as Number).toFloat()
+                        val amount = ((localTimeUs - beforeTime).toFloat() /
+                            (afterTime - beforeTime).coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
+                        return (beforeValue + (afterValue - beforeValue) * amount).coerceIn(min, max)
+                    }
+                    return base
+                }
+                val burstFrequency = burstParameter("glitchBurstFrequency", 0.8f, 0.15f, 3f)
+                val intervalUs = (1_000_000f / burstFrequency).toLong().coerceAtLeast(1L)
+                val eventIndex = localTimeUs / intervalUs
+                val eventPhase = (localTimeUs % intervalUs).toFloat() / intervalUs.toFloat()
+                var seedBits = eventIndex.toInt() xor -1640531527
+                seedBits = (seedBits xor (seedBits ushr 16)) * -2048144789
+                seedBits = (seedBits xor (seedBits ushr 13)) * -1028477387
+                seedBits = seedBits xor (seedBits ushr 16)
+                val eventSeed = ((seedBits ushr 8) and 0x00ffffff) / 16_777_216f
+                program.setFloatUniform("uFlashAmount", mix)
+                program.setFloatUniform(
+                    "uLeakIntensity",
+                    burstParameter("glitchBurstIntensity", 68f, 0f, 100f) / 100f,
+                )
+                program.setFloatUniform("uLeakPhaseCycles", eventPhase)
+                program.setFloatsUniform("uRaySource", floatArrayOf(
+                    parameter("glitchBurstAnimation", 6f, 0f, 7f).roundToInt().toFloat(),
+                    burstParameter("glitchBurstSpeed", 1f, 0.2f, 2f),
+                    burstFrequency,
+                    burstParameter("glitchBurstIntensity", 68f, 0f, 100f) / 100f,
+                ))
+                program.setFloatsUniform("uRayShape", floatArrayOf(
+                    parameter("glitchBurstColor", 0f, 0f, 5f).roundToInt().toFloat(),
+                    0f, 0f, 0f,
+                ))
+                program.setFloatsUniform("uRayAnimation", floatArrayOf(eventSeed, 0f, 0f, 0f))
+            }
+            if (preset == 7) {
+                val flareSpeed = parameter("flareSpeed", 0.8f, 0.2f, 2f)
+                val flareFrequency = parameter("flareFrequency", 0.45f, 0.1f, 1.5f)
+                val flarePhase = ((localTimeUs / 1_000_000f * flareSpeed * flareFrequency) % 1f)
+                val flareSeed = (localTimeUs.toDouble() / 1_000_000.0 *
+                    flareFrequency.toDouble() * flareSpeed.toDouble()).toLong()
+                var flareBits = flareSeed.toInt() xor -1640531527
+                flareBits = (flareBits xor (flareBits ushr 16)) * -2048144789
+                flareBits = (flareBits xor (flareBits ushr 13)) * -1028477387
+                flareBits = flareBits xor (flareBits ushr 16)
+                val flareRandom = ((flareBits ushr 8) and 0x00ffffff) / 16_777_216f
+                program.setFloatUniform("uFlashAmount", mix)
+                program.setFloatUniform(
+                    "uLeakIntensity",
+                    parameter("flareIntensity", 58f, 0f, 100f) / 100f,
+                )
+                program.setFloatUniform("uLeakPhaseCycles", flarePhase)
+                program.setFloatsUniform("uRaySource", floatArrayOf(
+                    parameter("flareAnimation", 5f, 0f, 5f).roundToInt().toFloat(),
+                    flareSpeed,
+                    flareFrequency,
+                    parameter("flareIntensity", 58f, 0f, 100f) / 100f,
+                ))
+                program.setFloatsUniform("uRayShape", floatArrayOf(
+                    parameter("flareColor", 0f, 0f, 3f).roundToInt().toFloat(),
+                    flareRandom,
+                    0f,
+                    0f,
+                ))
+                program.setFloatsUniform("uRayAnimation", floatArrayOf(flareRandom, 0f, 0f, 0f))
+                program.setFloatsUniform("uRayQuality", floatArrayOf(
+                    0f, 0f, 0f,
+                    parameter("cinematicFlareStyle", 0f, 0f, 1f),
                 ))
             }
         }

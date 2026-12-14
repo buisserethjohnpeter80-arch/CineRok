@@ -50,6 +50,41 @@ vec3 waveTint(float colorIndex) {
   return vec3(1.0, 0.12, 0.62);
 }
 
+float burstHash(float seed, float salt) {
+  float value = fract(seed + salt * 0.61803398875);
+  return fract((value + 0.1031) * (value * 17.0 + 0.11369));
+}
+
+vec3 burstHue(float hue) {
+  vec3 p = abs(fract(hue + vec3(0.0, 0.6666667, 0.3333333)) * 6.0 - 3.0);
+  return clamp(p - 1.0, 0.0, 1.0);
+}
+
+vec3 burstTint(float colorMode, float seed, float along) {
+  float hue = fract(seed * 0.7919 + along * 0.19);
+  if (colorMode < 0.5) {
+    float palette = floor(hue * 6.0);
+    if (palette < 1.0) return vec3(1.0, 0.86, 0.62);
+    if (palette < 2.0) return vec3(1.0, 0.34, 0.22);
+    if (palette < 3.0) return vec3(0.20, 0.82, 1.0);
+    if (palette < 4.0) return vec3(0.52, 0.30, 1.0);
+    if (palette < 5.0) return vec3(1.0, 0.25, 0.68);
+    return vec3(0.65, 1.0, 0.34);
+  }
+  if (colorMode < 1.5) return burstHue(fract(0.035 + hue * 0.12)) * vec3(1.0, 0.88, 0.72);
+  if (colorMode < 2.5) return burstHue(fract(0.48 + hue * 0.20)) * vec3(0.72, 0.90, 1.0);
+  if (colorMode < 3.5) return burstHue(hue) * 1.15;
+  if (colorMode < 4.5) return vec3(0.90, 0.97, 1.0);
+  return burstHue(fract(hue + along * 0.36));
+}
+
+vec3 flareTint(float colorMode, float seed) {
+  if (colorMode < 0.5) return vec3(1.0, 0.68, 0.27);
+  if (colorMode < 1.5) return vec3(0.28, 0.68, 1.0);
+  if (colorMode < 2.5) return vec3(0.94, 0.98, 1.0);
+  return burstHue(fract(seed)) * 1.08;
+}
+
 void main() {
   vec4 source = texture2D(uTexSampler, vTexSamplingCoord);
   if (uPreset < 0.5) {
@@ -63,7 +98,238 @@ void main() {
   float aspect = max(uFrameAspect, 0.0001);
   vec2 p = vTexSamplingCoord;
   vec2 normalized = p * vec2(aspect / min(aspect, 1.0), 1.0 / min(aspect, 1.0));
-  if (uPreset > 4.5) {
+  if (uPreset > 6.5 && uPreset < 7.5) {
+    float shortSide = min(aspect, 1.0);
+    vec2 frameSize = vec2(aspect / shortSide, 1.0 / shortSide);
+    vec2 point = vec2(p.x, 1.0 - p.y) * frameSize;
+    vec2 center = frameSize * 0.5;
+    float mode = floor(uRaySource.x + 0.5);
+    float speed = clamp(uRaySource.y, 0.2, 2.0);
+    float intensity = clamp(uLeakIntensity, 0.0, 1.0);
+    float phase = clamp(uLeakPhaseCycles, 0.0, 0.999999);
+    float eased = phase * phase * (3.0 - 2.0 * phase);
+    float colorMode = floor(uRayShape.x + 0.5);
+    float seed = uRayShape.y;
+    float opticalStyle = floor(uRayQuality.w + 0.5);
+    float envelope = pow(max(sin(phase * 3.14159265), 0.0), 0.65);
+    vec2 source = center;
+    float streakAngle = 0.0;
+    if (mode < 0.5) {
+      source = vec2(mix(-0.12, 1.12, eased) * frameSize.x, frameSize.y * 0.42);
+    } else if (mode < 1.5) {
+      source = vec2(frameSize.x * 0.55, mix(1.12, -0.12, eased) * frameSize.y);
+    } else if (mode < 2.5) {
+      source = vec2(mix(-0.10, 1.10, eased) * frameSize.x,
+        mix(1.08, -0.08, eased) * frameSize.y);
+      streakAngle = -0.7853982;
+    } else if (mode < 3.5) {
+      float edge = floor(seed * 4.0);
+      source = edge < 0.5 ? vec2(mix(-0.08, 0.58, eased) * frameSize.x, frameSize.y * 0.24)
+        : edge < 1.5 ? vec2(mix(1.08, 0.42, eased) * frameSize.x, frameSize.y * 0.76)
+        : edge < 2.5 ? vec2(frameSize.x * 0.76, mix(-0.08, 0.58, eased) * frameSize.y)
+        : vec2(frameSize.x * 0.24, mix(1.08, 0.42, eased) * frameSize.y);
+      // Keep the anamorphic streak aligned to the lens even when the source enters vertically.
+    } else if (mode < 4.5) {
+      source = vec2(frameSize.x * 0.52, frameSize.y * 0.45);
+      envelope = 0.55 + 0.45 * (0.5 + 0.5 * sin(phase * 6.2831853));
+      if (opticalStyle > 0.5) source = vec2(frameSize.x * 0.27, frameSize.y * 0.57);
+    } else {
+      source = center + vec2(
+        frameSize.x * 0.36 * sin(phase * 6.2831853),
+        frameSize.y * 0.28 * sin(phase * 12.5663706 + 0.6));
+      streakAngle = 0.08 * sin(phase * 6.2831853);
+    }
+    float alpha = intensity * envelope;
+    if (alpha > 0.002) {
+      vec3 tint = opticalStyle > 0.5 ? vec3(0.15, 0.67, 1.0) : flareTint(colorMode, phase);
+      vec2 axis = vec2(cos(streakAngle), sin(streakAngle));
+      vec2 relative = point - source;
+      float radialDistance = length(relative);
+      float diagonal = length(frameSize);
+      float coreRadius = shortSide * (0.012 + intensity * 0.012);
+      float glowRadius = shortSide * (0.12 + intensity * 0.08);
+      float bloom = exp(-radialDistance * radialDistance / max(glowRadius * glowRadius, 0.00001));
+      float core = exp(-radialDistance * radialDistance / max(coreRadius * coreRadius, 0.000001));
+      float along = dot(relative, axis);
+      float across = abs(dot(relative, vec2(-axis.y, axis.x)));
+      float streakFalloff = exp(-across * across / max(pow(shortSide * 0.008, 2.0), 0.000001));
+      streakFalloff *= 1.0 - smoothstep(diagonal * 0.48, diagonal * 0.72, abs(along));
+      vec3 light = tint * bloom * alpha * 0.44;
+      light += mix(tint, vec3(1.0), 0.65) * core * alpha * 2.2;
+      light += mix(tint, vec3(1.0), 0.32) * streakFalloff * alpha * 0.62;
+      if (opticalStyle > 0.5) {
+        float cyanLine = exp(-pow((across - shortSide * 0.005) / max(shortSide * 0.002, 0.0001), 2.0));
+        float violetLine = exp(-pow((across + shortSide * 0.006) / max(shortSide * 0.0026, 0.0001), 2.0));
+        float lineFade = 1.0 - smoothstep(diagonal * 0.30, diagonal * 0.72, abs(along));
+        light += vec3(0.10, 0.62, 1.0) * cyanLine * lineFade * alpha * 0.34;
+        light += vec3(0.36, 0.18, 0.82) * violetLine * lineFade * alpha * 0.17;
+        vec2 secondary = source + vec2(0.0, -frameSize.y * 0.30);
+        vec2 starRelative = point - secondary;
+        float starDistance = length(starRelative);
+        float starRadius = shortSide * 0.006;
+        float starGlow = exp(-starDistance * starDistance / max(pow(shortSide * 0.055, 2.0), 0.000001));
+        float starCore = exp(-starDistance * starDistance / max(starRadius * starRadius, 0.000001));
+        light += vec3(1.0, 0.54, 0.16) * starGlow * alpha * 0.62;
+        light += vec3(1.0, 0.82, 0.48) * starCore * alpha * 2.8;
+        for (int i = 0; i < 4; i++) {
+          vec2 starAxis = i == 0 ? vec2(1.0, 0.0)
+            : i == 1 ? vec2(0.0, 1.0)
+            : i == 2 ? vec2(0.7071, 0.7071)
+            : vec2(0.7071, -0.7071);
+          float starAlong = abs(dot(starRelative, starAxis));
+          float starAcross = abs(dot(starRelative, vec2(-starAxis.y, starAxis.x)));
+          float starRay = exp(-starAcross * starAcross / max(pow(shortSide * 0.0018, 2.0), 0.000001));
+          starRay *= 1.0 - smoothstep(shortSide * 0.006, shortSide * (i < 2 ? 0.11 : 0.075), starAlong);
+          light += vec3(1.0, 0.72, 0.32) * starRay * alpha * (i < 2 ? 0.48 : 0.25);
+        }
+        vec2 ellipseOffset = (point - center) / vec2(frameSize.x * 0.47, frameSize.y * 0.38);
+        float ellipseRadius = length(ellipseOffset);
+        float haloRing = exp(-pow((ellipseRadius - 1.0) / 0.035, 2.0));
+        float haloArc = 0.55 + 0.45 * smoothstep(-0.35, 0.75, ellipseOffset.y);
+        light += vec3(0.16, 0.22, 0.34) * haloRing * haloArc * alpha * 0.22;
+      }
+      // Optical ghosts appear along the source-to-center axis.
+      vec2 ghostAxis = center - source;
+      float ghostAxisLength = length(ghostAxis);
+      vec2 ghostDirection = ghostAxisLength > 0.0001 ? ghostAxis / ghostAxisLength : vec2(1.0, 0.0);
+      for (int i = 1; i <= 4; i++) {
+        float t = float(i) * 0.31;
+        vec2 ghostCenter = source + ghostAxis * t;
+        float ghostRadius = shortSide * (0.010 + mod(float(i), 2.0) * 0.009);
+        vec2 ghostRelative = point - ghostCenter;
+        float ghostAspect = mod(float(i), 2.0) < 0.5 ? 1.45 : 0.82;
+        float ghostAlong = dot(ghostRelative, axis) / max(ghostRadius * ghostAspect, 0.0001);
+        float ghostAcross = dot(ghostRelative, vec2(-axis.y, axis.x)) * ghostAspect / max(ghostRadius, 0.0001);
+        float ghostDistance = length(vec2(ghostAlong, ghostAcross));
+        float ghostRing = exp(-pow((ghostDistance - 1.0) / 0.28, 2.0));
+        float ghostFill = exp(-ghostDistance * ghostDistance * 5.0);
+        float redRing = exp(-pow((length(vec2(ghostAlong - 0.055, ghostAcross)) - 1.0) / 0.28, 2.0));
+        float blueRing = exp(-pow((length(vec2(ghostAlong + 0.055, ghostAcross)) - 1.0) / 0.28, 2.0));
+        vec3 ghostTint = flareTint(colorMode, phase + float(i) * 0.19);
+        vec3 ghostColor = ghostTint * ghostRing * 0.12
+          + vec3(ghostTint.r * redRing, ghostTint.g * ghostRing, ghostTint.b * blueRing) * 0.035
+          + mix(ghostTint, vec3(1.0), 0.25) * ghostFill * 0.045;
+        light += ghostColor * alpha * (1.0 - float(i) * 0.12);
+      }
+      // A compact radial fan adds directional atmosphere.
+      for (int i = 0; i < 5; i++) {
+        float side = float(i - 2);
+        float absoluteSide = abs(side);
+        float rayCos = absoluteSide < 0.5 ? 1.0 : absoluteSide < 1.5 ? 0.983844 : 0.935897;
+        float raySin = absoluteSide < 0.5 ? 0.0 : absoluteSide < 1.5 ? 0.17903 : 0.352274;
+        raySin *= side < 0.0 ? -1.0 : 1.0;
+        vec2 rayAxis = vec2(ghostDirection.x * rayCos - ghostDirection.y * raySin,
+          ghostDirection.x * raySin + ghostDirection.y * rayCos);
+        float rayAlong = dot(relative, rayAxis);
+        float rayAcross = abs(dot(relative, vec2(-rayAxis.y, rayAxis.x)));
+        float ray = exp(-rayAcross * rayAcross / max(pow(shortSide * 0.005, 2.0), 0.000001));
+        ray *= smoothstep(0.0, shortSide * 0.025, rayAlong)
+          * (1.0 - smoothstep(diagonal * 0.18, diagonal * 0.46, rayAlong));
+        light += tint * ray * alpha * 0.08;
+      }
+      light = light / (vec3(1.0) + light * 0.42);
+      vec3 highlightHeadroom = clamp(vec3(1.0) - source.rgb, 0.0, 1.0);
+      vec3 result = source.rgb + highlightHeadroom * (vec3(1.0) - exp(-light));
+      gl_FragColor = vec4(mix(source.rgb, result, clamp(uFlashAmount, 0.0, 1.0)), source.a);
+      return;
+    }
+    gl_FragColor = source;
+    return;
+  }
+  if (uPreset > 5.5) {
+    float frameWidth = aspect / min(aspect, 1.0);
+    float frameHeight = 1.0 / min(aspect, 1.0);
+    vec2 frameSize = vec2(frameWidth, frameHeight);
+    vec2 point = vec2(p.x, 1.0 - p.y) * frameSize;
+    float mode = floor(uRaySource.x + 0.5);
+    float speed = clamp(uRaySource.y, 0.2, 2.0);
+    float phase = clamp(uLeakPhaseCycles, 0.0, 0.999999);
+    float intensity = clamp(uLeakIntensity, 0.0, 1.0);
+    float seed = uRayAnimation.x;
+    float colorMode = floor(uRayShape.x + 0.5);
+    float diagonal = length(frameSize);
+    vec2 center = frameSize * 0.5;
+    vec3 light = vec3(0.0);
+    float count = mode > 6.5 ? 8.0 : mode > 4.5 ? 7.0 : 5.0;
+    for (int i = 0; i < 8; i++) {
+      if (float(i) < count) {
+        float index = float(i);
+        float r0 = burstHash(seed, index * 11.1 + 1.0);
+        float r1 = burstHash(seed, index * 17.7 + 2.0);
+        float r2 = burstHash(seed, index * 23.3 + 3.0);
+        float r3 = burstHash(seed, index * 29.9 + 4.0);
+        float start = 0.02 + r0 * 0.12 + index / count * 0.04;
+        float duration = 0.45 + r1 * 0.35;
+        float life = (phase - start) / duration;
+        if (life >= 0.0 && life <= 1.0) {
+          float envelope = smoothstep(0.0, 0.16, life) * (1.0 - smoothstep(0.66, 1.0, life));
+          float motion = smoothstep(0.0, 1.0, clamp(life * (0.62 + speed * 0.40), 0.0, 1.0));
+          float angle = (r0 - 0.5) * 1.05;
+          vec2 origin = vec2(mix(0.12, 0.88, r1) * frameWidth,
+            mix(0.12, 0.88, r2) * frameHeight);
+          float curve = 0.0;
+          if (mode < 0.5) {
+            angle = r0 < 0.5 ? 0.0 : 3.14159265;
+            origin = vec2(r0 < 0.5 ? -0.14 : frameWidth + 0.14, mix(0.08, 0.92, r1) * frameHeight);
+          } else if (mode < 1.5) {
+            angle = r0 < 0.5 ? 1.5707963 : -1.5707963;
+            origin = vec2(mix(0.08, 0.92, r1) * frameWidth,
+              r0 < 0.5 ? -0.14 : frameHeight + 0.14);
+          } else if (mode < 2.5) {
+            angle = (r0 < 0.5 ? 1.0 : -1.0) * (0.58 + r1 * 0.38);
+            origin = vec2(r0 < 0.5 ? -0.12 : frameWidth + 0.12, mix(0.12, 0.88, r2) * frameHeight);
+          } else if (mode < 3.5) {
+            angle = r0 < 0.5 ? 0.0 : 3.14159265;
+            origin = vec2(r0 < 0.5 ? -0.12 : frameWidth + 0.12, mix(0.12, 0.88, r2) * frameHeight);
+            curve = (r1 < 0.5 ? -1.0 : 1.0) * (0.12 + r2 * 0.28);
+          } else if (mode < 4.5) {
+            float edge = floor(r0 * 4.0);
+            origin = edge < 0.5 ? vec2(frameWidth * r1, -0.08)
+              : edge < 1.5 ? vec2(frameWidth + 0.08, frameHeight * r1)
+              : edge < 2.5 ? vec2(frameWidth * r1, frameHeight + 0.08)
+              : vec2(-0.08, frameHeight * r1);
+            angle = atan(center.y - origin.y, center.x - origin.x) + (r2 - 0.5) * 0.48;
+          } else if (mode < 5.5) {
+            angle = mod(index, 4.0) * 0.78539816 + 0.39269908;
+            origin = center;
+          } else if (mode < 6.5) {
+            angle = r0 * 6.2831853;
+          } else {
+            angle = r0 * 6.2831853;
+            curve = (r1 - 0.5) * 0.46;
+          }
+          vec2 direction = vec2(cos(angle), sin(angle));
+          vec2 normal = vec2(-direction.y, direction.x);
+          float trailLength = diagonal * (0.13 + r3 * 0.24) * (0.55 + intensity * 0.65);
+          float streakLength = diagonal * (0.035 + r2 * 0.13);
+          vec2 head = origin + direction * (motion * diagonal * (mode > 4.5 && mode < 5.5 ? 0.75 : 1.15));
+          vec2 relative = point - head;
+          float along = dot(relative, direction);
+          float across = dot(relative, normal);
+          float bend = curve * diagonal * sin(clamp(-along / max(trailLength, 0.001), 0.0, 1.0) * 3.14159265);
+          float distanceFromPath = abs(across - bend);
+          float width = diagonal * (0.0016 + burstHash(seed, index * 31.3 + 5.0) * 0.0048)
+            * (0.58 + intensity * 0.9) * (mode > 6.5 ? 0.82 : 1.0);
+          float tailProfile = exp(-max(-along, 0.0) / max(trailLength * 0.34, 0.001));
+          float headProfile = exp(-pow(max(along, 0.0) / max(streakLength * 0.42, 0.001), 2.0));
+          float lengthProfile = along < 0.0 ? tailProfile : headProfile;
+          float filament = exp(-distanceFromPath * distanceFromPath / max(width * width * 1.4, 0.000001));
+          float halo = exp(-distanceFromPath * distanceFromPath / max(width * width * 30.0, 0.000001));
+          float core = exp(-dot(relative, relative) / max(width * width * 5.0, 0.000001));
+          float flicker = 0.92 + 0.08 * sin(phase * 6.2831853 + index * 2.1 + r3 * 6.0);
+          float amount = envelope * intensity * (0.72 + r2 * 0.38) * flicker;
+          vec3 tint = burstTint(colorMode, seed + index * 0.071, clamp(-along / max(trailLength, 0.001), 0.0, 1.0));
+          light += tint * (filament * lengthProfile * amount * 0.82 + halo * lengthProfile * amount * 0.24);
+          light += mix(tint, vec3(1.0), 0.52) * core * amount * 1.55;
+        }
+      }
+    }
+    light = clamp(light, 0.0, 1.0);
+    vec3 result = min(source.rgb + light, vec3(1.0));
+    gl_FragColor = vec4(mix(source.rgb, result, clamp(uFlashAmount, 0.0, 1.0)), source.a);
+    return;
+  }
+  if (uPreset > 4.5 && uPreset < 5.5) {
     float shortSide = min(aspect, 1.0);
     float frameWidth = aspect / shortSide;
     float frameHeight = 1.0 / shortSide;
@@ -127,6 +393,9 @@ void main() {
         float filament = 1.0 - smoothstep(width * mix(0.35, 1.0, softness),
           width * mix(1.15, 2.5, softness), distancePath);
         float tailFade = exp(-travel / max(trailLength, 0.001) * decay);
+        float spatialFade = pow(max(sin(alongRaw * 3.14159265), 0.0), 0.55);
+        float bodyStrength = edgeFade * spatialFade
+          * (0.62 + 0.38 * withinTrail * tailFade);
         float glowRadius = max(uLeakPosition / 100.0 / shortSide, width * 2.0);
         float halo = exp(-distancePath * distancePath /
           max(glowRadius * glowRadius, width * width * 32.0));
@@ -135,6 +404,7 @@ void main() {
             * turbulence * 0.32) + waveOffset;
         float headDistance = length(vec2((alongRaw - waveHead) * axisLength, across - headY));
         float core = exp(-headDistance * headDistance / max(width * width * 2.5, 0.00001));
+        float coreFilament = 1.0 - smoothstep(width * 0.08, width * 0.5, distancePath);
         float intensity = clamp(uLeakIntensity * uLeakSpread * pulse, 0.0, 1.0);
         float glowLevel = intensity;
         float gradientMode = uRayQuality.w;
@@ -146,12 +416,14 @@ void main() {
             0.5 + 0.5 * sin(alongRaw * frequency * 6.2831853 + 2.094),
             0.5 + 0.5 * sin(alongRaw * frequency * 6.2831853 + 4.188));
         }
-        light += trailTint * (filament * withinTrail * tailFade * edgeFade * glowLevel * 0.9
-          + halo * withinTrail * tailFade * edgeFade * glowLevel * 0.28);
-        light += coreTint * (core * intensity * edgeFade * 1.7 + filament * withinTrail * tailFade
-          * edgeFade * intensity * 0.18);
-        alpha = max(alpha, clamp((filament * withinTrail * tailFade * glowLevel
-          + core * intensity) * edgeFade, 0.0, 1.0));
+        light += trailTint * (filament * bodyStrength * glowLevel * 0.72
+          + halo * bodyStrength * glowLevel * 0.24);
+        light += mix(coreTint, vec3(1.0), 0.64)
+          * coreFilament * bodyStrength * intensity * 0.82;
+        light += coreTint * core * intensity * edgeFade * 0.46;
+        alpha = max(alpha, clamp((filament * bodyStrength * glowLevel
+          + coreFilament * bodyStrength * intensity * 0.64
+          + core * intensity * edgeFade * 0.32), 0.0, 1.0));
       }
     }
     light = clamp(light, 0.0, 1.0);
