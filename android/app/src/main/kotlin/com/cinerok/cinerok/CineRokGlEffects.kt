@@ -186,7 +186,7 @@ internal class CineRokLightEffect(
             fallbackEffectName = "Light",
             effectRevision = { effectData.get().hashCode() },
             onFallbackError = { error ->
-                onRenderWarning("Light preview renderer failed: ${error.message ?: error.javaClass.simpleName}")
+                onRenderWarning("Light preview renderer failed: ${lightErrorDetails(error)}")
             },
             onFallbackRecovered = onRenderRecovered,
         ) { program, presentationTimeUs, width, height ->
@@ -521,7 +521,7 @@ internal class CineRokLightEffect(
             error,
         )
         runCatching {
-            onRenderWarning("Light preview renderer could not initialize: ${error.message ?: error.javaClass.simpleName}")
+            onRenderWarning("Light preview renderer could not initialize: ${lightErrorDetails(error)}")
         }
         identityLight.toGlShaderProgram(context, useHdr)
     } catch (error: RuntimeException) {
@@ -531,7 +531,7 @@ internal class CineRokLightEffect(
             error,
         )
         runCatching {
-            onRenderWarning("Light preview renderer could not initialize: ${error.message ?: error.javaClass.simpleName}")
+            onRenderWarning("Light preview renderer could not initialize: ${lightErrorDetails(error)}")
         }
         identityLight.toGlShaderProgram(context, useHdr)
     } catch (error: GlUtil.GlException) {
@@ -541,7 +541,7 @@ internal class CineRokLightEffect(
             error,
         )
         runCatching {
-            onRenderWarning("Light preview renderer could not initialize: ${error.message ?: error.javaClass.simpleName}")
+            onRenderWarning("Light preview renderer could not initialize: ${lightErrorDetails(error)}")
         }
         identityLight.toGlShaderProgram(context, useHdr)
     }
@@ -559,6 +559,15 @@ internal class CineRokLightEffect(
                 )
         }
     }
+}
+
+private fun lightErrorDetails(error: Throwable): String {
+    val details = generateSequence(error as Throwable?) { it.cause }
+        .mapNotNull { cause ->
+            cause.localizedMessage?.trim()?.takeIf { it.isNotEmpty() && it != "@UNSET" }
+        }
+        .lastOrNull()
+    return (details ?: error.javaClass.simpleName).take(180)
 }
 
 private fun smoothFlash(value: Float): Float {
