@@ -174,6 +174,8 @@ internal class CineRokRgbSplitEffect(
 internal class CineRokLightEffect(
     private val effectData: AtomicReference<Map<*, *>>,
     private val timeAt: (Map<*, *>, Long) -> Long,
+    private val onRenderWarning: (String) -> Unit = {},
+    private val onRenderRecovered: () -> Unit = {},
 ) : GlEffect {
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = try {
         CineRokShaderProgram(
@@ -182,6 +184,11 @@ internal class CineRokLightEffect(
             R.raw.cinerok_light_es2,
             fallbackFragmentShaderId = R.raw.cinerok_passthrough_es2,
             fallbackEffectName = "Light",
+            effectRevision = { effectData.get().hashCode() },
+            onFallbackError = { error ->
+                onRenderWarning("Light preview renderer failed: ${error.message ?: error.javaClass.simpleName}")
+            },
+            onFallbackRecovered = onRenderRecovered,
         ) { program, presentationTimeUs, width, height ->
             val data = effectData.get()
             val parameters = data["parameters"] as? Map<*, *> ?: emptyMap<Any, Any>()
@@ -513,6 +520,9 @@ internal class CineRokLightEffect(
             "Light shader initialization failed; using original video frames",
             error,
         )
+        runCatching {
+            onRenderWarning("Light preview renderer could not initialize: ${error.message ?: error.javaClass.simpleName}")
+        }
         identityLight.toGlShaderProgram(context, useHdr)
     } catch (error: RuntimeException) {
         Log.e(
@@ -520,6 +530,9 @@ internal class CineRokLightEffect(
             "Light setup failed; using original video frames",
             error,
         )
+        runCatching {
+            onRenderWarning("Light preview renderer could not initialize: ${error.message ?: error.javaClass.simpleName}")
+        }
         identityLight.toGlShaderProgram(context, useHdr)
     } catch (error: GlUtil.GlException) {
         Log.e(
@@ -527,6 +540,9 @@ internal class CineRokLightEffect(
             "Light GL setup failed; using original video frames",
             error,
         )
+        runCatching {
+            onRenderWarning("Light preview renderer could not initialize: ${error.message ?: error.javaClass.simpleName}")
+        }
         identityLight.toGlShaderProgram(context, useHdr)
     }
 

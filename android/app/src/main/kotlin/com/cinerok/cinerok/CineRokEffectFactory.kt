@@ -32,6 +32,8 @@ internal object CineRokEffectFactory {
         strictMotionBlurRendering: Boolean = false,
         onLensRenderWarning: (String) -> Unit = {},
         onLensRenderRecovered: () -> Unit = {},
+        onLightRenderWarning: (String) -> Unit = {},
+        onLightRenderRecovered: () -> Unit = {},
         onMotionBlurRenderWarning: (String) -> Unit = {},
         onMotionBlurRenderRecovered: () -> Unit = {},
     ): List<Effect> {
@@ -242,6 +244,8 @@ internal object CineRokEffectFactory {
                         CineRokLightEffect(
                             effectData = effectState,
                             timeAt = ::effectLocalTimeUs,
+                            onRenderWarning = onLightRenderWarning,
+                            onRenderRecovered = onLightRenderRecovered,
                         ),
                     )
                 }

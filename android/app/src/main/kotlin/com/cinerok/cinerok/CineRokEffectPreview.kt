@@ -263,6 +263,18 @@ private class CineRokEffectPreviewPlatformView(
                         channel.invokeMethod("effectRenderWarning", null)
                     }
                 },
+                onLightRenderWarning = { warning ->
+                    playerView.post {
+                        previewWarning = warning
+                        channel.invokeMethod("effectRenderWarning", warning)
+                    }
+                },
+                onLightRenderRecovered = {
+                    playerView.post {
+                        previewWarning = null
+                        channel.invokeMethod("effectRenderWarning", null)
+                    }
+                },
                 onMotionBlurRenderWarning = { warning ->
                     playerView.post {
                         previewWarning = warning
