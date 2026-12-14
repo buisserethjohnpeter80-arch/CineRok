@@ -112,29 +112,29 @@ void main() {
     float seed = uRayShape.y;
     float opticalStyle = floor(uRayQuality.w + 0.5);
     float envelope = pow(max(sin(phase * 3.14159265), 0.0), 0.65);
-    vec2 source = center;
+    vec2 flareSource = center;
     float streakAngle = 0.0;
     if (mode < 0.5) {
-      source = vec2(mix(-0.12, 1.12, eased) * frameSize.x, frameSize.y * 0.42);
+      flareSource = vec2(mix(-0.12, 1.12, eased) * frameSize.x, frameSize.y * 0.42);
     } else if (mode < 1.5) {
-      source = vec2(frameSize.x * 0.55, mix(1.12, -0.12, eased) * frameSize.y);
+      flareSource = vec2(frameSize.x * 0.55, mix(1.12, -0.12, eased) * frameSize.y);
     } else if (mode < 2.5) {
-      source = vec2(mix(-0.10, 1.10, eased) * frameSize.x,
+      flareSource = vec2(mix(-0.10, 1.10, eased) * frameSize.x,
         mix(1.08, -0.08, eased) * frameSize.y);
       streakAngle = -0.7853982;
     } else if (mode < 3.5) {
       float edge = floor(seed * 4.0);
-      source = edge < 0.5 ? vec2(mix(-0.08, 0.58, eased) * frameSize.x, frameSize.y * 0.24)
+      flareSource = edge < 0.5 ? vec2(mix(-0.08, 0.58, eased) * frameSize.x, frameSize.y * 0.24)
         : edge < 1.5 ? vec2(mix(1.08, 0.42, eased) * frameSize.x, frameSize.y * 0.76)
         : edge < 2.5 ? vec2(frameSize.x * 0.76, mix(-0.08, 0.58, eased) * frameSize.y)
         : vec2(frameSize.x * 0.24, mix(1.08, 0.42, eased) * frameSize.y);
       // Keep the anamorphic streak aligned to the lens even when the source enters vertically.
     } else if (mode < 4.5) {
-      source = vec2(frameSize.x * 0.52, frameSize.y * 0.45);
+      flareSource = vec2(frameSize.x * 0.52, frameSize.y * 0.45);
       envelope = 0.55 + 0.45 * (0.5 + 0.5 * sin(phase * 6.2831853));
-      if (opticalStyle > 0.5) source = vec2(frameSize.x * 0.27, frameSize.y * 0.57);
+      if (opticalStyle > 0.5) flareSource = vec2(frameSize.x * 0.27, frameSize.y * 0.57);
     } else {
-      source = center + vec2(
+      flareSource = center + vec2(
         frameSize.x * 0.36 * sin(phase * 6.2831853),
         frameSize.y * 0.28 * sin(phase * 12.5663706 + 0.6));
       streakAngle = 0.08 * sin(phase * 6.2831853);
@@ -143,7 +143,7 @@ void main() {
     if (alpha > 0.002) {
       vec3 tint = opticalStyle > 0.5 ? vec3(0.15, 0.67, 1.0) : flareTint(colorMode, phase);
       vec2 axis = vec2(cos(streakAngle), sin(streakAngle));
-      vec2 relative = point - source;
+      vec2 relative = point - flareSource;
       float radialDistance = length(relative);
       float diagonal = length(frameSize);
       float coreRadius = shortSide * (0.012 + intensity * 0.012);
@@ -163,7 +163,7 @@ void main() {
         float lineFade = 1.0 - smoothstep(diagonal * 0.30, diagonal * 0.72, abs(along));
         light += vec3(0.10, 0.62, 1.0) * cyanLine * lineFade * alpha * 0.34;
         light += vec3(0.36, 0.18, 0.82) * violetLine * lineFade * alpha * 0.17;
-        vec2 secondary = source + vec2(0.0, -frameSize.y * 0.30);
+        vec2 secondary = flareSource + vec2(0.0, -frameSize.y * 0.30);
         vec2 starRelative = point - secondary;
         float starDistance = length(starRelative);
         float starRadius = shortSide * 0.006;
@@ -189,12 +189,12 @@ void main() {
         light += vec3(0.16, 0.22, 0.34) * haloRing * haloArc * alpha * 0.22;
       }
       // Optical ghosts appear along the source-to-center axis.
-      vec2 ghostAxis = center - source;
+      vec2 ghostAxis = center - flareSource;
       float ghostAxisLength = length(ghostAxis);
       vec2 ghostDirection = ghostAxisLength > 0.0001 ? ghostAxis / ghostAxisLength : vec2(1.0, 0.0);
       for (int i = 1; i <= 4; i++) {
         float t = float(i) * 0.31;
-        vec2 ghostCenter = source + ghostAxis * t;
+        vec2 ghostCenter = flareSource + ghostAxis * t;
         float ghostRadius = shortSide * (0.010 + mod(float(i), 2.0) * 0.009);
         vec2 ghostRelative = point - ghostCenter;
         float ghostAspect = mod(float(i), 2.0) < 0.5 ? 1.45 : 0.82;
