@@ -2253,7 +2253,11 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       return;
     }
     const minimumEffectDurationUs = 100000;
-    const defaultEffectDurationUs = 1500000;
+    const defaultEffectDurationUs = 600000;
+    if (previewClip.timelineDurationUs < minimumEffectDurationUs) {
+      _showActionMessage('This video clip is too short for an effect.');
+      return;
+    }
     final effectStartUs = timelineUs
         .clamp(
           previewClip.timelineStartUs,
@@ -5052,7 +5056,7 @@ class _TimelineAreaState extends State<_TimelineArea> {
         right: fromLeft ? null : 0,
         top: 0,
         bottom: 0,
-        width: 18,
+        width: 14,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onHorizontalDragStart: (details) =>

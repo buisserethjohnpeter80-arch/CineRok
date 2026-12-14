@@ -42,6 +42,14 @@ vec3 orbitGlowTint(float colorIndex) {
   return vec3(1.0, 0.12, 0.62);
 }
 
+vec3 waveTint(float colorIndex) {
+  if (colorIndex < 0.5) return vec3(0.10, 0.78, 1.0);
+  if (colorIndex < 1.5) return vec3(1.0);
+  if (colorIndex < 2.5) return vec3(1.0, 0.62, 0.12);
+  if (colorIndex < 3.5) return vec3(0.18, 0.38, 1.0);
+  return vec3(1.0, 0.12, 0.62);
+}
+
 void main() {
   vec4 source = texture2D(uTexSampler, vTexSamplingCoord);
   if (uPreset < 0.5) {
@@ -55,7 +63,105 @@ void main() {
   float aspect = max(uFrameAspect, 0.0001);
   vec2 p = vTexSamplingCoord;
   vec2 normalized = p * vec2(aspect / min(aspect, 1.0), 1.0 / min(aspect, 1.0));
-  if (uPreset > 3.5) {
+  if (uPreset > 4.5) {
+    float shortSide = min(aspect, 1.0);
+    float frameWidth = aspect / shortSide;
+    float frameHeight = 1.0 / shortSide;
+    vec2 frameSize = vec2(frameWidth, frameHeight);
+    vec2 point = vec2(p.x, 1.0 - p.y) * frameSize;
+    vec2 center = uRaySource.xy / 100.0 * frameSize;
+    float angle = uRayShape.w * 0.0174532925;
+    vec2 axis = vec2(cos(angle), sin(angle));
+    vec2 normal = vec2(-axis.y, axis.x);
+    vec2 relative = point - center;
+    float axisLength = max(frameWidth, frameHeight) * uRayShape.x / 100.0;
+    float alongRaw = dot(relative, axis) / max(axisLength, 0.001) + 0.5;
+    float across = dot(relative, normal);
+    float waveCount = clamp(floor(uRayShape.y + 0.5), 1.0, 5.0);
+    float frequency = clamp(floor(uRaySource.w + 0.5), 1.0, 8.0);
+    float amplitude = uRaySource.z / 100.0 / shortSide;
+    float spacing = uRayShape.z / 100.0 / shortSide;
+    float phaseCycles = uLeakPhaseCycles;
+    float phase = phaseCycles * 6.2831853;
+    float direction = uRayAnimation.y;
+    float loopMode = uRayAnimation.z;
+    float phaseOffset = phaseCycles;
+    float headProgress = loopMode < 0.5
+      ? fract(direction < 0.0 ? 1.0 - phaseOffset : phaseOffset)
+      : loopMode < 1.5
+      ? (direction < 0.0
+          ? 1.0 - (0.5 - 0.5 * cos(phaseOffset * 6.2831853))
+          : 0.5 - 0.5 * cos(phaseOffset * 6.2831853))
+      : fract(uRayAnimation.x);
+    float travelDirection = loopMode > 0.5 && loopMode < 1.5 && phaseCycles > 0.5
+      ? -direction : direction;
+    float turbulence = clamp(uLeakMovement, 0.0, 1.0);
+    float softness = clamp(uLeakSoftness, 0.0, 1.0);
+    float trailLength = clamp(uRayQuality.x / 100.0, 0.05, 0.9);
+    float decay = mix(0.35, 4.0, clamp(uRayQuality.y / 100.0, 0.0, 1.0));
+    float thickness = max(0.001, uRayQuality.z / 100.0 / shortSide);
+    float pulse = 1.0 + clamp(uLeakWidth, 0.0, 1.0) * sin(phase);
+    vec3 coreTint = waveTint(uLeakColor);
+    vec3 glowTint = waveTint(uRayAnimation.w);
+    vec3 light = vec3(0.0);
+    float alpha = 0.0;
+    for (int i = 0; i < 5; i++) {
+      if (float(i) < waveCount && alongRaw >= 0.0 && alongRaw <= 1.0) {
+        float waveHead = fract(headProgress + float(i) / waveCount);
+        float independentPhase = float(i) * 6.2831853 / waveCount;
+        float wavePhase = 6.2831853 * frequency * alongRaw;
+        float localWavePhase = wavePhase + independentPhase
+          + sin(phase + alongRaw * 6.2831853 * frequency * 2.0 + float(i))
+            * turbulence * 0.32;
+        float waveOffset = (float(i) - (waveCount - 1.0) * 0.5) * spacing;
+        float pathY = amplitude * sin(localWavePhase) + waveOffset;
+        float distancePath = abs(across - pathY);
+        float travel = travelDirection < 0.0
+          ? mod(alongRaw - waveHead + 1.0, 1.0)
+          : mod(waveHead - alongRaw + 1.0, 1.0);
+        float withinTrail = 1.0 - smoothstep(trailLength * 0.94, trailLength, travel);
+        float edgeFade = smoothstep(0.0, 0.035, alongRaw)
+          * (1.0 - smoothstep(0.965, 1.0, alongRaw));
+        float thicknessFade = mix(1.25, 0.48, clamp(travel / max(trailLength, 0.001), 0.0, 1.0));
+        float width = thickness * thicknessFade;
+        float filament = 1.0 - smoothstep(width * mix(0.35, 1.0, softness),
+          width * mix(1.15, 2.5, softness), distancePath);
+        float tailFade = exp(-travel / max(trailLength, 0.001) * decay);
+        float glowRadius = max(uLeakPosition / 100.0 / shortSide, width * 2.0);
+        float halo = exp(-distancePath * distancePath /
+          max(glowRadius * glowRadius, width * width * 32.0));
+        float headY = amplitude * sin(6.2831853 * frequency * waveHead
+          + independentPhase + sin(phase + waveHead * 6.2831853 * frequency * 2.0 + float(i))
+            * turbulence * 0.32) + waveOffset;
+        float headDistance = length(vec2((alongRaw - waveHead) * axisLength, across - headY));
+        float core = exp(-headDistance * headDistance / max(width * width * 2.5, 0.00001));
+        float intensity = clamp(uLeakIntensity * uLeakSpread * pulse, 0.0, 1.0);
+        float glowLevel = intensity;
+        float gradientMode = uRayQuality.w;
+        vec3 trailTint = mix(glowTint, coreTint, 0.42);
+        if (gradientMode > 0.5 && gradientMode < 1.5) {
+          trailTint = mix(glowTint, coreTint, clamp(travel / max(trailLength, 0.001), 0.0, 1.0));
+        } else if (gradientMode > 1.5) {
+          trailTint = vec3(0.5 + 0.5 * sin(alongRaw * frequency * 6.2831853),
+            0.5 + 0.5 * sin(alongRaw * frequency * 6.2831853 + 2.094),
+            0.5 + 0.5 * sin(alongRaw * frequency * 6.2831853 + 4.188));
+        }
+        light += trailTint * (filament * withinTrail * tailFade * edgeFade * glowLevel * 0.9
+          + halo * withinTrail * tailFade * edgeFade * glowLevel * 0.28);
+        light += coreTint * (core * intensity * edgeFade * 1.7 + filament * withinTrail * tailFade
+          * edgeFade * intensity * 0.18);
+        alpha = max(alpha, clamp((filament * withinTrail * tailFade * glowLevel
+          + core * intensity) * edgeFade, 0.0, 1.0));
+      }
+    }
+    light = clamp(light, 0.0, 1.0);
+    vec3 result = uLeakDirection < 0.5 ? mix(source.rgb, light, alpha)
+      : uLeakDirection < 1.5 ? min(source.rgb + light, vec3(1.0))
+      : vec3(1.0) - (vec3(1.0) - source.rgb) * (vec3(1.0) - light);
+    gl_FragColor = vec4(mix(source.rgb, result, clamp(uFlashAmount, 0.0, 1.0)), source.a);
+    return;
+  }
+  if (uPreset > 3.5 && uPreset < 4.5) {
     float shortSide = min(aspect, 1.0);
     float frameWidth = aspect / shortSide;
     float frameHeight = 1.0 / shortSide;

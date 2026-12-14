@@ -38,7 +38,10 @@ class EffectMaskEditorController extends ChangeNotifier {
       point.dx.clamp(0.0, 1.0).toDouble(),
       point.dy.clamp(0.0, 1.0).toDouble(),
     );
-    _currentStroke ??= <Offset>[];
+    if (_currentStroke == null) {
+      _currentStroke = <Offset>[];
+      selectionStrokes.add(_currentStroke!);
+    }
     if (_currentStroke!.isNotEmpty &&
         (_currentStroke!.last - normalized).distance < 0.002) {
       return;

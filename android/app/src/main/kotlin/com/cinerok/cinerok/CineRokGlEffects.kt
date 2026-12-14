@@ -214,7 +214,7 @@ internal class CineRokLightEffect(
             val intensity = parameter("intensity", 90f, 0f, 100f) / 100f
             val rawMix = (data["mix"] as? Number)?.toFloat() ?: 1f
             val mix = if (rawMix.isFinite()) rawMix.coerceIn(0f, 1f) else 1f
-            val preset = parameter("preset", 0f, 0f, 4f).roundToInt()
+            val preset = parameter("preset", 0f, 0f, 5f).roundToInt()
             program.setFloatUniform(
                 "uPreset", preset.toFloat(),
             )
@@ -262,7 +262,7 @@ internal class CineRokLightEffect(
                 else -> floatArrayOf(1f, 0f)
             }
             val sweepDurationUs =
-                (parameter("sweepDurationMs", 1200f, 200f, 5000f) * 1000f).toLong()
+                (parameter("sweepDurationMs", 600f, 200f, 5000f) * 1000f).toLong()
                     .coerceAtLeast(1L)
             val sweepStartUs = (parameter("sweepStartSeconds", 0f, 0f, 30f) * 1_000_000f).toLong()
             val sweepProgress = (localTimeUs - sweepStartUs).toFloat() / sweepDurationUs.toFloat()
@@ -369,6 +369,48 @@ internal class CineRokLightEffect(
                     parameter("orbitTrailThickness", 0.6f, 0.1f, 3f),
                     parameter("orbitTrailDecay", 65f, 0f, 100f),
                     parameter("orbitGlowIntensity", 62f, 0f, 100f),
+                ))
+            }
+            if (preset == 5) {
+                val waveSpeed = parameter("waveSpeed", 0.35f, 0.05f, 1.5f)
+                val timeSeconds = localTimeUs / 1_000_000f
+                val phaseCycles = (timeSeconds * waveSpeed +
+                    parameter("wavePhaseOffset", 0f, 0f, 360f) / 360f) % 1f
+                val selectedBlend = parameter("waveBlendMode", 2f, 0f, 2f).roundToInt()
+                val shaderBlend = selectedBlend.toFloat()
+                program.setFloatUniform("uFlashAmount", mix)
+                program.setFloatUniform("uLeakPosition", parameter("waveGlowRadius", 2.4f, 0.2f, 8f))
+                program.setFloatUniform("uLeakColor", parameter("waveCoreColor", 0f, 0f, 4f).roundToInt().toFloat())
+                program.setFloatUniform("uLeakIntensity", parameter("waveIntensity", 90f, 0f, 100f) / 100f)
+                program.setFloatUniform("uLeakSpread", parameter("waveOpacity", 88f, 0f, 100f) / 100f)
+                program.setFloatUniform("uLeakWidth", parameter("wavePulse", 18f, 0f, 100f) / 100f)
+                program.setFloatUniform("uLeakMovement", parameter("waveTurbulence", 8f, 0f, 100f) / 100f)
+                program.setFloatUniform("uLeakSoftness", parameter("waveSoftness", 70f, 0f, 100f) / 100f)
+                program.setFloatUniform("uLeakPhaseCycles", phaseCycles)
+                program.setFloatUniform("uLeakDirection", shaderBlend)
+                program.setFloatsUniform("uRaySource", floatArrayOf(
+                    parameter("wavePositionX", 50f, 0f, 100f),
+                    parameter("wavePositionY", 50f, 0f, 100f),
+                    parameter("waveAmplitude", 18f, 2f, 40f),
+                    parameter("waveFrequency", 2f, 1f, 8f).roundToInt().toFloat(),
+                ))
+                program.setFloatsUniform("uRayShape", floatArrayOf(
+                    parameter("waveLength", 90f, 20f, 120f),
+                    parameter("waveCount", 2f, 1f, 5f).roundToInt().toFloat(),
+                    parameter("waveSpacing", 5f, 0f, 20f),
+                    parameter("waveRotation", 0f, -180f, 180f),
+                ))
+                program.setFloatsUniform("uRayAnimation", floatArrayOf(
+                    parameter("wavePhaseOffset", 0f, 0f, 360f) / 360f,
+                    if (parameter("waveDirection", 0f, 0f, 1f) < 0.5f) 1f else -1f,
+                    parameter("waveLoopMode", 0f, 0f, 2f).roundToInt().toFloat(),
+                    parameter("waveGlowColor", 0f, 0f, 4f).roundToInt().toFloat(),
+                ))
+                program.setFloatsUniform("uRayQuality", floatArrayOf(
+                    parameter("waveTrailLength", 32f, 5f, 90f),
+                    parameter("waveTrailDecay", 62f, 0f, 100f),
+                    parameter("waveThickness", 0.65f, 0.1f, 3f),
+                    parameter("waveColorGradient", 0f, 0f, 2f).roundToInt().toFloat(),
                 ))
             }
         }

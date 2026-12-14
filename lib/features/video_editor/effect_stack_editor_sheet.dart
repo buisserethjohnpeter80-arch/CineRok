@@ -585,6 +585,7 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
     final isRays = preset == 2;
     final isSweep = preset == 3;
     final isOrbit = preset == 4;
+    final isWave = preset == 5;
     final isCustomRayDirection =
         (effect.parameters['rayDirectionPreset'] ?? 0).round() == 6;
     return ListView(
@@ -606,6 +607,8 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
                     ? Icons.auto_awesome
                     : isOrbit
                     ? Icons.motion_photos_on_outlined
+                    : isWave
+                    ? Icons.waves_outlined
                     : isLeak
                     ? Icons.wb_sunny_outlined
                     : Icons.flash_on,
@@ -624,6 +627,8 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
                           ? 'Light Sweep'
                           : isOrbit
                           ? 'Orbit Loop'
+                          : isWave
+                          ? 'Wave Loop'
                           : isLeak
                           ? 'Light Leak'
                           : 'White Flash',
@@ -639,6 +644,8 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
                           ? 'A moving band of light glides across the image.'
                           : isOrbit
                           ? 'A rotating elliptical light trail with a luminous core and fading tail.'
+                          : isWave
+                          ? 'A flowing sinusoidal light trail with a glowing head and fading tail.'
                           : 'A timed white pulse with a smooth fade.',
                       style: const TextStyle(
                         color: AppColors.secondaryText,
@@ -671,12 +678,12 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
             ),
           ),
         ],
-        if (isOrbit) ...[
+        if (isOrbit || isWave) ...[
           Row(
             children: [
               Expanded(
                 child: OutlinedButton.icon(
-                  onPressed: () => _saveOrbitPreset(effect),
+                  onPressed: () => _saveLightPreset(effect),
                   icon: const Icon(Icons.bookmark_add_outlined),
                   label: const Text('Save Preset'),
                 ),
@@ -684,7 +691,7 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
               const SizedBox(width: 8),
               Expanded(
                 child: OutlinedButton.icon(
-                  onPressed: () => _showOrbitPresets(effect),
+                  onPressed: () => _showLightPresets(effect),
                   icon: const Icon(Icons.collections_bookmark_outlined),
                   label: const Text('My Presets'),
                 ),
@@ -703,14 +710,17 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
                           parameter.key != 'raySourceY'))) ||
               (isSweep && parameter.key.startsWith('sweep')) ||
               (isOrbit && parameter.key.startsWith('orbit')) ||
+              (isWave && parameter.key.startsWith('wave')) ||
               (!isLeak &&
                   !isRays &&
                   !isSweep &&
                   !isOrbit &&
+                  !isWave &&
                   !parameter.key.startsWith('leak') &&
                   !parameter.key.startsWith('ray') &&
                   !parameter.key.startsWith('sweep') &&
-                  !parameter.key.startsWith('orbit')))
+                  !parameter.key.startsWith('orbit') &&
+                  !parameter.key.startsWith('wave')))
             _parameterControl(effect, parameter),
         _slider(
           title: 'Mix',
@@ -726,12 +736,12 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
     );
   }
 
-  Future<void> _saveOrbitPreset(CineRokEffectInstance effect) async {
+  Future<void> _saveLightPreset(CineRokEffectInstance effect) async {
     final controller = TextEditingController();
     final name = await showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Save Orbit Loop preset'),
+        title: const Text('Save Light preset'),
         content: TextField(
           controller: controller,
           autofocus: true,
@@ -777,11 +787,11 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
     }
   }
 
-  Future<void> _showOrbitPresets(CineRokEffectInstance effect) async {
+  Future<void> _showLightPresets(CineRokEffectInstance effect) async {
     final selected = await showDialog<Map<String, Object?>>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('My Orbit Loop presets'),
+        title: const Text('My Light presets'),
         content: SizedBox(
           width: 360,
           child: FutureBuilder<List<Map<String, Object?>>>(
@@ -798,7 +808,7 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
                 itemBuilder: (context, index) {
                   final preset = presets[index];
                   return ListTile(
-                    title: Text(preset['name'] as String? ?? 'Orbit Loop'),
+                    title: Text(preset['name'] as String? ?? 'Light preset'),
                     onTap: () => Navigator.pop(dialogContext, preset),
                     trailing: IconButton(
                       tooltip: 'Delete preset',
@@ -807,7 +817,7 @@ class _EffectStackEditorSheetState extends State<EffectStackEditorSheet> {
                         await _userEffectPresets.delete(preset['id'] as String);
                         if (dialogContext.mounted) {
                           Navigator.pop(dialogContext);
-                          await _showOrbitPresets(effect);
+                          await _showLightPresets(effect);
                         }
                       },
                     ),

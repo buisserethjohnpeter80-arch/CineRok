@@ -713,6 +713,110 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
       return vec4(mix(base.rgb, result, clamp(mixAmount, 0.0, 1.0)), base.a);
     }
     """)
+  private static let waveLoopKernel = CIKernel(source: """
+    kernel vec4 cinerokWaveLoop(sampler source, vec4 waveSource, vec4 waveShape,
+        vec4 waveAnimation, vec4 waveQuality, vec4 waveLight, float mixAmount,
+        float timeSeconds, float speed, float phaseOffset, float pulseAmount,
+        float blendMode, float originX, float originY, float imageWidth, float imageHeight) {
+      vec2 p = destCoord();
+      vec2 uv = (p - vec2(originX, originY)) / vec2(imageWidth, imageHeight);
+      vec4 base = sample(source, samplerTransform(source, p));
+      float aspect = max(imageWidth / max(imageHeight, 1.0), 0.0001);
+      float shortSide = min(aspect, 1.0);
+      vec2 frameSize = vec2(aspect / shortSide, 1.0 / shortSide);
+      vec2 point = vec2(uv.x, 1.0 - uv.y) * frameSize;
+      vec2 center = waveSource.xy / 100.0 * frameSize;
+      float angle = waveShape.w * 0.0174532925;
+      vec2 axis = vec2(cos(angle), sin(angle));
+      vec2 normal = vec2(-axis.y, axis.x);
+      vec2 relative = point - center;
+      float axisLength = max(frameSize.x, frameSize.y) * waveShape.x / 100.0;
+      float along = dot(relative, axis) / max(axisLength, 0.001) + 0.5;
+      float across = dot(relative, normal);
+      float count = clamp(floor(waveShape.y + 0.5), 1.0, 5.0);
+      float frequency = clamp(floor(waveSource.w + 0.5), 1.0, 8.0);
+      float amplitude = waveSource.z / 100.0 / shortSide;
+      float spacing = waveShape.z / 100.0 / shortSide;
+      float phase = fract(timeSeconds * speed + phaseOffset / 360.0);
+      float phaseRadians = phase * 6.2831853;
+      float direction = waveAnimation.x;
+      float loopMode = waveAnimation.y;
+      float head = loopMode < 0.5
+          ? mod(direction < 0.0 ? 1.0 - phase : phase, 1.0)
+          : loopMode < 1.5
+          ? (direction < 0.0 ? 1.0 - (0.5 - 0.5 * cos(phaseRadians))
+              : 0.5 - 0.5 * cos(phaseRadians))
+          : mod(phaseOffset / 360.0, 1.0);
+      float travelDirection = loopMode > 0.5 && loopMode < 1.5 && phase > 0.5
+          ? -direction : direction;
+      float trailLength = clamp(waveQuality.x / 100.0, 0.05, 0.9);
+      float decay = mix(0.35, 4.0, clamp(waveQuality.y / 100.0, 0.0, 1.0));
+      float thickness = max(0.001, waveQuality.z / 100.0 / shortSide);
+      float turbulence = fract(waveQuality.w) * 100.0;
+      float gradientMode = floor(waveQuality.w + 0.001);
+      float softness = clamp(waveLight.w, 0.0, 1.0);
+      float pulse = 1.0 + clamp(pulseAmount, 0.0, 1.0) * sin(phaseRadians);
+      vec3 coreTint = vec3(0.10, 0.78, 1.0);
+      float coreColorIndex = waveAnimation.z;
+      if (coreColorIndex >= 0.5 && coreColorIndex < 1.5) coreTint = vec3(1.0);
+      else if (coreColorIndex >= 1.5 && coreColorIndex < 2.5) coreTint = vec3(1.0, 0.62, 0.12);
+      else if (coreColorIndex >= 2.5 && coreColorIndex < 3.5) coreTint = vec3(0.18, 0.38, 1.0);
+      else if (coreColorIndex >= 3.5) coreTint = vec3(1.0, 0.12, 0.62);
+      vec3 glowTint = vec3(0.10, 0.78, 1.0);
+      float glowColorIndex = waveAnimation.w;
+      if (glowColorIndex >= 0.5 && glowColorIndex < 1.5) glowTint = vec3(0.10, 0.38, 1.0);
+      else if (glowColorIndex >= 1.5 && glowColorIndex < 2.5) glowTint = vec3(1.0, 0.62, 0.12);
+      else if (glowColorIndex >= 2.5 && glowColorIndex < 3.5) glowTint = vec3(0.55, 0.20, 1.0);
+      else if (glowColorIndex >= 3.5) glowTint = vec3(1.0, 0.12, 0.62);
+      vec3 light = vec3(0.0);
+      float alpha = 0.0;
+      for (int i = 0; i < 5; i++) {
+        if (float(i) < count && along >= 0.0 && along <= 1.0) {
+          float waveHead = fract(head + float(i) / count);
+          float offsetPhase = float(i) * 6.2831853 / count;
+          float wobble = sin(phaseRadians + along * frequency * 12.56637 + float(i))
+              * turbulence * 0.32;
+          float pathY = amplitude * sin(along * frequency * 6.2831853 + offsetPhase + wobble)
+              + (float(i) - (count - 1.0) * 0.5) * spacing;
+          float distancePath = abs(across - pathY);
+          float trail = travelDirection < 0.0 ? mod(along - waveHead + 1.0, 1.0)
+              : mod(waveHead - along + 1.0, 1.0);
+          float trailMask = 1.0 - smoothstep(trailLength * 0.94, trailLength, trail);
+          float edgeFade = smoothstep(0.0, 0.035, along) * (1.0 - smoothstep(0.965, 1.0, along));
+          float width = thickness * mix(1.25, 0.48, clamp(trail / max(trailLength, 0.001), 0.0, 1.0));
+          float filament = 1.0 - smoothstep(width * mix(0.35, 1.0, softness),
+              width * mix(1.15, 2.5, softness), distancePath);
+          float tailFade = exp(-trail / max(trailLength, 0.001) * decay);
+          float glowRadius = max(waveLight.z / 100.0 / shortSide, width * 2.0);
+          float glow = exp(-distancePath * distancePath
+              / max(glowRadius * glowRadius, width * width * 32.0));
+          float headY = amplitude * sin(waveHead * frequency * 6.2831853 + offsetPhase
+              + sin(phaseRadians + waveHead * frequency * 12.56637 + float(i))
+                  * turbulence * 0.32)
+              + (float(i) - (count - 1.0) * 0.5) * spacing;
+          float headDistance = length(vec2((along - waveHead) * axisLength, across - headY));
+          float core = exp(-headDistance * headDistance / max(width * width * 2.5, 0.00001));
+          float intensity = clamp(waveLight.x * waveLight.y * pulse, 0.0, 1.0);
+          vec3 tint = mix(glowTint, coreTint, 0.42);
+          if (gradientMode > 0.5 && gradientMode < 1.5)
+              tint = mix(glowTint, coreTint, clamp(trail / max(trailLength, 0.001), 0.0, 1.0));
+          else if (gradientMode >= 1.5)
+              tint = 0.5 + 0.5 * sin(vec3(along * frequency * 6.2831853,
+                  along * frequency * 6.2831853 + 2.094, along * frequency * 6.2831853 + 4.188));
+          light += tint * (filament * trailMask * tailFade * edgeFade * intensity * 0.9
+              + glow * trailMask * tailFade * edgeFade * intensity * 0.28);
+          light += coreTint * (core * intensity * edgeFade * 1.7
+              + filament * trailMask * tailFade * edgeFade * intensity * 0.18);
+          alpha = max(alpha, clamp((filament * trailMask * tailFade + core) * intensity * edgeFade, 0.0, 1.0));
+        }
+      }
+      light = clamp(light, 0.0, 1.0);
+      vec3 result = blendMode < 0.5 ? mix(base.rgb, light, alpha)
+          : blendMode < 1.5 ? min(base.rgb + light, vec3(1.0))
+          : vec3(1.0) - (vec3(1.0) - base.rgb) * (vec3(1.0) - light);
+      return vec4(mix(base.rgb, result, clamp(mixAmount, 0.0, 1.0)), base.a);
+    }
+    """)
   private static let proceduralGlitchKernel = CIKernel(source: """
     float cinerokProcHash(vec2 p) {
       vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -1471,7 +1575,47 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
 
       switch effect["effectId"] as? String {
       case "FX013":
-        let preset = Int(max(0, min(4, value("preset", 0))).rounded())
+        let preset = Int(max(0, min(5, value("preset", 0))).rounded())
+        if preset == 5 {
+          guard let kernel = Self.waveLoopKernel else {
+            throw NSError(domain: "CineRokFX013", code: 10,
+              userInfo: [NSLocalizedDescriptionKey: "Wave Loop could not initialize its video renderer."])
+          }
+          let speed = max(0.05, min(1.5, value("waveSpeed", 0.35)))
+          let gradient = max(0, min(2, value("waveColorGradient", 0))).rounded()
+          let turbulence = max(0, min(100, value("waveTurbulence", 8))) / 100
+          guard let output = kernel.apply(
+            extent: extent,
+            roiCallback: { _, rect in rect },
+            arguments: [
+              image,
+              CIVector(x: value("wavePositionX", 50), y: value("wavePositionY", 50),
+                z: value("waveAmplitude", 18), w: value("waveFrequency", 2)),
+              CIVector(x: value("waveLength", 90), y: value("waveCount", 2),
+                z: value("waveSpacing", 5), w: value("waveRotation", 0)),
+              CIVector(x: value("waveDirection", 0) < 0.5 ? 1 : -1,
+                y: value("waveLoopMode", 0), z: value("waveCoreColor", 0),
+                w: value("waveGlowColor", 0)),
+              CIVector(x: value("waveTrailLength", 32), y: value("waveTrailDecay", 62),
+                z: value("waveThickness", 0.65), w: gradient + turbulence),
+              CIVector(x: value("waveIntensity", 90) / 100,
+                y: value("waveOpacity", 88) / 100,
+                z: value("waveGlowRadius", 2.4),
+                w: value("waveSoftness", 70) / 100),
+              NSNumber(value: mixAmount), NSNumber(value: effectTimeSeconds),
+              NSNumber(value: speed), NSNumber(value: value("wavePhaseOffset", 0)),
+              NSNumber(value: max(0, min(1, value("wavePulse", 18) / 100))),
+              NSNumber(value: max(0, min(2, value("waveBlendMode", 2)))),
+              NSNumber(value: Double(extent.origin.x)), NSNumber(value: Double(extent.origin.y)),
+              NSNumber(value: width), NSNumber(value: height),
+            ]
+          ) else {
+            throw NSError(domain: "CineRokFX013", code: 11,
+              userInfo: [NSLocalizedDescriptionKey: "Wave Loop could not render a video frame."])
+          }
+          image = output.cropped(to: extent)
+          continue
+        }
         if preset == 4 {
           guard let kernel = Self.orbitLoopKernel else {
             throw NSError(domain: "CineRokFX013", code: 8,
@@ -1523,7 +1667,7 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
           let directionIndex = Int(max(0, min(7, value("sweepDirection", 0))).rounded())
           let direction = directions[directionIndex]
           let start = max(0, min(30, value("sweepStartSeconds", 0)))
-          let duration = max(0.2, min(5, value("sweepDurationMs", 1200) / 1000))
+          let duration = max(0.2, min(5, value("sweepDurationMs", 600) / 1000))
           let progress = (effectTimeSeconds - start) / duration
           guard let output = kernel.apply(
             extent: extent,

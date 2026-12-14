@@ -276,14 +276,14 @@ class VideoPreview extends StatelessWidget {
                     ),
                   if (isSelectingRegion)
                     Positioned.fill(
-                      child: GestureDetector(
+                      child: Listener(
                         behavior: HitTestBehavior.opaque,
-                        onPanStart: (details) =>
-                            _addSelectionPoint(details.localPosition, size),
-                        onPanUpdate: (details) =>
-                            _addSelectionPoint(details.localPosition, size),
-                        onPanEnd: (_) => onSelectionStrokeEnded?.call(),
-                        onPanCancel: onSelectionStrokeEnded,
+                        onPointerDown: (event) =>
+                            _addSelectionPoint(event.localPosition, size),
+                        onPointerMove: (event) =>
+                            _addSelectionPoint(event.localPosition, size),
+                        onPointerUp: (_) => onSelectionStrokeEnded?.call(),
+                        onPointerCancel: (_) => onSelectionStrokeEnded?.call(),
                         child: const MouseRegion(
                           cursor: SystemMouseCursors.precise,
                           child: SizedBox.expand(),
@@ -633,7 +633,16 @@ class _TextClipOverlay extends StatelessWidget {
               )
               .toDouble();
           final lightPreset = value('preset', 0).round();
-          if (lightPreset == 4) {
+          if (lightPreset == 5) {
+            result = CustomPaint(
+              foregroundPainter: _WaveLoopPainter(
+                parameters: parameters,
+                timeSeconds: effectTimeSeconds,
+                mix: effect.mix,
+              ),
+              child: result,
+            );
+          } else if (lightPreset == 4) {
             result = CustomPaint(
               foregroundPainter: _OrbitLoopPainter(
                 parameters: parameters,
@@ -657,7 +666,7 @@ class _TextClipOverlay extends StatelessWidget {
               (-1, 1),
               (1, -1),
             ];
-            final duration = (value('sweepDurationMs', 1200) / 1000)
+            final duration = (value('sweepDurationMs', 600) / 1000)
                 .clamp(0.2, 5.0)
                 .toDouble();
             final progress =
@@ -1341,6 +1350,203 @@ double _textHash(int value) {
         phaseOffset + (reverse ? -1 : 1) * safeTime * safeSpeed * 2 * math.pi;
   }
   return (amplitude * math.cos(angle), amplitude * math.sin(angle), 1 + radial);
+}
+
+class _WaveLoopPainter extends CustomPainter {
+  const _WaveLoopPainter({
+    required this.parameters,
+    required this.timeSeconds,
+    required this.mix,
+  });
+
+  final Map<String, double> parameters;
+  final double timeSeconds;
+  final double mix;
+
+  double _v(String key, double fallback, double min, double max) =>
+      (parameters[key] ?? fallback).clamp(min, max).toDouble();
+
+  Color _tint(double index, {required bool core}) {
+    const coreColors = [
+      Color(0xFF19DFFF),
+      Color(0xFFFFFFFF),
+      Color(0xFFFFB638),
+      Color(0xFF3978FF),
+      Color(0xFFFF39B7),
+    ];
+    const glowColors = [
+      Color(0xFF13BFEA),
+      Color(0xFF175DFF),
+      Color(0xFFFFA727),
+      Color(0xFF8C45FF),
+      Color(0xFFE82C9A),
+    ];
+    final colors = core ? coreColors : glowColors;
+    return colors[index.round().clamp(0, colors.length - 1)];
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty || mix <= 0) return;
+    final shortSide = size.shortestSide;
+    final center = Offset(
+      size.width * _v('wavePositionX', 50, 0, 100) / 100,
+      size.height * _v('wavePositionY', 50, 0, 100) / 100,
+    );
+    final angle = _v('waveRotation', 0, -180, 180) * math.pi / 180;
+    final axis = Offset(math.cos(angle), math.sin(angle));
+    final normal = Offset(-axis.dy, axis.dx);
+    final length =
+        math.max(size.width, size.height) * _v('waveLength', 90, 20, 120) / 100;
+    final amplitude = shortSide * _v('waveAmplitude', 18, 2, 40) / 100;
+    final frequency = _v('waveFrequency', 2, 1, 8).round();
+    final count = _v('waveCount', 2, 1, 5).round();
+    final spacing = shortSide * _v('waveSpacing', 5, 0, 20) / 100;
+    final speed = _v('waveSpeed', 0.35, 0.05, 1.5);
+    final phaseOffset = _v('wavePhaseOffset', 0, 0, 360) / 360;
+    final phase = (timeSeconds * speed + phaseOffset) % 1;
+    final direction = _v('waveDirection', 0, 0, 1) < 0.5 ? 1.0 : -1.0;
+    final loopMode = _v('waveLoopMode', 0, 0, 2).round();
+    final head = loopMode == 1
+        ? (direction > 0
+              ? 0.5 - 0.5 * math.cos(phase * math.pi * 2)
+              : 1 - (0.5 - 0.5 * math.cos(phase * math.pi * 2)))
+        : loopMode == 2
+        ? phaseOffset % 1
+        : (direction > 0 ? phase : 1 - phase);
+    final travelDirection = loopMode == 1 && phase > 0.5
+        ? -direction
+        : direction;
+    final trailLength = _v('waveTrailLength', 32, 5, 90) / 100;
+    final decay = 0.35 + 3.65 * _v('waveTrailDecay', 62, 0, 100) / 100;
+    final thickness = shortSide * _v('waveThickness', 0.65, 0.1, 3) / 100;
+    final turbulence = _v('waveTurbulence', 8, 0, 100) / 100;
+    final pulse =
+        1 + _v('wavePulse', 18, 0, 100) / 100 * math.sin(phase * math.pi * 2);
+    final intensity =
+        _v('waveIntensity', 90, 0, 100) /
+        100 *
+        _v('waveOpacity', 88, 0, 100) /
+        100 *
+        mix;
+    final glowRadius = shortSide * _v('waveGlowRadius', 2.4, 0.2, 8) / 100;
+    final softness = _v('waveSoftness', 70, 0, 100) / 100;
+    final coreColor = _tint(_v('waveCoreColor', 0, 0, 4), core: true);
+    final glowColor = _tint(_v('waveGlowColor', 0, 0, 4), core: false);
+    final gradientMode = _v('waveColorGradient', 0, 0, 2).round();
+    final blend = switch (_v('waveBlendMode', 2, 0, 2).round()) {
+      0 => BlendMode.srcOver,
+      1 => BlendMode.plus,
+      _ => BlendMode.screen,
+    };
+    final segmentCount = 48;
+    double smoothStep(double edge0, double edge1, double value) {
+      final t = ((value - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+      return t * t * (3 - 2 * t);
+    }
+
+    Offset pointAt(double u, int waveIndex) {
+      final localPhase = waveIndex * math.pi * 2 / count;
+      final wobble =
+          math.sin(
+            phase * math.pi * 2 + u * frequency * math.pi * 4 + waveIndex,
+          ) *
+          turbulence *
+          0.32;
+      final waveY =
+          amplitude *
+              math.sin(u * frequency * math.pi * 2 + localPhase + wobble) +
+          (waveIndex - (count - 1) / 2) * spacing;
+      return center + axis * ((u - 0.5) * length) + normal * waveY;
+    }
+
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
+    for (var wave = 0; wave < count; wave++) {
+      final waveHead = (head + wave / count) % 1;
+      for (var segment = 0; segment < segmentCount; segment++) {
+        final startTrail = trailLength * segment / segmentCount;
+        final endTrail = trailLength * (segment + 1) / segmentCount;
+        final u0 = travelDirection > 0
+            ? waveHead - startTrail
+            : waveHead + startTrail;
+        final u1 = travelDirection > 0
+            ? waveHead - endTrail
+            : waveHead + endTrail;
+        final wrapped0 = (u0 % 1 + 1) % 1;
+        final wrapped1 = (u1 % 1 + 1) % 1;
+        if ((wrapped0 - wrapped1).abs() > 0.5) continue;
+        final path = Path()
+          ..moveTo(pointAt(wrapped0, wave).dx, pointAt(wrapped0, wave).dy)
+          ..lineTo(pointAt(wrapped1, wave).dx, pointAt(wrapped1, wave).dy);
+        final along = (startTrail + endTrail) * 0.5 / trailLength;
+        final edgeFade =
+            smoothStep(0, 0.035, wrapped0) *
+            (1 - smoothStep(0.965, 1, wrapped0));
+        final fade =
+            math.exp(-along * decay) * (1 - along).clamp(0.0, 1.0) * edgeFade;
+        final alpha = (fade * intensity * pulse).clamp(0.0, 1.0).toDouble();
+        final tint = gradientMode == 1
+            ? Color.lerp(glowColor, coreColor, along)!
+            : gradientMode == 2
+            ? HSVColor.fromAHSV(
+                1,
+                (wrapped0 * frequency * 360) % 360,
+                0.8,
+                1,
+              ).toColor()
+            : Color.lerp(glowColor, coreColor, 0.42)!;
+        final width = thickness * (1.25 - along * 0.48);
+        canvas.drawPath(
+          path,
+          Paint()
+            ..blendMode = blend
+            ..style = PaintingStyle.stroke
+            ..strokeCap = StrokeCap.round
+            ..strokeWidth = width * 3.4
+            ..color = glowColor.withValues(
+              alpha: alpha * (0.35 + softness * 0.2),
+            )
+            ..maskFilter = MaskFilter.blur(
+              BlurStyle.normal,
+              glowRadius * (0.45 + softness),
+            ),
+        );
+        canvas.drawPath(
+          path,
+          Paint()
+            ..blendMode = blend
+            ..style = PaintingStyle.stroke
+            ..strokeCap = StrokeCap.round
+            ..strokeWidth = width
+            ..color = tint.withValues(alpha: alpha),
+        );
+      }
+      final headPoint = pointAt(waveHead, wave);
+      final headEdgeFade =
+          (waveHead / 0.035).clamp(0.0, 1.0) *
+          ((1 - waveHead) / 0.035).clamp(0.0, 1.0);
+      canvas.drawCircle(
+        headPoint,
+        math.max(1.0, thickness * 1.5),
+        Paint()
+          ..blendMode = blend
+          ..color = Color.lerp(coreColor, Colors.white, 0.42)!.withValues(
+            alpha: (intensity * pulse * headEdgeFade)
+                .clamp(0.0, 1.0)
+                .toDouble(),
+          )
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, glowRadius * 0.3),
+      );
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _WaveLoopPainter oldDelegate) =>
+      oldDelegate.parameters != parameters ||
+      oldDelegate.timeSeconds != timeSeconds ||
+      oldDelegate.mix != mix;
 }
 
 class _OrbitLoopPainter extends CustomPainter {

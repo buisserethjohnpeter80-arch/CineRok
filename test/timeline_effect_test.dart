@@ -21,57 +21,57 @@ void main() {
       ]);
     });
 
-    test('registers Orbit Loop as an editable FX013 preset', () {
+    test('registers Wave Loop as an editable FX013 preset', () {
       final definition = CineRokEffectRegistry.light;
       final preset = definition.parameters.singleWhere(
         (parameter) => parameter.key == 'preset',
       );
-      expect(preset.choices.last, 'Orbit Loop');
-      expect(preset.maximum, 4);
+      expect(preset.choices.last, 'Wave Loop');
+      expect(preset.maximum, 5);
 
-      final orbitKeys = definition.parameters
-          .where((parameter) => parameter.key.startsWith('orbit'))
+      final waveKeys = definition.parameters
+          .where((parameter) => parameter.key.startsWith('wave'))
           .map((parameter) => parameter.key)
           .toSet();
       expect(
-        orbitKeys,
+        waveKeys,
         containsAll([
-          'orbitCenterX',
-          'orbitCenterY',
-          'orbitRadiusX',
-          'orbitRadiusY',
-          'orbitCount',
-          'orbitSpacing',
-          'orbitRotationX',
-          'orbitRotationY',
-          'orbitRotationZ',
-          'orbitRotationSpeed',
-          'orbitDirection',
-          'orbitPhaseOffset',
-          'orbitTrailLength',
-          'orbitTrailThickness',
-          'orbitTrailDecay',
-          'orbitCoreIntensity',
-          'orbitGlowIntensity',
-          'orbitGlowRadius',
-          'orbitCoreColor',
-          'orbitGlowColor',
-          'orbitPulseAmount',
-          'orbitPulseSpeed',
-          'orbitTurbulence',
-          'orbitDepthPerspective',
-          'orbitBlendMode',
+          'waveAmplitude',
+          'waveFrequency',
+          'waveLength',
+          'wavePositionX',
+          'wavePositionY',
+          'waveRotation',
+          'waveThickness',
+          'waveCount',
+          'waveSpacing',
+          'wavePhaseOffset',
+          'waveSpeed',
+          'waveDirection',
+          'waveTrailLength',
+          'waveTrailDecay',
+          'waveTurbulence',
+          'wavePulse',
+          'waveLoopMode',
+          'waveCoreColor',
+          'waveGlowColor',
+          'waveIntensity',
+          'waveGlowRadius',
+          'waveSoftness',
+          'waveColorGradient',
+          'waveOpacity',
+          'waveBlendMode',
         ]),
       );
 
       final effect = CineRokEffectInstance.create(
         definition,
         0,
-      ).copyWith(parameters: {...definition.defaultParameters, 'preset': 4});
+      ).copyWith(parameters: {...definition.defaultParameters, 'preset': 5});
       final restored = CineRokEffectInstance.fromMap(effect.toMap());
-      expect(restored.parameters['preset'], 4);
-      expect(restored.parameters['orbitRotationSpeed'], 0.16);
-      expect(restored.parameters['orbitBlendMode'], 1);
+      expect(restored.parameters['preset'], 5);
+      expect(restored.parameters['waveSpeed'], 0.35);
+      expect(restored.parameters['waveLoopMode'], 0);
     });
 
     test('registers stable FX008 presets and persists their controls', () {
