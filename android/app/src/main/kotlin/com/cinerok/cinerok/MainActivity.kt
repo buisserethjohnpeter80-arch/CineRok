@@ -1250,7 +1250,10 @@ private class TimelineTextOverlay(
                     scale *= (1.02 + cos(p * PI * 2.0) * 0.02).toFloat()
                 }
                 "rhythmic_pulse" ->
-                    scale *= (1.0 + kotlin.math.pow(kotlin.math.max(0.0, wave), 3.0) * 0.09).toFloat()
+                    run {
+                        val pulse = kotlin.math.max(0.0, wave)
+                        scale *= (1.0 + pulse * pulse * pulse * 0.09).toFloat()
+                    }
                 "spiral_motion" -> {
                     dx += (wave * 0.04).toFloat()
                     dy += (cos(p * PI * 2.0) * 0.04).toFloat()
