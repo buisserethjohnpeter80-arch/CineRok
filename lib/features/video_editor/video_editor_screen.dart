@@ -52,6 +52,7 @@ enum _ClipAction {
   rotation,
   reverse,
   effect,
+  animation,
   cutSelection,
   maskSelection,
   maskEllipse,
@@ -628,6 +629,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
     switch (clip.type) {
       case timeline.ClipType.video:
         actions.addAll([
+          _ClipAction.animation,
           _ClipAction.volume,
           _ClipAction.effect,
           _ClipAction.speed,
@@ -638,6 +640,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
         ]);
       case timeline.ClipType.image:
         actions.addAll([
+          _ClipAction.animation,
           _ClipAction.effect,
           _ClipAction.speed,
           _ClipAction.maskSelection,
@@ -654,7 +657,11 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       case timeline.ClipType.audio:
         actions.addAll([_ClipAction.volume, _ClipAction.speed]);
       case timeline.ClipType.text:
-        actions.addAll([_ClipAction.editText, _ClipAction.effect]);
+        actions.addAll([
+          _ClipAction.animation,
+          _ClipAction.editText,
+          _ClipAction.effect,
+        ]);
       case timeline.ClipType.effect:
         actions.add(_ClipAction.editEffects);
     }
@@ -861,6 +868,8 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
         _showActionMessage('Reverse playback is not available yet.');
       case _ClipAction.effect:
         if (clip != null) await _chooseClipEffect(clip);
+      case _ClipAction.animation:
+        if (clip != null) await _editClipAnimation(clip);
       case _ClipAction.cutSelection:
         await _cutSelectedImageRegion(_selectionTargetClip);
       case _ClipAction.maskSelection:
@@ -888,6 +897,59 @@ class _VideoEditorScreenState extends State<VideoEditorScreen>
       case _ClipAction.toggleSnapping:
         setState(() => _snappingEnabled = !_snappingEnabled);
     }
+  }
+
+  Future<void> _editClipAnimation(timeline.Clip clip) async {
+    const presets = [
+      ('elastic_impact', 'Elastic Impact', Icons.zoom_in),
+      ('cinematic_drift', 'Cinematic Drift', Icons.motion_photos_on),
+      ('gravity_drop', 'Gravity Drop', Icons.south),
+      ('magnetic_snap', 'Magnetic Snap', Icons.ads_click),
+      ('liquid_motion', 'Liquid Motion', Icons.water),
+      ('perspective_3d', '3D Perspective', Icons.view_in_ar),
+      ('rhythmic_pulse', 'Rhythmic Pulse', Icons.favorite),
+      ('spiral_motion', 'Spiral Motion', Icons.rotate_right),
+    ];
+    final before = _captureTimelineSnapshot();
+    var latest = clip;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.background,
+      showDragHandle: true,
+      builder: (sheetContext) => _ClipAnimationPicker(
+        clip: clip,
+        presets: presets,
+        onChanged: (category, presetId, duration) {
+          final animation = presetId == null
+              ? <String, Object?>{}
+              : <String, Object?>{
+                  'presetId': presetId,
+                  'durationUs': (duration * 1000000).round(),
+                };
+          latest = switch (category) {
+            'In' => latest.copyWith(animationIn: animation),
+            'Out' => latest.copyWith(animationOut: animation),
+            _ => latest.copyWith(animationLoop: animation),
+          };
+          setState(() {
+            _clips = [
+              for (final item in _clips) item.id == latest.id ? latest : item,
+            ];
+            _selectedClip = latest;
+          });
+          _playback?.updateClips(_clips);
+          unawaited(
+            widget.projectService.timelineRepository?.saveClipAndMoves(
+                  latest,
+                  const [],
+                ) ??
+                Future<void>.value(),
+          );
+        },
+      ),
+    );
+    if (mounted && latest != clip) _recordUndo(before);
   }
 
   timeline.Clip? get _selectionTargetClip {
@@ -5181,6 +5243,7 @@ class _ClipActionChip extends StatelessWidget {
     _ClipAction.rotation => 'Rotate',
     _ClipAction.reverse => 'Reverse',
     _ClipAction.effect => 'Effects',
+    _ClipAction.animation => 'Animation',
     _ClipAction.editEffects => 'Edit effects',
     _ClipAction.editText => 'Edit text',
     _ClipAction.toggleSnapping => 'Snap',
@@ -5206,6 +5269,7 @@ class _ClipActionChip extends StatelessWidget {
     _ClipAction.rotation => Icons.rotate_90_degrees_cw_outlined,
     _ClipAction.reverse => Icons.fast_rewind,
     _ClipAction.effect => Icons.auto_awesome,
+    _ClipAction.animation => Icons.animation,
     _ClipAction.editEffects => Icons.tune,
     _ClipAction.editText => Icons.edit_note,
     _ClipAction.toggleSnapping => Icons.auto_fix_high,
@@ -5314,6 +5378,169 @@ class _TimeRulerPainter extends CustomPainter {
       oldDelegate.durationUs != durationUs;
 }
 
+class _ClipAnimationPicker extends StatefulWidget {
+  const _ClipAnimationPicker({
+    required this.clip,
+    required this.presets,
+    required this.onChanged,
+  });
+
+  final timeline.Clip clip;
+  final List<(String, String, IconData)> presets;
+  final void Function(String category, String? presetId, double duration)
+  onChanged;
+
+  @override
+  State<_ClipAnimationPicker> createState() => _ClipAnimationPickerState();
+}
+
+class _ClipAnimationPickerState extends State<_ClipAnimationPicker> {
+  String _category = 'In';
+  String? _presetId;
+  double _duration = 0.6;
+
+  Map<String, Object?>? get _active => switch (_category) {
+    'In' => widget.clip.animationIn,
+    'Out' => widget.clip.animationOut,
+    _ => widget.clip.animationLoop,
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    final active = _active;
+    _presetId = active?['presetId'] as String?;
+    _duration =
+        ((active?['durationUs'] as num?)?.toDouble() ?? 600000) / 1000000;
+  }
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Animation',
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              for (final category in const ['In', 'Out', 'Loop'])
+                Expanded(
+                  child: TextButton(
+                    onPressed: () => setState(() {
+                      _category = category;
+                      final active = _active;
+                      _presetId = active?['presetId'] as String?;
+                      _duration =
+                          ((active?['durationUs'] as num?)?.toDouble() ??
+                              600000) /
+                          1000000;
+                    }),
+                    child: Text(
+                      category,
+                      style: TextStyle(
+                        color: _category == category
+                            ? AppColors.primary
+                            : AppColors.primaryText,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          GridView.builder(
+            shrinkWrap: true,
+            itemCount: widget.presets.length + 1,
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 4,
+              childAspectRatio: 0.92,
+              crossAxisSpacing: 8,
+              mainAxisSpacing: 8,
+            ),
+            itemBuilder: (context, index) {
+              final none = index == 0;
+              final preset = none ? null : widget.presets[index - 1];
+              final id = preset?.$1;
+              final selected = none ? _presetId == null : _presetId == id;
+              return InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () => setState(() {
+                  _presetId = none ? null : id;
+                  widget.onChanged(_category, _presetId, _duration);
+                }),
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: AppColors.surface,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: selected ? AppColors.primary : AppColors.divider,
+                      width: selected ? 2 : 1,
+                    ),
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        preset?.$3 ?? Icons.block,
+                        size: 28,
+                        color: selected
+                            ? AppColors.primary
+                            : AppColors.primaryText,
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        preset?.$2 ?? 'None',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(fontSize: 10),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              const Text('Duration'),
+              const Spacer(),
+              Text(
+                '${_duration.toStringAsFixed(1)}s',
+                style: const TextStyle(color: AppColors.primary),
+              ),
+            ],
+          ),
+          Slider(
+            value: _duration,
+            min: 0.2,
+            max: _category == 'Loop' ? 4 : 2,
+            onChanged: (value) => setState(() {
+              _duration = value;
+              if (_presetId != null) {
+                widget.onChanged(_category, _presetId, value);
+              }
+            }),
+          ),
+          Row(
+            children: [
+              const Spacer(),
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Done'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
 class _EditingToolbar extends StatelessWidget {
   const _EditingToolbar({
     required this.actions,
@@ -5378,6 +5605,7 @@ class _FooterClipActionButton extends StatelessWidget {
     _ClipAction.opacity => 'Opacity',
     _ClipAction.rotation => 'Rotate',
     _ClipAction.effect => 'Effects',
+    _ClipAction.animation => 'Animation',
     _ClipAction.editEffects => 'Edit FX',
     _ClipAction.editText => 'Text',
     _ClipAction.maskSelection => 'Mask',
@@ -5403,6 +5631,7 @@ class _FooterClipActionButton extends StatelessWidget {
     _ClipAction.opacity => Icons.opacity,
     _ClipAction.rotation => Icons.rotate_90_degrees_cw_outlined,
     _ClipAction.effect || _ClipAction.editEffects => Icons.auto_awesome,
+    _ClipAction.animation => Icons.animation,
     _ClipAction.editText => Icons.edit_note,
     _ClipAction.maskSelection => Icons.crop_free,
     _ClipAction.clearSelection => Icons.close,

@@ -1713,6 +1713,17 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
           .first
         let clipStartUs = activeClip?["_startUs"] as? Int64 ?? timeUs
         let clipTimeSeconds = Double(max(0, timeUs - clipStartUs)) / 1_000_000
+        if let activeClip {
+          let localUs = max(0, timeUs - clipStartUs)
+          let clipDurationUs = (activeClip["_endUs"] as? Int64 ?? timeUs) - clipStartUs
+          image = self.applyClipAnimation(
+            image,
+            clip: activeClip,
+            localUs: localUs,
+            clipDurationUs: clipDurationUs,
+            canvas: canvas
+          )
+        }
         let effectStack = activeClip?["effects"] as? [[String: Any]] ?? []
         image = try self.applyEffectStack(
           image,
@@ -1765,7 +1776,14 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
           effects: effects,
           timeSeconds: localSeconds
         )
-        image = effectedText.composited(over: image).cropped(to: image.extent)
+        let animatedText = self.applyClipAnimation(
+          effectedText,
+          clip: clip,
+          localUs: timeUs - startUs,
+          clipDurationUs: endUs - startUs,
+          canvas: canvas
+        )
+        image = animatedText.composited(over: image).cropped(to: image.extent)
       }
 
       for effectClip in timelineEffects {
@@ -2763,6 +2781,180 @@ fileprivate final class CineRokMediaPlugin: NSObject, FlutterPlugin {
     return normalized.concatenating(CGAffineTransform(scaleX: scale, y: scale))
       .concatenating(center)
       .concatenating(rotateAroundCenter)
+  }
+
+  private func applyClipAnimation(
+    _ image: CIImage,
+    clip: [String: Any],
+    localUs: Int64,
+    clipDurationUs: Int64,
+    canvas: CGSize
+  ) -> CIImage {
+    var dx = 0.0
+    var dy = 0.0
+    var scale = 1.0
+    var rotation = 0.0
+    var opacity = 1.0
+
+    func smoothstep(_ value: Double) -> Double {
+      let p = max(0, min(1, value))
+      return p * p * (3 - 2 * p)
+    }
+
+    func configuredDuration(_ value: Any?) -> Int64 {
+      guard let animation = value as? [String: Any],
+        let id = animation["presetId"] as? String,
+        ["elastic_impact", "cinematic_drift", "gravity_drop", "magnetic_snap",
+         "liquid_motion", "perspective_3d", "rhythmic_pulse", "spiral_motion"].contains(id)
+      else { return 0 }
+      let duration = (animation["durationUs"] as? NSNumber)?.int64Value ?? 600_000
+      return duration > 0 ? duration : 0
+    }
+
+    var inDurationUs = configuredDuration(clip["animationIn"])
+    var outDurationUs = configuredDuration(clip["animationOut"])
+    let requestedDurationUs = inDurationUs + outDurationUs
+    if requestedDurationUs > clipDurationUs && requestedDurationUs > 0 {
+      inDurationUs = Int64(
+        (Double(inDurationUs) * Double(clipDurationUs) / Double(requestedDurationUs)).rounded()
+      )
+      inDurationUs = max(0, min(clipDurationUs, inDurationUs))
+      outDurationUs = clipDurationUs - inDurationUs
+    }
+
+    func applyEntranceExit(_ animation: Any?, isIn: Bool, durationUs: Int64) {
+      guard let animation = animation as? [String: Any],
+        let id = animation["presetId"] as? String,
+        ["elastic_impact", "cinematic_drift", "gravity_drop", "magnetic_snap",
+         "liquid_motion", "perspective_3d", "rhythmic_pulse", "spiral_motion"].contains(id),
+        durationUs > 0
+      else { return }
+      let elapsedUs = isIn ? localUs : localUs - (clipDurationUs - durationUs)
+      guard elapsedUs >= 0 && elapsedUs <= durationUs else { return }
+      let p = max(0, min(1, Double(elapsedUs) / Double(durationUs)))
+      let eased = smoothstep(p)
+      var nextScale = 1.0
+      var nextDx = 0.0
+      var nextDy = 0.0
+      var nextRotation = 0.0
+      var nextOpacity = 1.0
+      switch id {
+      case "elastic_impact":
+        let bounce = exp(-7 * p) * sin(p * .pi * 5)
+        nextScale = isIn
+          ? 0.88 + 0.12 * eased + 0.045 * bounce
+          : 1 - 0.12 * eased + 0.025 * bounce
+        nextOpacity = isIn ? eased : 1 - eased
+      case "cinematic_drift":
+        nextDx = isIn ? (1 - eased) * 0.075 : -eased * 0.075
+        nextScale = isIn ? 1.04 - 0.04 * eased : 1 + 0.025 * eased
+        nextRotation = isIn ? (1 - eased) * 0.025 : -eased * 0.025
+        nextOpacity = isIn ? eased : 1 - eased
+      case "gravity_drop":
+        nextDy = isIn ? -(1 - eased) * 0.12 : eased * 0.12
+        nextScale = isIn
+          ? 1 - 0.025 * sin(p * .pi)
+          : 1 + 0.015 * sin(p * .pi)
+        nextOpacity = isIn ? eased : 1 - eased
+      case "magnetic_snap":
+        let overshoot = exp(-8 * p) * sin(p * .pi * 3)
+        nextDx = isIn
+          ? (1 - eased) * 0.09 + overshoot * 0.018
+          : -eased * 0.09 - overshoot * 0.018
+        nextScale = isIn
+          ? 0.94 + 0.06 * eased + overshoot * 0.025
+          : 1 - 0.06 * eased + overshoot * 0.02
+        nextOpacity = isIn ? eased : 1 - eased
+      case "liquid_motion":
+        let wave = sin(p * .pi * 2) * sin(p * .pi)
+        nextScale = 1 + wave * 0.035
+        nextDx = wave * 0.018
+        nextDy = -wave * 0.014
+        nextOpacity = isIn ? eased : 1 - eased
+      case "perspective_3d":
+        nextRotation = isIn ? -(1 - eased) * 0.12 : eased * 0.12
+        nextScale = isIn ? 0.92 + 0.08 * eased : 1 - 0.08 * eased
+        nextOpacity = isIn ? eased : 1 - eased
+      case "rhythmic_pulse":
+        nextScale = 1 + 0.025 * sin(p * .pi * 2) * sin(p * .pi)
+        nextOpacity = isIn ? eased : 1 - eased
+      case "spiral_motion":
+        nextRotation = isIn ? -(1 - eased) * .pi * 0.5 : eased * .pi * 0.5
+        nextScale = isIn ? 0.88 + 0.12 * eased : 1 - 0.12 * eased
+        nextDx = isIn
+          ? (1 - eased) * 0.065 * cos(p * .pi * 2)
+          : -eased * 0.065 * cos(p * .pi * 2)
+        nextDy = isIn
+          ? (1 - eased) * 0.065 * sin(p * .pi * 2)
+          : eased * 0.065 * sin(p * .pi * 2)
+        nextOpacity = isIn ? eased : 1 - eased
+      default:
+        break
+      }
+      dx += nextDx
+      dy += nextDy
+      scale *= nextScale
+      rotation += nextRotation
+      opacity *= nextOpacity
+    }
+
+    applyEntranceExit(clip["animationIn"], isIn: true, durationUs: inDurationUs)
+    applyEntranceExit(clip["animationOut"], isIn: false, durationUs: outDurationUs)
+
+    if let loop = clip["animationLoop"] as? [String: Any],
+      let loopId = loop["presetId"] as? String,
+      let cycleUs = (loop["durationUs"] as? NSNumber)?.int64Value,
+      cycleUs > 0 {
+      let p = Double(localUs % cycleUs) / Double(cycleUs)
+      let wave = sin(p * .pi * 2)
+      switch loopId {
+      case "cinematic_drift":
+        dx += wave * 0.06
+        scale *= 1.04 + wave * 0.025
+        rotation += wave * 0.015
+      case "liquid_motion":
+        dx += wave * 0.025
+        dy += cos(p * .pi * 2) * 0.02
+        scale *= 1 + wave * 0.06
+      case "rhythmic_pulse":
+        scale *= 1 + pow(max(0, wave), 3) * 0.09
+      case "elastic_impact":
+        scale *= 1 + exp(-5 * p) * sin(p * .pi * 4) * 0.08
+      case "gravity_drop":
+        dy += wave * 0.06
+        scale *= 1 + cos(p * .pi * 2) * 0.025
+      case "magnetic_snap":
+        dx += wave * 0.035
+        scale *= 1 + (1 - cos(p * .pi * 2)) * 0.04
+      case "perspective_3d":
+        rotation += wave * 0.12
+        scale *= 1.02 + cos(p * .pi * 2) * 0.02
+      case "spiral_motion":
+        dx += wave * 0.04
+        dy += cos(p * .pi * 2) * 0.04
+        rotation += p * .pi * 2
+      default:
+        break
+      }
+    }
+
+    let center = CGPoint(x: canvas.width / 2, y: canvas.height / 2)
+    var transform = CGAffineTransform(translationX: -center.x, y: -center.y)
+      .concatenating(CGAffineTransform(rotationAngle: rotation))
+      .concatenating(CGAffineTransform(scaleX: scale, y: scale))
+      .concatenating(CGAffineTransform(
+        translationX: center.x + dx * canvas.width,
+        y: center.y + dy * canvas.height
+      ))
+    var result = image.transformed(by: transform)
+    if opacity < 1 {
+      if let filter = CIFilter(name: "CIColorMatrix") {
+        filter.setValue(result, forKey: kCIInputImageKey)
+        filter.setValue(CIVector(x: 0, y: 0, z: 0, w: CGFloat(opacity)), forKey: "inputAVector")
+        result = filter.outputImage?.cropped(to: result.extent) ?? result
+      }
+    }
+    return result
   }
 
   private func applyColorMatrix(_ image: CIImage, values: [Double]) -> CIImage {

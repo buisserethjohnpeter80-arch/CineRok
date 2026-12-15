@@ -22,12 +22,203 @@ import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.sin
 import kotlin.math.max
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import kotlin.math.tan
 
 private const val COPY_OVERRIDE_TEXTURE_WIDTH = 20
 private const val COPY_OVERRIDE_TEXTURE_HEIGHT = 2
+internal val cineRokClipAnimationPresetIds = setOf(
+    "elastic_impact",
+    "cinematic_drift",
+    "gravity_drop",
+    "magnetic_snap",
+    "liquid_motion",
+    "perspective_3d",
+    "rhythmic_pulse",
+    "spiral_motion",
+)
+
+@OptIn(UnstableApi::class)
+internal class CineRokClipAnimationEffect(
+    private val clipData: Map<String, Any?>,
+    private val clipDurationUs: Long,
+) : GlEffect {
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram =
+        CineRokShaderProgram(
+            context,
+            useHdr,
+            R.raw.cinerok_clip_animation_es2,
+            fallbackFragmentShaderId = R.raw.cinerok_passthrough_es2,
+            fallbackEffectName = "Clip Animation",
+        ) { program, presentationTimeUs, _, _ ->
+            val localUs = presentationTimeUs.coerceIn(0L, clipDurationUs)
+            val visual = evaluateClipAnimation(
+                clipData,
+                localUs,
+                clipDurationUs,
+            )
+            program.setFloatUniform("uDx", visual[0])
+            program.setFloatUniform("uDy", visual[1])
+            program.setFloatUniform("uScale", visual[2].coerceIn(0.1f, 8f))
+            program.setFloatUniform("uRotation", visual[3])
+            program.setFloatUniform("uOpacity", visual[4].coerceIn(0f, 1f))
+        }
+
+    override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean = false
+
+    private fun evaluateClipAnimation(
+        clip: Map<String, Any?>,
+        localUs: Long,
+        durationUs: Long,
+    ): FloatArray {
+        var dx = 0f
+        var dy = 0f
+        var scale = 1f
+        var rotation = 0f
+        var opacity = 1f
+
+        fun configuredDuration(animation: Any?): Long {
+            val map = animation as? Map<*, *> ?: return 0L
+            val id = map["presetId"] as? String ?: return 0L
+            val configured = (map["durationUs"] as? Number)?.toLong() ?: 600000L
+            return if (id !in cineRokClipAnimationPresetIds || configured <= 0L) {
+                0L
+            } else {
+                configured
+            }
+        }
+
+        var inDurationUs = configuredDuration(clip["animationIn"])
+        var outDurationUs = configuredDuration(clip["animationOut"])
+        val requestedDurationUs = inDurationUs + outDurationUs
+        if (requestedDurationUs > durationUs && requestedDurationUs > 0L) {
+            inDurationUs = (inDurationUs.toDouble() * durationUs / requestedDurationUs)
+                .roundToInt().toLong().coerceIn(0L, durationUs)
+            outDurationUs = durationUs - inDurationUs
+        }
+
+        fun entranceExit(animation: Any?, isIn: Boolean, configuredDuration: Long) {
+            val map = animation as? Map<*, *> ?: return
+            val id = map["presetId"] as? String ?: return
+            if (id.isBlank() || configuredDuration <= 0L) return
+            val elapsedUs = if (isIn) localUs else localUs - (durationUs - configuredDuration)
+            if (elapsedUs < 0L || elapsedUs > configuredDuration) return
+            val p = (elapsedUs.toDouble() / configuredDuration).coerceIn(0.0, 1.0)
+            val eased = p * p * (3.0 - 2.0 * p)
+            var nextScale = 1.0
+            var nextDx = 0.0
+            var nextDy = 0.0
+            var nextRotation = 0.0
+            var nextOpacity = 1.0
+            when (id) {
+                "elastic_impact" -> {
+                    val bounce = exp(-7.0 * p) * sin(p * PI * 5.0)
+                    nextScale = if (isIn) 0.88 + 0.12 * eased + 0.045 * bounce
+                        else 1.0 - 0.12 * eased + 0.025 * bounce
+                    nextOpacity = if (isIn) eased else 1.0 - eased
+                }
+                "cinematic_drift" -> {
+                    nextDx = if (isIn) (1.0 - eased) * 0.075 else -eased * 0.075
+                    nextScale = if (isIn) 1.04 - 0.04 * eased else 1.0 + 0.025 * eased
+                    nextRotation = if (isIn) (1.0 - eased) * 0.025 else -eased * 0.025
+                    nextOpacity = if (isIn) eased else 1.0 - eased
+                }
+                "gravity_drop" -> {
+                    nextDy = if (isIn) -(1.0 - eased) * 0.12 else eased * 0.12
+                    nextScale = if (isIn) 1.0 - 0.025 * sin(p * PI)
+                        else 1.0 + 0.015 * sin(p * PI)
+                    nextOpacity = if (isIn) eased else 1.0 - eased
+                }
+                "magnetic_snap" -> {
+                    val overshoot = exp(-8.0 * p) * sin(p * PI * 3.0)
+                    nextDx = if (isIn) (1.0 - eased) * 0.09 + overshoot * 0.018
+                        else -eased * 0.09 - overshoot * 0.018
+                    nextScale = if (isIn) 0.94 + 0.06 * eased + overshoot * 0.025
+                        else 1.0 - 0.06 * eased + overshoot * 0.02
+                    nextOpacity = if (isIn) eased else 1.0 - eased
+                }
+                "liquid_motion" -> {
+                    val wave = sin(p * PI * 2.0) * sin(p * PI)
+                    nextScale = 1.0 + wave * 0.035
+                    nextDx = wave * 0.018
+                    nextDy = -wave * 0.014
+                    nextOpacity = if (isIn) eased else 1.0 - eased
+                }
+                "perspective_3d" -> {
+                    nextRotation = if (isIn) -(1.0 - eased) * 0.12 else eased * 0.12
+                    nextScale = if (isIn) 0.92 + 0.08 * eased else 1.0 - 0.08 * eased
+                    nextOpacity = if (isIn) eased else 1.0 - eased
+                }
+                "rhythmic_pulse" -> {
+                    nextScale = 1.0 + 0.025 * sin(p * PI * 2.0) * sin(p * PI)
+                    nextOpacity = if (isIn) eased else 1.0 - eased
+                }
+                "spiral_motion" -> {
+                    nextRotation = if (isIn) -(1.0 - eased) * PI * 0.5
+                        else eased * PI * 0.5
+                    nextScale = if (isIn) 0.88 + 0.12 * eased else 1.0 - 0.12 * eased
+                    nextDx = if (isIn) (1.0 - eased) * 0.065 * cos(p * PI * 2.0)
+                        else -eased * 0.065 * cos(p * PI * 2.0)
+                    nextDy = if (isIn) (1.0 - eased) * 0.065 * sin(p * PI * 2.0)
+                        else eased * 0.065 * sin(p * PI * 2.0)
+                    nextOpacity = if (isIn) eased else 1.0 - eased
+                }
+            }
+            dx += nextDx.toFloat()
+            dy += nextDy.toFloat()
+            scale *= nextScale.toFloat()
+            rotation += nextRotation.toFloat()
+            opacity *= nextOpacity.toFloat()
+        }
+
+        entranceExit(clip["animationIn"], true, inDurationUs)
+        entranceExit(clip["animationOut"], false, outDurationUs)
+
+        val loop = clip["animationLoop"] as? Map<*, *>
+        val loopId = loop?.get("presetId") as? String
+        val cycleUs = (loop?.get("durationUs") as? Number)?.toLong() ?: 1000000L
+        if (loopId != null && cycleUs > 0L) {
+            val p = ((localUs % cycleUs).toDouble() / cycleUs).coerceIn(0.0, 1.0)
+            val wave = sin(p * PI * 2.0)
+            when (loopId) {
+                "cinematic_drift" -> {
+                    dx += (wave * 0.06).toFloat()
+                    scale *= (1.04 + wave * 0.025).toFloat()
+                    rotation += (wave * 0.015).toFloat()
+                }
+                "liquid_motion" -> {
+                    dx += (wave * 0.025).toFloat()
+                    dy += (cos(p * PI * 2.0) * 0.02).toFloat()
+                    scale *= (1.0 + wave * 0.06).toFloat()
+                }
+                "rhythmic_pulse" ->
+                    scale *= (1.0 + pow(maxOf(0.0, wave), 3.0) * 0.09).toFloat()
+                "elastic_impact" ->
+                    scale *= (1.0 + exp(-5.0 * p) * sin(p * PI * 4.0) * 0.08).toFloat()
+                "gravity_drop" -> {
+                    dy += (wave * 0.06).toFloat()
+                    scale *= (1.0 + cos(p * PI * 2.0) * 0.025).toFloat()
+                }
+                "magnetic_snap" -> {
+                    dx += (wave * 0.035).toFloat()
+                    scale *= (1.0 + (1.0 - cos(p * PI * 2.0)) * 0.04).toFloat()
+                }
+                "perspective_3d" -> {
+                    rotation += (wave * 0.12).toFloat()
+                    scale *= (1.02 + cos(p * PI * 2.0) * 0.02).toFloat()
+                }
+                "spiral_motion" -> {
+                    dx += (wave * 0.04).toFloat()
+                    dy += (cos(p * PI * 2.0) * 0.04).toFloat()
+                    rotation += (p * PI * 2.0).toFloat()
+                }
+            }
+        }
+        return floatArrayOf(dx, dy, scale, rotation, opacity.coerceIn(0.0, 1.0).toFloat())
+    }
+}
 
 @OptIn(UnstableApi::class)
 internal class CineRokRgbSplitEffect(

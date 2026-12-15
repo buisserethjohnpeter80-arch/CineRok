@@ -10,7 +10,7 @@ class ProjectDatabase {
     final databasePath = path.join(await getDatabasesPath(), 'cinerok.db');
     final database = await openDatabase(
       databasePath,
-      version: 6,
+      version: 7,
       onConfigure: (db) async => db.execute('PRAGMA foreign_keys = ON'),
       onCreate: (db, version) async {
         await _createV1(db);
@@ -19,6 +19,7 @@ class ProjectDatabase {
         await _createV4(db);
         await _createV5(db);
         await _createV6(db);
+        await _createV7(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
@@ -36,6 +37,7 @@ class ProjectDatabase {
         if (oldVersion < 4) await _createV4(db);
         if (oldVersion < 5) await _createV5(db);
         if (oldVersion < 6) await _createV6(db);
+        if (oldVersion < 7) await _createV7(db);
       },
     );
     return ProjectDatabase._(database);
@@ -220,5 +222,11 @@ class ProjectDatabase {
         UNIQUE(effect_id, name)
       )
     ''');
+  }
+
+  static Future<void> _createV7(Database db) async {
+    await db.execute('ALTER TABLE clips ADD COLUMN animation_in_json TEXT');
+    await db.execute('ALTER TABLE clips ADD COLUMN animation_out_json TEXT');
+    await db.execute('ALTER TABLE clips ADD COLUMN animation_loop_json TEXT');
   }
 }

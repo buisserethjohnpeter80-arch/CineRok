@@ -80,4 +80,34 @@ void main() {
     expect(clipPayload['effects'], hasLength(1));
     expect((clipPayload['effects'] as List).single['effectId'], 'FX001');
   });
+
+  test('includes clip animations in the export payload', () {
+    final animatedClip = clip.copyWith(
+      animationIn: {'presetId': 'elastic_impact', 'durationUs': 600000},
+      animationOut: {'presetId': 'spiral_motion', 'durationUs': 800000},
+      animationLoop: {'presetId': 'rhythmic_pulse', 'durationUs': 1000000},
+    );
+    final payload = ExportManager.buildTimelinePayload(
+      clips: [animatedClip],
+      tracks: [
+        const Track(
+          id: 'video-1',
+          sequenceId: 'sequence-1',
+          name: 'V1',
+          type: TrackType.video,
+          order: 0,
+        ),
+      ],
+      mediaPaths: const {'asset-1': '/media/sample.mp4'},
+      clipEffects: const {},
+      outputWidth: 1920,
+      outputHeight: 1080,
+      frameRate: 30,
+      videoBitrate: 9_000_000,
+    );
+    final clipPayload = (payload['clips'] as List<Map<String, Object?>>).single;
+    expect(clipPayload['animationIn'], animatedClip.animationIn);
+    expect(clipPayload['animationOut'], animatedClip.animationOut);
+    expect(clipPayload['animationLoop'], animatedClip.animationLoop);
+  });
 }

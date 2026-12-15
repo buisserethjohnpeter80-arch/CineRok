@@ -56,6 +56,10 @@ import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.VideoEncoderSettings
 import kotlin.math.roundToInt
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.sin
 
 class MainActivity : FlutterActivity() {
     private val mediaChannel = "cinerok/media"
@@ -414,6 +418,16 @@ class MainActivity : FlutterActivity() {
                     val opacity = ((clip["opacity"] as? Number)?.toFloat() ?: 1f)
                         .coerceIn(0f, 1f)
                     if (opacity < 1f) effects.add(AlphaScale(opacity))
+                    if (clip["animationIn"] is Map<*, *> ||
+                        clip["animationOut"] is Map<*, *> ||
+                        clip["animationLoop"] is Map<*, *>) {
+                        effects.add(
+                            CineRokClipAnimationEffect(
+                                clipData = clip,
+                                clipDurationUs = durationUs,
+                            ),
+                        )
+                    }
                     val effectStack = clip["effects"] as? List<*> ?: emptyList<Any>()
                     effects.addAll(
                         CineRokEffectFactory.create(
@@ -536,6 +550,9 @@ class MainActivity : FlutterActivity() {
                             "text" to content,
                             "startUs" to localStartUs,
                             "endUs" to localEndUs,
+                            "animationIn" to (textClip["animationIn"] as? Map<*, *>),
+                            "animationOut" to (textClip["animationOut"] as? Map<*, *>),
+                            "animationLoop" to (textClip["animationLoop"] as? Map<*, *>),
                             "effects" to (textClip["effects"] as? List<*>)
                                 .orEmpty().filterIsInstance<Map<*, *>>(),
                             "style" to (textClip["textStyle"] as? Map<*, *>).orEmpty(),
@@ -1082,8 +1099,166 @@ private class TimelineTextOverlay(
             val text = clip["text"] as? String ?: continue
             val style = clip["style"] as? Map<*, *> ?: emptyMap<Any, Any>()
             val stack = clip["effects"] as? List<*> ?: emptyList<Any>()
-            drawTextWithEffects(canvas, text, style, stack, presentationTimeUs - startUs)
+            val durationUs = (endUs - startUs).coerceAtLeast(1L)
+            val localUs = (presentationTimeUs - startUs).coerceIn(0L, durationUs)
+            val visual = evaluateTextAnimation(clip, localUs, durationUs)
+            val saveCount = canvas.save()
+            canvas.translate(
+                visual[0] * canvas.width,
+                visual[1] * canvas.height,
+            )
+            canvas.rotate((visual[3] * 180f / PI).toFloat(), canvas.width / 2f, canvas.height / 2f)
+            canvas.scale(visual[2], visual[2], canvas.width / 2f, canvas.height / 2f)
+            canvas.saveLayerAlpha(
+                null,
+                (visual[4] * 255f).roundToInt().coerceIn(0, 255),
+            )
+            drawTextWithEffects(canvas, text, style, stack, localUs)
+            canvas.restoreToCount(saveCount)
         }
+    }
+
+    private fun evaluateTextAnimation(
+        clip: Map<*, *>,
+        localUs: Long,
+        durationUs: Long,
+    ): FloatArray {
+        var dx = 0f
+        var dy = 0f
+        var scale = 1f
+        var rotation = 0f
+        var opacity = 1f
+
+        fun configuredDuration(animation: Any?): Long {
+            val map = animation as? Map<*, *> ?: return 0L
+            val id = map["presetId"] as? String ?: return 0L
+            val duration = (map["durationUs"] as? Number)?.toLong() ?: 600000L
+            return if (id !in cineRokClipAnimationPresetIds || duration <= 0L) {
+                0L
+            } else {
+                duration
+            }
+        }
+
+        var inDurationUs = configuredDuration(clip["animationIn"])
+        var outDurationUs = configuredDuration(clip["animationOut"])
+        val requestedDurationUs = inDurationUs + outDurationUs
+        if (requestedDurationUs > durationUs && requestedDurationUs > 0L) {
+            inDurationUs = (inDurationUs.toDouble() * durationUs / requestedDurationUs)
+                .roundToInt().toLong().coerceIn(0L, durationUs)
+            outDurationUs = durationUs - inDurationUs
+        }
+
+        fun entranceExit(animation: Any?, isIn: Boolean, configuredUs: Long) {
+            val map = animation as? Map<*, *> ?: return
+            val id = map["presetId"] as? String ?: return
+            if (id.isBlank() || configuredUs <= 0L) return
+            val elapsedUs = if (isIn) localUs else localUs - (durationUs - configuredUs)
+            if (elapsedUs < 0L || elapsedUs > configuredUs) return
+            val p = (elapsedUs.toDouble() / configuredUs).coerceIn(0.0, 1.0)
+            val eased = p * p * (3.0 - 2.0 * p)
+            var nextDx = 0.0
+            var nextDy = 0.0
+            var nextScale = 1.0
+            var nextRotation = 0.0
+            when (id) {
+                "elastic_impact" -> {
+                    val bounce = exp(-7.0 * p) * sin(p * PI * 5.0)
+                    nextScale = if (isIn) 0.88 + 0.12 * eased + 0.045 * bounce
+                        else 1.0 - 0.12 * eased + 0.025 * bounce
+                }
+                "cinematic_drift" -> {
+                    nextDx = if (isIn) (1.0 - eased) * 0.075 else -eased * 0.075
+                    nextScale = if (isIn) 1.04 - 0.04 * eased else 1.0 + 0.025 * eased
+                    nextRotation = if (isIn) (1.0 - eased) * 0.025 else -eased * 0.025
+                }
+                "gravity_drop" -> {
+                    nextDy = if (isIn) -(1.0 - eased) * 0.12 else eased * 0.12
+                    nextScale = if (isIn) 1.0 - 0.025 * sin(p * PI)
+                        else 1.0 + 0.015 * sin(p * PI)
+                }
+                "magnetic_snap" -> {
+                    val overshoot = exp(-8.0 * p) * sin(p * PI * 3.0)
+                    nextDx = if (isIn) (1.0 - eased) * 0.09 + overshoot * 0.018
+                        else -eased * 0.09 - overshoot * 0.018
+                    nextScale = if (isIn) 0.94 + 0.06 * eased + overshoot * 0.025
+                        else 1.0 - 0.06 * eased + overshoot * 0.02
+                }
+                "liquid_motion" -> {
+                    val wave = sin(p * PI * 2.0) * sin(p * PI)
+                    nextScale = 1.0 + wave * 0.035
+                    nextDx = wave * 0.018
+                    nextDy = -wave * 0.014
+                }
+                "perspective_3d" -> {
+                    nextRotation = if (isIn) -(1.0 - eased) * 0.12 else eased * 0.12
+                    nextScale = if (isIn) 0.92 + 0.08 * eased else 1.0 - 0.08 * eased
+                }
+                "rhythmic_pulse" -> {
+                    nextScale = 1.0 + 0.025 * sin(p * PI * 2.0) * sin(p * PI)
+                }
+                "spiral_motion" -> {
+                    nextRotation = if (isIn) -(1.0 - eased) * PI * 0.5
+                        else eased * PI * 0.5
+                    nextScale = if (isIn) 0.88 + 0.12 * eased else 1.0 - 0.12 * eased
+                    nextDx = if (isIn) (1.0 - eased) * 0.065 * cos(p * PI * 2.0)
+                        else -eased * 0.065 * cos(p * PI * 2.0)
+                    nextDy = if (isIn) (1.0 - eased) * 0.065 * sin(p * PI * 2.0)
+                        else eased * 0.065 * sin(p * PI * 2.0)
+                }
+            }
+            dx += nextDx.toFloat()
+            dy += nextDy.toFloat()
+            scale *= nextScale.toFloat()
+            rotation += nextRotation.toFloat()
+            val nextOpacity = if (isIn) eased else 1.0 - eased
+            opacity *= nextOpacity.toFloat()
+        }
+
+        entranceExit(clip["animationIn"], true, inDurationUs)
+        entranceExit(clip["animationOut"], false, outDurationUs)
+
+        val loop = clip["animationLoop"] as? Map<*, *>
+        val loopId = loop?.get("presetId") as? String
+        val cycleUs = (loop?.get("durationUs") as? Number)?.toLong() ?: 1000000L
+        if (loopId != null && cycleUs > 0L) {
+            val p = ((localUs % cycleUs).toDouble() / cycleUs).coerceIn(0.0, 1.0)
+            val wave = sin(p * PI * 2.0)
+            when (loopId) {
+                "cinematic_drift" -> {
+                    dx += (wave * 0.06).toFloat()
+                    scale *= (1.04 + wave * 0.025).toFloat()
+                    rotation += (wave * 0.015).toFloat()
+                }
+                "liquid_motion" -> {
+                    dx += (wave * 0.025).toFloat()
+                    dy += (cos(p * PI * 2.0) * 0.02).toFloat()
+                    scale *= (1.0 + wave * 0.06).toFloat()
+                }
+                "elastic_impact" ->
+                    scale *= (1.0 + exp(-5.0 * p) * sin(p * PI * 4.0) * 0.08).toFloat()
+                "gravity_drop" -> {
+                    dy += (wave * 0.06).toFloat()
+                    scale *= (1.0 + cos(p * PI * 2.0) * 0.025).toFloat()
+                }
+                "magnetic_snap" -> {
+                    dx += (wave * 0.035).toFloat()
+                    scale *= (1.0 + (1.0 - cos(p * PI * 2.0)) * 0.04).toFloat()
+                }
+                "perspective_3d" -> {
+                    rotation += (wave * 0.12).toFloat()
+                    scale *= (1.02 + cos(p * PI * 2.0) * 0.02).toFloat()
+                }
+                "rhythmic_pulse" ->
+                    scale *= (1.0 + kotlin.math.pow(kotlin.math.max(0.0, wave), 3.0) * 0.09).toFloat()
+                "spiral_motion" -> {
+                    dx += (wave * 0.04).toFloat()
+                    dy += (cos(p * PI * 2.0) * 0.04).toFloat()
+                    rotation += (p * PI * 2.0).toFloat()
+                }
+            }
+        }
+        return floatArrayOf(dx, dy, scale, rotation, opacity.coerceIn(0f, 1f))
     }
 
     private fun drawTextWithEffects(

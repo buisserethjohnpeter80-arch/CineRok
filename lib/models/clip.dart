@@ -22,6 +22,9 @@ class Clip {
     this.isReversed = false,
     this.textContent,
     this.textStyle,
+    this.animationIn,
+    this.animationOut,
+    this.animationLoop,
   });
 
   final String id;
@@ -40,6 +43,9 @@ class Clip {
   final bool isReversed;
   final String? textContent;
   final TextClipStyle? textStyle;
+  final Map<String, Object?>? animationIn;
+  final Map<String, Object?>? animationOut;
+  final Map<String, Object?>? animationLoop;
 
   int get durationUs => sourceOutUs - sourceInUs;
   int get timelineDurationUs => (durationUs / speed).round();
@@ -70,6 +76,13 @@ class Clip {
     'text_style_json': textStyle == null
         ? null
         : jsonEncode(textStyle!.toMap()),
+    'animation_in_json': animationIn == null ? null : jsonEncode(animationIn),
+    'animation_out_json': animationOut == null
+        ? null
+        : jsonEncode(animationOut),
+    'animation_loop_json': animationLoop == null
+        ? null
+        : jsonEncode(animationLoop),
   };
 
   factory Clip.fromMap(Map<String, Object?> map) => Clip(
@@ -89,7 +102,19 @@ class Clip {
     isReversed: map['is_reversed'] == 1,
     textContent: map['text_content'] as String?,
     textStyle: _textStyleFromJson(map['text_style_json'] as String?),
+    animationIn: _mapFromJson(map['animation_in_json'] as String?),
+    animationOut: _mapFromJson(map['animation_out_json'] as String?),
+    animationLoop: _mapFromJson(map['animation_loop_json'] as String?),
   );
+
+  static Map<String, Object?>? _mapFromJson(String? json) {
+    if (json == null || json.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(json);
+      if (decoded is Map) return Map<String, Object?>.from(decoded);
+    } catch (_) {}
+    return null;
+  }
 
   static TextClipStyle? _textStyleFromJson(String? json) {
     if (json == null || json.isEmpty) return null;
@@ -120,6 +145,9 @@ class Clip {
     bool? isReversed,
     String? textContent,
     TextClipStyle? textStyle,
+    Map<String, Object?>? animationIn,
+    Map<String, Object?>? animationOut,
+    Map<String, Object?>? animationLoop,
   }) => Clip(
     id: id ?? this.id,
     trackId: trackId ?? this.trackId,
@@ -137,5 +165,8 @@ class Clip {
     isReversed: isReversed ?? this.isReversed,
     textContent: textContent ?? this.textContent,
     textStyle: textStyle ?? this.textStyle,
+    animationIn: animationIn ?? this.animationIn,
+    animationOut: animationOut ?? this.animationOut,
+    animationLoop: animationLoop ?? this.animationLoop,
   );
 }

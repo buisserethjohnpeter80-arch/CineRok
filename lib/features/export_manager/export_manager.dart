@@ -122,6 +122,9 @@ class ExportManager {
           'opacity': clip.opacity,
           'rotationDegrees': clip.rotationDegrees,
           'isReversed': clip.isReversed,
+          'animationIn': clip.animationIn,
+          'animationOut': clip.animationOut,
+          'animationLoop': clip.animationLoop,
           'effect': clipEffects[clip.id] ?? 'none',
           'effects': [
             for (final effect in CineRokEffectStack.decode(

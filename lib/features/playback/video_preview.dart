@@ -17,6 +17,7 @@ import '../../theme/app_theme.dart';
 import 'camera_shake_motion.dart';
 import 'playback_controller.dart';
 import 'effect_video_preview.dart';
+import 'clip_animation.dart';
 
 class VideoPreview extends StatelessWidget {
   const VideoPreview({
@@ -231,9 +232,20 @@ class VideoPreview extends StatelessWidget {
               ],
             ),
           );
+          final motion = evaluateClipAnimation(clip, controller.playheadUs);
+          final animatedPreview = Transform.translate(
+            offset: Offset(motion.dx * size.width, motion.dy * size.height),
+            child: Transform.rotate(
+              angle: motion.rotation,
+              child: Transform.scale(
+                scale: motion.scale,
+                child: Opacity(opacity: motion.opacity, child: preview),
+              ),
+            ),
+          );
           Widget transformed = filter == null
-              ? preview
-              : ColorFiltered(colorFilter: filter, child: preview);
+              ? animatedPreview
+              : ColorFiltered(colorFilter: filter, child: animatedPreview);
           transformed = Transform.scale(
             scale: clip?.cropScale ?? 1,
             child: transformed,

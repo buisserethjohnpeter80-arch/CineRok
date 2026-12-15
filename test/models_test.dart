@@ -1,8 +1,31 @@
 import 'package:cinerok/models/media_asset.dart';
+import 'package:cinerok/models/clip.dart';
 import 'package:cinerok/models/project.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('clip animation configuration persists across database maps', () {
+    const clip = Clip(
+      id: 'clip-1',
+      trackId: 'video-1',
+      mediaAssetId: 'asset-1',
+      type: ClipType.video,
+      name: 'sample.mp4',
+      timelineStartUs: 1000000,
+      sourceInUs: 200000,
+      sourceOutUs: 3200000,
+      animationIn: {'presetId': 'elastic_impact', 'durationUs': 600000},
+      animationOut: {'presetId': 'spiral_motion', 'durationUs': 800000},
+      animationLoop: {'presetId': 'rhythmic_pulse', 'durationUs': 1000000},
+    );
+
+    final restored = Clip.fromMap(clip.toMap());
+
+    expect(restored.animationIn, clip.animationIn);
+    expect(restored.animationOut, clip.animationOut);
+    expect(restored.animationLoop, clip.animationLoop);
+  });
+
   group('MediaType', () {
     test('recognizes supported video, image, and audio extensions', () {
       expect(MediaType.fromExtension('.MP4'), MediaType.video);
