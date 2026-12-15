@@ -216,7 +216,7 @@ internal class CineRokClipAnimationEffect(
                 }
             }
         }
-        return floatArrayOf(dx, dy, scale, rotation, opacity.coerceIn(0.0, 1.0).toFloat())
+        return floatArrayOf(dx, dy, scale, rotation, opacity.coerceIn(0f, 1f))
     }
 }
 
