@@ -194,7 +194,7 @@ internal class CineRokClipAnimationEffect(
                     scale *= (1.0 + wave * 0.06).toFloat()
                 }
                 "rhythmic_pulse" ->
-                    scale *= (1.0 + pow(maxOf(0.0, wave), 3.0) * 0.09).toFloat()
+                    scale *= (1.0 + maxOf(0.0, wave).pow(3.0) * 0.09).toFloat()
                 "elastic_impact" ->
                     scale *= (1.0 + exp(-5.0 * p) * sin(p * PI * 4.0) * 0.08).toFloat()
                 "gravity_drop" -> {
